@@ -1,0 +1,130 @@
+id,area,feature,status,evidence,notes,priority
+F-001,Core,Multiple research projects with CRUD,"verified","api/routes/projects.py; tests/test_api_areas.py","List, cards and per-project workspaces work",P1
+F-002,Frontend,17 lazy-loaded project tabs,"verified","frontend/src/tabs/index.ts:23-41; App.tsx:31-39","All 17 render from server data",P1
+F-003,Workflow,47 declarative workflow steps,"verified","orchestration/workflow.py:50-306","19 deterministic / 11 LLM / 10 external / 7 human",P0
+F-004,Workflow,Every step has a registered handler,"verified","orchestration/handlers.py; engine.HANDLERS","1:1 coverage; no missing handler",P0
+F-005,Runtime,Durable flow_runs rows,"verified","db/models_flow.py:49-52; flow_runner.py:145-196","Unique (project_id, active_slot=1)",P0
+F-006,Runtime,Persistent worker process,"missing","flow_runner.py:63-134","Daemon threads owned by API process",P0
+F-007,Runtime,Atomic database task claim,"missing","engine.py:320-335,493-503","No UPDATE WHERE status=PENDING",P0
+F-008,Runtime,Cross-process heartbeat,"broken","flow_runner.py:63; recovery uses thread dict","HEARTBEAT_STALE_SECONDS=180 never read",P0
+F-009,Runtime,Concurrent flows across processes,"partial","flow_runner.py:152-170,288-294","Second process may spawn duplicate or park live run",P0
+F-010,Runtime,Restart recovery,"partial","api/app.py:328-333","Marks PAUSED; human must resume",P1
+F-011,Runtime,Per-step wall-clock timeout,"missing","engine.py:410-565","Only HTTP/Ollama timeouts exist",P1
+F-012,Workflow,Directed 7-phase flow,"verified","orchestration/directed.py:52-91; tests/test_directed_flow.py","Phases rendered from server payload",P0
+F-013,Workflow,7 declared human gates,"verified","workflow.py; test_api_areas.py:429-455","A01 A02 A04 A05 A06 A07 A08",P0
+F-014,Workflow,Conditional gates A03/S22/S30,"partial","handlers.py:842,1113,1403","Not in gate inventory or DAG",P1
+F-015,Workflow,Gate approval never performs gated act,"verified","api/routes/approvals.py:141","performs_gated_action: False",P0
+F-016,Workflow,Machine refusal at gate,"verified","api/deps.py:278-286; 31 guard sites","HTTP 403 human_actor_required",P0
+F-017,Workflow,S20/S34 status semantics,"broken","handlers.py:1057,1603; engine.py:552","Payload says SKIPPED; row says COMPLETED",P2
+F-018,Workflow,Gates block downstream steps,"partial","workflow.py:339-361","A01 A02 A05 A08 block nothing",P1
+F-019,Scheduler,Scheduler disabled by default,"verified","config.py:171; api/app.py:319-337","Timer refuses when switch off",P1
+F-020,Scheduler,Timed jobs run inline in request,"partial","api/routes/jobs.py:267,367","Up to 200 steps per HTTP call",P1
+F-021,Scheduler,Unattended pipeline leaves gates pending,"verified","scheduler/runner.py:291-325; test_scheduler.py:475-507","Cannot approve, verify, submit or pay",P0
+F-022,Agents,12 agents with deterministic fallback,"verified","llm/agents/base.py:112-160","Labelled DETERMINISTIC_FALLBACK",P1
+F-023,Agents,Provenance marks AI inference,"verified","llm/agents; evidence/ledger.py","machine_generated / requires_human_review",P0
+F-024,LLM,Offline and paid gating in gateway,"verified","llm/gateway.py:356-395","External model needs approval for manuscript text",P0
+F-025,LLM,Live model quality in workflow,"not tested","tests force llm_backend=none","Ollama present but CPU-slow",P1
+F-026,Providers,21-adapter registry,"verified","providers/registry.py:34-51","7 scholarly + 13 legal + Zotero",P1
+F-027,Providers,Paid adapter registration refused,"verified","providers/registry.py:60-67","Import-time assertion",P0
+F-028,Providers,Provider test coverage,"partial","tests/test_providers_*.py","FakeGateway/recorded payloads only",P1
+F-029,Providers,India Code adapter,"not tested","providers/legal/india_code.py","No unit test; site migrated to SPA in 2026",P1
+F-030,Providers,E-Gazette adapter,"partial","providers/legal/e_gazette.py:82-120","TLS/search failures; direct PDFs verified",P1
+F-031,Providers,RBI SEBI IBBI adapters,"not tested","providers/legal/regulators.py:474-660","No unit tests; live patterns verified",P1
+F-032,Providers,MCA MeitY MAS adapters,"broken","providers/legal/regulators.py:663-750","403 or JS shell; MCA issues no request",P2
+F-033,Providers,Supreme Court adapter,"partial","providers/legal/supreme_court.py:81-501","WordPress facets; JSON API empty; S3WaaS PDFs",P1
+F-034,Providers,High Court adapter,"partial","providers/legal/high_court.py:75","Only Delhi listing path verified",P2
+F-035,Providers,Singapore SSO adapter,"broken","providers/legal/sso_legislation.py:12-67","403 CloudFront",P2
+F-036,Providers,CourtListener adapter,"partial","providers/legal/courtlistener.py:64-287","Off by default; 403 without token; field names unverified",P2
+F-037,Providers,Zotero integration,"partial","providers/zotero.py; test_providers_zotero.py","Off by default; live library unverified",P2
+F-038,Providers,Consensus configuration,"broken","config.py:127-128","No adapter exists",P2
+F-039,Evidence,Evidence ledger with locators,"verified","evidence/ledger.py:172-261; test_evidence.py","Quote, page, paragraph, URL, DOI copied",P0
+F-040,Evidence,Human-only claim verification,"verified","evidence/ledger.py:324,367","Machine actors refused",P0
+F-041,Evidence,Quote containment check,"verified","evidence/ledger.py:121","Local extracted text only; inconclusive otherwise",P1
+F-042,Evidence,OCR for scanned sources,"missing","extraction/text.py:274,908","Scanned PDF flagged, not OCR'd",P1
+F-043,Citation,Structural citation integrity,"verified","citation/checks.py:141-387","Markers, support, pinpoints, authority status",P0
+F-044,Citation,Existence lookup for cited works,"missing","citation/checks.py:86-89","No network lookup by design",P1
+F-045,Citation,Pinpoint correctness,"missing","citation/checks.py:333","Presence only, not accuracy",P1
+F-046,Originality,Local-corpus originality assessment,"verified","originality/engine.py:35,181","Six weighted lexical dimensions",P1
+F-047,Originality,Certificate issuance,"missing","manuscript/export.py:72","Explicitly 'not issued'",P0
+F-048,Manuscript,Assembly and note plan,"verified","manuscript/assembly.py:23-90; references.py:67","Markers resolved from ledger",P0
+F-049,Manuscript,DOCX export,"partial","manuscript/docx_export.py:15,57","Endnotes, not true footnotes",P0
+F-050,Manuscript,PDF export from Manuscript tab,"disconnected","manuscript/export.py:37; routes/manuscript.py:71","Reachable only via submission package",P1
+F-051,Manuscript,Journal house-style formatting,"missing","citation/styles.py:31","Note text and grouping only",P1
+F-052,Manuscript,Anonymised submission package,"partial","journals/shortlist.py:166,476","Best-effort anonymisation; checklist unchecked",P1
+F-053,PeerReview,Deterministic referee report,"verified","llm/agents/review.py:23-287","Cannot return accept",P1
+F-054,PeerReview,Revision application,"partial","llm/agents/writing.py:295","Revisions listed, only model path rewrites",P2
+F-055,PeerReview,Simulated review routes labelled,"verified","routes/analysis.py:154,174","Labelled 'simulated'",P1
+F-056,Journals,Discovery and scoring,"verified","journals/discovery.py:669-761","Stored rows only; no new verification",P1
+F-057,Journals,DOAJ/Crossref/OpenAlex/ISSN verification,"verified","journals/legitimacy.py:430; issn.py:141-250","Record-based only",P1
+F-058,Journals,UGC-CARE/Scopus/WoS/SSCI verification,"missing","journals/legitimacy.py:554-559","Manual NOT_CHECKED stubs",P0
+F-059,Journals,Legitimacy verdict safety,"verified","legitimacy.py:1062","Raises PermissionError on VERIFIED",P0
+F-060,Publication,Submission package generation,"verified","journals/shortlist.py:476","Gated behind JOURNAL_SELECTION",P1
+F-061,Publication,Automatic submission,"missing","journals/shortlist.py:52-73; routes/journals.py:1089","Always refused",P0
+F-062,Publication,Record human submission,"verified","routes/journals.py:1224","submitted_manually_on + reference",P1
+F-063,Publication,Editorial timeline tracking,"missing","KNOWN_LIMITATIONS.md:8-11","Ends at human-reported submission",P2
+F-064,Publication,CFP backend,"verified","api/routes/cfp.py; test_cfp.py","Discovery, watches, alerts",P2
+F-065,Publication,CFP frontend surface,"disconnected","frontend/src/api/client.ts has no cfp group","API-only",P2
+F-066,Budget,Spend ceiling and paid-off defaults,"verified","config.py:69-75; cost/ledger.py:162-247","200 INR ceiling; 0 paid",P0
+F-067,Budget,Approval loopholes,"broken","cost/ledger.py:363-369","Zero estimate / blank subject widens coverage",P0
+F-068,Budget,Per-run HTTP ceiling,"partial","providers/http.py:225-231; config.py:107","Per gateway instance, reset per step",P2
+F-069,Security,Secrets only from environment,"verified","config.py:1-5,45-52; .gitignore","No hardcoded credentials found",P0
+F-070,Security,URL scheme and private-host validation,"missing","providers/http.py; SECURITY_AND_PRIVACY_REPORT.md:88","SSRF surface via stored fulltext_url",P0
+F-071,Security,Upload validation and containment,"verified","extraction/safe_files.py:341-520","Extension, magic bytes, zip-bomb, path containment",P1
+F-072,Security,Loopback bind enforcement,"partial","cli.py:653-660","Not enforced in create_app()",P1
+F-073,Security,API key gate,"verified","api/app.py:505-517","compare_digest; fail-closed",P2
+F-074,Security,Audit log written per mutation,"verified","api/app.py:202-310,389-430","No browser/route to read rows",P1
+F-075,Data,Additive-only migrations,"verified","db/migrations.py:30-73; test_migrations.py","Destructive statements refused",P0
+F-076,Data,Backup and restore,"verified","api/routes/ops.py; tests/test_ops.py","Manual and scheduled paths",P1
+F-077,Data,Declared table count,"verified","db/models*.py","42 declared; 57 runtime incl. FTS/shadow",P2
+F-078,Ops,Diagnostics and integrity checks,"verified","ops/diagnostics.py; routes/ops.py","urllib path outside gateway",P2
+F-079,Frontend,Build and typecheck,"verified","CURRENT_TEST_BASELINE.md","tsc and vite build pass",P1
+F-080,Frontend,Automated frontend tests,"missing","frontend/package.json","No test runner",P0
+F-081,Frontend,Accessibility tests,"missing","none","A11y asserted in prose only",P1
+F-082,Frontend,Cross-project queue view,"missing","flow_runner.py:48-66","Only QUEUED pill and one row per project",P1
+F-083,Frontend,Deadline home and reminders,"missing","no route/UI","CFP rows only",P2
+F-084,Frontend,Unified decision inbox,"partial","approvals vs project flow","Gates and directed decisions split",P2
+F-085,Frontend,Audit history browser,"missing","projects.py:478 counts only","No route lists audit rows",P2
+F-086,Desktop,Onefile exe with WebView2,"partial","desktop/desktop_app.py:191-256","Unsigned; no installer",P1
+F-087,Desktop,No-browser fallback message,"broken","desktop_app.py:342-346","Says running then stops server",P2
+F-088,Desktop,Single instance on port,"partial","desktop_app.py:281-285","Second icon attaches to first server",P1
+F-089,Desktop,Windows install/upgrade testing,"not tested","docs/END_TO_END_TEST_REPORT.md:66-112","Installer re-run not demonstrated",P1
+F-090,Docs,Feature and count claims,"broken","README.md:106,116; FEATURE_COMPLETION_MATRIX.md","Stale counts and CFP status",P2
+F-091,Docs,A03 gate description,"broken","docs/USER_GUIDE.md:68 vs workflow.py:149-153","Docs call it a gate; code does not",P2
+F-092,Testing,Current full-suite run,"verified",".run/pytest-planning.log 2026-12-13","Exit 0; 679 outcomes; 2 xfailed",P0
+F-093,Testing,Live end-to-end journey,"not tested","docs/END_TO_END_TEST_REPORT.md:68-74","Offline seven-phase walk only",P0
+F-094,Testing,Process-kill recovery,"mocked","tests/test_flow_runner.py:188-209","Fabricated RUNNING row",P1
+F-095,Testing,Multi-process concurrency,"not tested","none","No two-process test",P0
+F-096,Value,Opportunity register for grants fellowships commissions awards,"partial","db/models_cfp.py:21-80","CFP model exists; no finance fields; no UI",P1
+F-097,Value,Amount eligibility IP terms and unknowns per opportunity,"missing","none","Unknown amount must stay null",P1
+F-098,Value,Weighted assessment with mandatory thresholds and history,"missing","none","No probability or expected-value model",P1
+F-099,Value,Portfolio classes A-E with human rationale,"missing","none","No classification field",P1
+F-100,Value,Portfolio dashboard separating measured reported estimated confirmed,"missing","none","No metrics table or route",P1
+F-101,Value,Derivative output planner with distinct audience and purpose,"missing","none","Only one manuscript per project",P1
+F-102,Value,Publication and copyright overlap register,"missing","db/models_output.py:196-225","Journal requirements only; no per-output overlap",P1
+F-103,Value,Profile and CV from evidenced or confirmed entries,"missing","none","No profile entries; no ORCID field",P1
+F-104,Value,Opportunity discovery from reviewed free sources,"missing","db/models_cfp.py:83","Watches exist; no adapters",P2
+F-105,Value,Effort and time observations for revenue per hour,"missing","none","Dashboard must show N/A without them",P2
+F-106,Acquisition,Canonical scholarly work shared across projects,"missing","db/models_sources.py:42-326","Sources are project-scoped; no global work layer",P1
+F-107,Acquisition,Exact-identifier identity with title-only similarity flagged not merged,"partial","providers/base.py:259-280; domain/normalise.py","Dedupe key exists; no stored similarity flag",P1
+F-108,Acquisition,Eight access states including licensed and user-imported,"partial","domain/enums.py:149-154","Five legacy states; no licensed/imported/restricted",P1
+F-109,Acquisition,Full-text resolver verifies identity licence and entitlement,"missing","none","No resolver; capture fetches up to two links",P1
+F-110,Acquisition,Licence and entitlement records gate licensed retrieval,"missing","db/models_sources.py:84,285","license_note is free text only",P1
+F-111,Acquisition,Retention schedule enforced with audit,"missing","none","No retention job",P1
+F-112,Acquisition,OAI-PMH incremental harvest with ETag,"missing","providers/http.py:376-409","14-day file cache only; no conditional GET",P2
+F-113,Acquisition,RIS BibTeX EndNote XML NBIB and CSV import,"partial","extraction/ris.py; extraction/bibtex.py","RIS and BibTeX only",P1
+F-114,Acquisition,Backward and forward citation snowballing with provenance,"partial","providers/base.py:206-210","Hooks return empty; citation map reads stored refs",P2
+F-115,Acquisition,Unified scholarly library UI with provenance filters,"missing","none","No library view over canonical works",P2
+F-116,Acquisition,Provider capability manifest and live-verification state,"partial","providers/base.py:134-256; providers/registry.py:34-98","Capabilities exist; no access class or live_verified",P1
+F-117,Acquisition,Legal authority vs scholarly literature separation assertions,"partial","domain/enums.py; db/models_sources.py","Typed fields exist; no assertion on acquisition path",P1
+F-118,Acquisition,Coverage and saturation reported as inputs not completion,"missing","none","No coverage report",P2
+F-119,Vision,VIS-01 one-button autonomous start without mandatory topic or settings,"missing","api/routes/pipeline.py:178","Pipeline requires an existing project and scope",P1
+F-120,Vision,VIS-02 scheduled opportunity monitoring from court and legislature feeds,"missing","db/models_plan.py:25-64; scheduler/runner.py:532-598","Topic model exists; no monitoring feeds",P2
+F-121,Vision,VIS-03 topic duplicate and overlap control with revisit trigger,"partial","db/models_plan.py:25-64","Decision fields exist; no cross-project check",P1
+F-122,Vision,VIS-04 point-in-time statutory provision versions,"partial","db/models_legal.py:104-139","Current/repealed flags only; no version history",P1
+F-123,Vision,VIS-05 commentary and digest register with edition and page,"partial","domain/enums.py:95,209","Type exists; no acquisition or edition fields",P1
+F-124,Vision,VIS-06 typed citator from later citing cases with hierarchy guard,"partial","db/models_legal.py:188-206; domain/enums.py:215-224","Per-case treatment only; no forward harvest",P1
+F-125,Vision,VIS-07 mandatory adversarial contrary-authority report,"missing","orchestration/handlers.py (S27)","Argument map exists; no required counter-authority report",P1
+F-126,Vision,VIS-08 journal-adapted article and complete package,"partial","orchestration/handlers.py:1706","One manuscript is packaged; no separate adaptation",P1
+F-127,Vision,VIS-09 nine review stages and readiness states,"partial","handlers.py:1438; engine.py","Reviews scattered; no readiness state machine",P1
+F-128,Vision,VIS-10 command-centre dashboard,"partial","frontend/src/tabs/index.ts","Separate tabs; no single institutional view",P2
+F-129,Vision,VIS-11 real-source end-to-end proof,"not tested","none","No recorded live journey; mocks do not count",P0

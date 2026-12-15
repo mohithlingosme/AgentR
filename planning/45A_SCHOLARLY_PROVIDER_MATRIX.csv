@@ -1,0 +1,41 @@
+provider,category,access_class,integration_state,official_api,auth,metadata,abstract,fulltext,tdm,default_enabled,live_verified,evidence,disposition,blocker
+openalex,scholarly metadata,A,implemented-fixture-tested,REST,optional key + mailto,yes,yes,oa_link,no,yes,no,Code + fixture tests,keep primary,none
+crossref,scholarly metadata,A,implemented-fixture-tested,REST,mailto polite pool,yes,yes,oa_link best effort,no,yes,no,Code + fixture tests,keep primary,none
+doaj,scholarly metadata,A,implemented-fixture-tested,REST,none,yes,yes,publisher link,no,yes,no,Code + fixture tests,keep primary,doaj_api_key unused
+semantic_scholar,scholarly metadata,A,implemented-fixture-tested,REST,optional x-api-key,yes,yes,oa_link,no,yes,no,Code + fixture tests,keep primary,low anonymous rate
+arxiv,scholarly metadata,A,implemented-fixture-tested,Atom API,none,yes,yes,pdf_link,no,yes,no,Code + fixture tests,keep; switch to HTTPS,plain HTTP today
+internet_archive,scholarly metadata,A,implemented-fixture-tested,advancedsearch + metadata API,none,yes,unknown,files where rights allow,no,yes,no,Code + fixture tests,keep; rights check per item,none
+ssrn,scholarly metadata,F,implemented-but-disabled,no public API,none,manual only,manual only,manual only,no,no,no,Code; adapter off,manual import only,no API and terms restrict automation
+zotero,personal library,F,implemented-fixture-tested,Web API or local connector,key + library id or local,yes,no,none,no,no,no,Fixture tests; live account unverified,personal import only; excluded from sweeps,none
+core,scholarly metadata,B,specified-not-built,REST,API key,yes,yes,oa_file,no,no,no,Docs not probed,SA-10; OA repository aggregator,API key required
+openaire,scholarly metadata,A,specified-not-built,Graph API,none,yes,sometimes,oa_link,no,no,no,Docs not probed,SA-10; EU aggregator,none
+unpaywall,scholarly resolver,A,specified-not-built,REST,email parameter,yes,no,oa_location,no,no,no,Docs not probed,SA-06 resolver input,none
+pubmed,scholarly metadata,A,specified-not-built,E-utilities,optional key,yes,yes,pmc link,no,no,no,Docs not probed,SA-10; biomedical and health law,none
+europe_pmc,scholarly metadata,A,specified-not-built,REST,none,yes,yes,pmc link,no,no,no,Docs not probed,SA-10,none
+pmc,scholarly full text,A,specified-not-built,OAI-PMH and OA subset,none,yes,yes,oa_xml,no,no,no,Docs not probed,SA-09/10; OA subset,JATS parsing required
+repec,scholarly metadata,A,specified-not-built,ReDIF and OAI,none,yes,sometimes,repository link,no,no,no,Docs not probed,SA-09/10,none
+oai_pmh_repositories,repository protocol,A,specified-not-built,OAI-PMH,none,yes,sometimes,repository copy,no,no,no,Docs not probed,SA-09 generic connector,per-repository manifest and terms
+hathitrust,repository,E,absent,Bibliographic API,none,yes,no,full view only for public domain,no,no,no,Enum only; no adapter,metadata-only or manual,access restricted
+elsevier_sciencedirect,publisher,C,specified-not-built,TDM API and entitlements,API key + agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,institutional entitlement and contract
+springer_nature,publisher,C,specified-not-built,API and TDM,API key + agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+wiley,publisher,C,specified-not-built,TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+taylor_francis,publisher,C,specified-not-built,TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+cambridge_up,publisher,C,specified-not-built,API and TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+oxford_up,publisher,C,specified-not-built,API and TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+sage,publisher,C,specified-not-built,TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+emerald,publisher,C,specified-not-built,TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+jstor,publisher,F,absent,no TDM,none,metadata only,no,export only,no,no,no,Unknown,manual export or reading,no automated access
+project_muse,publisher,C,absent,TDM by agreement,agreement,yes,licensed,licensed_file,by agreement,no,no,Unknown,manual or later,entitlement and contract
+de_gruyter,publisher,C,specified-not-built,TDM,agreement,yes,licensed,licensed_file,by agreement,no,no,Docs not probed,SA-19 specification only,entitlement and contract
+brill,publisher,C,absent,TDM by agreement,agreement,yes,licensed,licensed_file,by agreement,no,no,Unknown,manual or later,entitlement and contract
+heinonline,legal database,D,absent,export workflow,subscription,yes,no,export only,no,no,no,Unknown,manual export and import,no public API
+scopus,commercial index,B,absent,API via subscription,key + entitlement,yes,licensed,no,no,no,no,Docs not probed,metadata or export only; no full text,institutional key; no TDM of full text
+web_of_science,commercial index,B,absent,API via subscription,key + entitlement,yes,licensed,no,no,no,no,Docs not probed,metadata or export only,institutional key
+proquest,commercial index,D,absent,export workflow,subscription,yes,no,export only,no,no,no,Unknown,manual export and import,no public API
+ebscohost,commercial index,D,absent,export workflow,subscription,yes,no,export only,no,no,no,Unknown,manual export and import,no public API
+scc_online,indian legal database,D,absent,export workflow,subscription,yes,no,export only,no,no,no,Unknown,manual export and import,no public API
+manupatra,indian legal database,D,absent,export workflow,subscription,yes,no,export only,no,no,no,Unknown,manual export and import,no public API
+lexisnexis,commercial legal,C,absent,TDM or export by agreement,agreement,yes,licensed,export or licensed,by agreement,no,no,Unknown,manual or later,contract required
+westlaw,commercial legal,C,absent,TDM or export by agreement,agreement,yes,licensed,export or licensed,by agreement,no,no,Unknown,manual or later,contract required
+shodhganga,indian repository,A,specified-not-built,OAI-PMH,none,yes,sometimes,repository copy,no,no,no,Docs not probed,SA-09 candidate,repository terms
+indian_law_reviews,indian law reviews,F,absent,per-site RSS or permission,none,site dependent,site dependent,site dependent,no,no,no,Unknown,manual import; no scraping,none

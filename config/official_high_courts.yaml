@@ -1,0 +1,45 @@
+# Official High Court portals the discovery adapter is allowed to read.
+#
+# The platform fetches with GET only and never guesses a URL. A portal listed here with no
+# `listing_urls` therefore reports METADATA_ONLY ("no verified listing path") instead of
+# inventing one — that is a working state, not a bug.
+#
+# To enable a court: open its own judgment page in a browser, confirm the address that renders
+# a dated table of judgments with direct document links, then add that URL below and set
+# `verified_listing: true`. `code` must be lowercase; the adapter matches it against the court
+# name in a query, or uses `LRP_HIGH_COURT_DEFAULT` when a query names no court.
+#
+# Nothing here authorises ignoring a site's terms. The HTTP gateway checks robots.txt before
+# every host and refuses a disallowed path.
+
+courts:
+  - code: delhi
+    name: High Court of Delhi
+    homepage: https://delhihighcourt.nic.in
+    listing_urls:
+      - https://delhihighcourt.nic.in/web/judgement/fetch-data
+    verified_listing: true
+    note: >-
+      Read live on 2026-12-11: 200, one server-rendered table headed
+      "Sr No | Case No | Judgment Date | Petitioner | Respondent | Download", with judgment
+      PDFs under /app/showFileJudgment/ on the same host. It is a latest-judgments listing,
+      not a search index, so most topic queries legitimately return nothing.
+
+  # Recorded from the probe run so the failure is not rediscovered by the next caller.
+  - code: bombay
+    name: Bombay High Court
+    homepage: https://www.bombayhighcourt.com
+    listing_urls: []
+    verified_listing: false
+    note: >-
+      2026-12-11: the host redirected to ww38.bombayhighcourt.com and the TLS handshake
+      failed from this network. Confirm the portal address before adding a listing path.
+
+  - code: madras
+    name: Madras High Court
+    homepage: https://www.maduraihighcourt.gov.in
+    listing_urls: []
+    verified_listing: false
+    note: >-
+      2026-12-11: host unreachable from this network. The court's judgment-search site is a
+      separate postback application and is not read by this platform.

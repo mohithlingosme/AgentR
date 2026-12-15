@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+/* LexResearch AI — an ink-on-paper reading surface.
+   The palette is deliberately restrained: this tool shows evidence states, and colour has to stay
+   available for meaning (unverified vs verified vs refused) rather than decoration. The chrome is
+   navy because a desk is neutral; the page is paper because a brief is read, not scrolled past. */
+@theme {
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-body: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  --color-paper: #f6f2e9;
+  --color-paper-raised: #fffdf8;
+  --color-paper-sunken: #ece5d7;
+  --color-rule: #d7cebd;
+  --color-ink: #181610;
+  --color-ink-soft: #4c463c;
+  --color-ink-faint: #6d6557;
+  --color-oxblood: #782b25;
+  --color-verdigris: #1d6a57;
+  --color-amber: #7d500a;
+  --color-slate: #2c3e57;
+  --color-navy: #17293f;
+  --color-focus: #1d4f8f;
+
+  --radius-card: 8px;
+  --radius-control: 4px;
+
+  --shadow-card: 0 1px 2px rgb(24 22 16 / 0.04), 0 10px 28px -24px rgb(24 22 16 / 0.4);
+  --shadow-pop: 0 16px 44px -18px rgb(24 22 16 / 0.4), 0 2px 8px rgb(24 22 16 / 0.08);
+
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    scrollbar-color: var(--color-rule) transparent;
+    scrollbar-width: thin;
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.6;
+    font-kerning: normal;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    font-feature-settings: "kern" 1, "liga" 1;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  code,
+  .code {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: #e7d6b1;
+    color: var(--color-ink);
+  }
+
+  /* Keyboard focus stays visible: every destructive-or-gated action here should be reachable
+     without a mouse, and a researcher reviewing claims works all day in this app. */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  input,
+  textarea,
+  select {
+    accent-color: var(--color-slate);
+  }
+}
+
+@utility surface {
+  background: var(--color-paper-raised);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+@utility label-caps {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--color-ink-faint);
+  font-weight: 600;
+}
+
+@utility eyebrow {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-ink-faint);
+  font-weight: 600;
+}
+
+@utility page-title {
+  font-family: var(--font-display);
+  font-size: clamp(26px, 1.4rem + 0.9vw, 34px);
+  line-height: 1.08;
+  letter-spacing: -0.022em;
+  font-weight: 600;
+}
+
+@utility page-lede {
+  max-width: 74ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--color-ink-soft);
+}
+
+/* A quiet page-enter: one orchestrated movement for the reading surface, not a transition on
+   every card. Motion is disabled wholesale under `prefers-reduced-motion`. */
+@keyframes page-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility page-rise {
+  animation: page-rise 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,402 @@
+"""Atomic claim / lease / reclaim over SQLite.
+
+The queue is the single execution path. A claim is one ``BEGIN IMMEDIATE`` transaction that
+picks the highest-priority available row, marks it ``CLAIMED`` for one owner token and appends
+a ``CLAIMED`` event. No transaction is held while a handler runs: the lease, not an open
+transaction, is what protects the row.
+
+Only the transitions in this module are legal. A worker that loses its lease (``heartbeat`` or
+``complete`` returning ``False``) must abandon the step rather than write through the loss.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import Engine, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from legalresearch.db import models
+from legalresearch.db.models_queue import (
+    ACTIVE_STATES, BUDGET_HALTED, CANCELLED, CLAIMED, DONE, FAILED, QUEUED, RUNNING,
+    WAITING_APPROVAL,
+)
+from legalresearch.domain.timeutils import utc_now
+
+_ACTIVE_SQL = ("('QUEUED','CLAIMED','RUNNING','WAITING_APPROVAL')")
+
+
+def worker_owner() -> str:
+    """A token unique to one worker process: host, pid and a random suffix."""
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
+def _stamp(value: datetime) -> str:
+    # SQLAlchemy's SQLite dialect renders datetimes this way; raw comparisons must match.
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def _parse(text_value: str | None) -> datetime | None:
+    if not text_value:
+        return None
+    try:
+        return datetime.fromisoformat(str(text_value))
+    except ValueError:
+        return None
+
+
+def _connect(engine: Engine):
+    """A dedicated autocommit connection so ``BEGIN IMMEDIATE`` is a real transaction.
+
+    A pooled connection already inside SQLAlchemy's implicit transaction cannot issue it, so
+    file databases get a fresh sqlite3 connection and in-memory databases (tests) borrow the
+    pool's single driver connection with isolation temporarily switched off.
+    """
+    if engine.url.get_backend_name() != "sqlite":
+        raise RuntimeError("the durable queue is SQLite-only in this release")
+    path = engine.url.database or ""
+    if path in ("", ":memory:"):
+        raw = engine.raw_connection()
+        conn = raw.driver_connection
+        previous = conn.isolation_level
+        conn.isolation_level = None
+        conn.execute("PRAGMA busy_timeout=8000")
+
+        def restore() -> None:
+            conn.isolation_level = previous
+            raw.close()
+
+        return conn, restore
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout=8000")
+    return conn, conn.close
+
+
+def _row_dict(cursor, row) -> dict:
+    names = [d[0] for d in cursor.description]
+    data = dict(zip(names, row))
+    for key in ("payload_json", "detail_json"):
+        if key in data and isinstance(data[key], str):
+            try:
+                data[key] = json.loads(data[key] or "{}")
+            except ValueError:
+                data[key] = {}
+    for key in ("available_at", "lease_until", "heartbeat_at", "created_at", "updated_at"):
+        if key in data:
+            data[key] = _parse(data[key])
+    return data
+
+
+def _event(cursor, queue_id: int, project_id: int, kind: str, detail: dict | None,
+           now: str) -> None:
+    cursor.execute(
+        "INSERT INTO run_events (run_queue_id, project_id, kind, detail_json, created_at, "
+        "updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (queue_id, project_id, kind, json.dumps(detail or {}), now, now),
+    )
+
+
+# --------------------------------------------------------------------- enqueue
+
+
+def enqueue(session: Session, *, project_id: int, step_code: str, idempotency_key: str,
+            payload: dict | None = None, priority: int = 100,
+            flow_run_id: int | None = None, workflow_run_id: int | None = None,
+            available_at: datetime | None = None, max_attempts: int = 3) -> int:
+    """Insert one queued row, or return the id of the active row with the same key."""
+    key = (idempotency_key or "").strip()
+    if not key:
+        raise ValueError("idempotency_key is required: an unkeyed row cannot be deduplicated")
+    existing = session.scalar(select(models.RunQueue.id).where(
+        models.RunQueue.idempotency_key == key,
+        models.RunQueue.state.in_(ACTIVE_STATES),
+    ))
+    if existing is not None:
+        return int(existing)
+    row = models.RunQueue(
+        project_id=project_id,
+        flow_run_id=flow_run_id,
+        workflow_run_id=workflow_run_id,
+        step_code=step_code or "",
+        state=QUEUED,
+        priority=int(priority),
+        available_at=available_at or utc_now(),
+        idempotency_key=key,
+        payload_json=payload or {},
+        max_attempts=max(1, int(max_attempts)),
+    )
+    try:
+        with session.begin_nested():
+            session.add(row)
+            session.flush()
+    except IntegrityError:
+        concurrent = session.scalar(select(models.RunQueue.id).where(
+            models.RunQueue.idempotency_key == key,
+            models.RunQueue.state.in_(ACTIVE_STATES),
+        ))
+        if concurrent is None:
+            raise
+        return int(concurrent)
+    session.add(models.RunEvent(
+        run_queue_id=row.id, project_id=project_id, kind="QUEUED",
+        detail_json={"step": step_code, "key": key[:120]},
+    ))
+    session.flush()
+    return int(row.id)
+
+
+# ----------------------------------------------------------------------- claim
+
+
+def claim(engine: Engine, owner: str, *, lease_seconds: int = 600) -> dict | None:
+    """Claim one available item for ``owner``. Returns None when the queue is empty."""
+    now = utc_now()
+    stamp = _stamp(now)
+    lease = _stamp(now + timedelta(seconds=max(30, int(lease_seconds))))
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute(
+            "SELECT id FROM run_queue WHERE state='QUEUED' AND available_at <= ? "
+            "ORDER BY priority DESC, id ASC LIMIT 1", (stamp,))
+        picked = cur.fetchone()
+        if picked is None:
+            cur.execute("COMMIT")
+            return None
+        queue_id = int(picked[0])
+        cur.execute(
+            "UPDATE run_queue SET state='CLAIMED', owner=?, lease_until=?, heartbeat_at=?, "
+            "attempt=attempt+1, updated_at=? WHERE id=? AND state='QUEUED'",
+            (owner, lease, stamp, stamp, queue_id))
+        if cur.rowcount != 1:  # pragma: no cover - impossible under BEGIN IMMEDIATE
+            cur.execute("ROLLBACK")
+            return None
+        cur.execute("SELECT * FROM run_queue WHERE id=?", (queue_id,))
+        data = _row_dict(cur, cur.fetchone())
+        _event(cur, queue_id, int(data["project_id"]), "CLAIMED",
+               {"owner": owner, "attempt": int(data["attempt"])}, stamp)
+        cur.execute("COMMIT")
+        return data
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:  # noqa: BLE001 - no transaction left to roll back
+            pass
+        raise
+    finally:
+        restore()
+
+
+def heartbeat(engine: Engine, queue_id: int, owner: str, *, lease_seconds: int = 600) -> bool:
+    now = utc_now()
+    stamp = _stamp(now)
+    lease = _stamp(now + timedelta(seconds=max(30, int(lease_seconds))))
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute(
+            "UPDATE run_queue SET heartbeat_at=?, lease_until=?, updated_at=? "
+            f"WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
+            (stamp, lease, stamp, int(queue_id), owner))
+        ok = cur.rowcount == 1
+        cur.execute("COMMIT")
+        return ok
+    finally:
+        restore()
+
+
+def _transition(engine: Engine, queue_id: int, owner: str | None, *, sets: str,
+                params: tuple, kind: str, detail: dict, require_owner: bool = True) -> bool:
+    now = _stamp(utc_now())
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT project_id, state FROM run_queue WHERE id=?", (int(queue_id),))
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("COMMIT")
+            return False
+        guard = " AND owner=?" if require_owner else ""
+        if require_owner:
+            guard += f" AND state IN {_ACTIVE_SQL}"
+        else:
+            guard += f" AND state IN {_ACTIVE_SQL}"
+        cur.execute(
+            f"UPDATE run_queue SET {sets}, updated_at=? WHERE id=?{guard}",
+            (*params, now, int(queue_id), *([owner] if require_owner else [])))
+        if cur.rowcount != 1:
+            cur.execute("COMMIT")
+            return False
+        _event(cur, int(queue_id), int(row[0]), kind, detail, now)
+        cur.execute("COMMIT")
+        return True
+    finally:
+        restore()
+
+
+def complete(engine: Engine, queue_id: int, owner: str, *, outcome: str,
+             detail: dict | None = None) -> bool:
+    return _transition(
+        engine, queue_id, owner,
+        sets="state=?, outcome=?, owner='', lease_until=NULL, heartbeat_at=?",
+        params=(DONE, (outcome or "")[:32], _stamp(utc_now())),
+        kind="DONE", detail={"outcome": outcome, **(detail or {})})
+
+
+def fail(engine: Engine, queue_id: int, owner: str, *, error: str,
+         retryable: bool = True) -> bool:
+    now = utc_now()
+    stamp = _stamp(now)
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT project_id, attempt, max_attempts FROM run_queue WHERE id=?",
+                    (int(queue_id),))
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("COMMIT")
+            return False
+        project_id, attempt, max_attempts = int(row[0]), int(row[1]), int(row[2])
+        exhausted = (not retryable) or attempt >= max_attempts
+        if exhausted:
+            cur.execute(
+                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "
+                f"updated_at=? WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
+                (FAILED, (error or "")[:4000], stamp, int(queue_id), owner))
+            kind = FAILED
+        else:
+            backoff = min(2 ** max(1, attempt), 60)
+            available = _stamp(now + timedelta(seconds=backoff))
+            cur.execute(
+                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "
+                f"available_at=?, updated_at=? WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
+                (QUEUED, (error or "")[:4000], available, stamp, int(queue_id), owner))
+            kind = "REQUEUED"
+        if cur.rowcount != 1:
+            cur.execute("COMMIT")
+            return False
+        _event(cur, int(queue_id), project_id, kind,
+               {"error": (error or "")[:300], "attempt": attempt}, stamp)
+        cur.execute("COMMIT")
+        return True
+    finally:
+        restore()
+
+
+def release(engine: Engine, queue_id: int, owner: str) -> None:
+    """Return a claimed row to the queue without consuming an attempt."""
+    _transition(engine, queue_id, owner,
+                sets="state=?, owner='', lease_until=NULL",
+                params=(QUEUED,), kind="RELEASED", detail={})
+
+
+def park(engine: Engine, queue_id: int, owner: str, *, reason: str = "") -> bool:
+    """Park a claimed row on a human gate. The active key stays taken until a decision wakes it."""
+    return _transition(engine, queue_id, owner,
+                       sets="state=?, owner='', lease_until=NULL, outcome=?",
+                       params=(WAITING_APPROVAL, reason[:32]),
+                       kind=WAITING_APPROVAL, detail={"reason": reason})
+
+
+def wake(engine: Engine, queue_id: int) -> bool:
+    """Move a parked row back to QUEUED after a human decision. Idempotent and ownerless."""
+    now = _stamp(utc_now())
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT project_id FROM run_queue WHERE id=?", (int(queue_id),))
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("COMMIT")
+            return False
+        cur.execute(
+            "UPDATE run_queue SET state=?, available_at=?, updated_at=? "
+            "WHERE id=? AND state=?",
+            (QUEUED, now, now, int(queue_id), WAITING_APPROVAL))
+        if cur.rowcount != 1:
+            cur.execute("COMMIT")
+            return False
+        _event(cur, int(queue_id), int(row[0]), "WOKEN", {}, now)
+        cur.execute("COMMIT")
+        return True
+    finally:
+        restore()
+
+
+def cancel(engine: Engine, queue_id: int, *, reason: str = "") -> bool:
+    now = _stamp(utc_now())
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT project_id FROM run_queue WHERE id=?", (int(queue_id),))
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("COMMIT")
+            return False
+        cur.execute(
+            "UPDATE run_queue SET state=?, outcome=?, owner='', lease_until=NULL, updated_at=? "
+            f"WHERE id=? AND state IN {_ACTIVE_SQL}",
+            (CANCELLED, "cancelled", now, int(queue_id)))
+        if cur.rowcount != 1:
+            cur.execute("COMMIT")
+            return False
+        _event(cur, int(queue_id), int(row[0]), CANCELLED, {"reason": reason}, now)
+        cur.execute("COMMIT")
+        return True
+    finally:
+        restore()
+
+
+def reclaim_expired(engine: Engine, *, limit: int = 50) -> int:
+    """Re-queue (or fail) rows whose lease expired. Exactly one event per row."""
+    now = utc_now()
+    stamp = _stamp(now)
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute(
+            "SELECT id, project_id, attempt, max_attempts FROM run_queue "
+            "WHERE state IN ('CLAIMED','RUNNING') AND lease_until IS NOT NULL AND lease_until < ? "
+            "ORDER BY lease_until LIMIT ?", (stamp, max(1, int(limit))))
+        rows = cur.fetchall()
+        touched = 0
+        for queue_id, project_id, attempt, max_attempts in rows:
+            queue_id, project_id = int(queue_id), int(project_id)
+            if int(attempt) >= int(max_attempts):
+                cur.execute(
+                    "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "
+                    "updated_at=? WHERE id=? AND state IN ('CLAIMED','RUNNING')",
+                    (FAILED, "lease expired with no attempts left", stamp, queue_id))
+                kind = FAILED
+            else:
+                cur.execute(
+                    "UPDATE run_queue SET state=?, owner='', lease_until=NULL, updated_at=? "
+                    "WHERE id=? AND state IN ('CLAIMED','RUNNING')",
+                    (QUEUED, stamp, queue_id))
+                kind = "RECLAIMED"
+            if cur.rowcount == 1:
+                _event(cur, queue_id, project_id, kind, {"attempt": int(attempt)}, stamp)
+                touched += 1
+        cur.execute("COMMIT")
+        return touched
+    finally:
+        restore()
+
+
+__all__ = ["BUDGET_HALTED", "CANCELLED", "CLAIMED", "DONE", "FAILED", "QUEUED", "RUNNING",
+           "WAITING_APPROVAL", "cancel", "claim", "complete", "enqueue", "fail", "heartbeat",
+           "park", "reclaim_expired", "release", "wake", "worker_owner"]

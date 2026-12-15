@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LexResearch AI — User Guide</title>
+<style>
+  :root {
+    --paper: #f7f3e9;
+    --paper-deep: #efe8d8;
+    --ink: #1c242b;
+    --muted: #5b5a53;
+    --navy: #17293f;
+    --navy-soft: #2b4058;
+    --verdigris: #1f6f5f;
+    --amber: #7d500a;
+    --oxblood: #7b2d26;
+    --rule: #d9d0bd;
+    --white: #fffdf7;
+  }
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--white); color: var(--ink); }
+  body {
+    font-family: "Segoe UI", "Calibri", Arial, sans-serif;
+    font-size: 10pt;
+    line-height: 1.52;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 100%;
+    max-width: 100%;
+    min-height: 297mm;
+    padding: 0;
+    page-break-after: always;
+    position: relative;
+  }
+  .page:last-child { page-break-after: auto; }
+  h1, h2, h3, h4 { font-family: Georgia, "Times New Roman", serif; color: var(--navy); margin: 0; }
+  h1 { font-size: 26pt; line-height: 1.08; letter-spacing: -0.015em; }
+  h2 { font-size: 19pt; line-height: 1.15; margin: 0 0 2.5mm; }
+  h3 { font-size: 13pt; margin: 4mm 0 1.5mm; }
+  h4 { font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; letter-spacing: 0.08em; text-transform: uppercase; margin: 3.5mm 0 1.2mm; color: var(--navy-soft); }
+  p { margin: 0 0 2.5mm; }
+  .eyebrow {
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--amber);
+  }
+  .lede { font-size: 11pt; color: var(--muted); line-height: 1.5; }
+  .small { font-size: 8.4pt; color: var(--muted); }
+  .tiny { font-size: 7.4pt; color: var(--muted); }
+  .rule { height: 1px; background: var(--rule); margin: 4mm 0; }
+  .rule-thick { height: 3px; background: var(--navy); width: 18mm; margin: 3mm 0 5mm; }
+
+  /* Cover */
+  .cover {
+    background: var(--paper);
+    padding: 18mm 16mm 14mm;
+    min-height: 297mm;
+    position: relative;
+    overflow: hidden;
+  }
+  .cover::after {
+    content: "";
+    position: absolute;
+    right: -22mm; top: -22mm;
+    width: 92mm; height: 92mm;
+    border: 1.5px solid rgba(23, 41, 63, 0.18);
+    border-radius: 50%;
+  }
+  .cover::before {
+    content: "";
+    position: absolute;
+    right: 10mm; top: 10mm;
+    width: 38mm; height: 38mm;
+    border: 1px solid rgba(23, 41, 63, 0.12);
+    border-radius: 50%;
+  }
+  .brand { display: flex; align-items: center; gap: 5mm; }
+  .brand img { width: 20mm; height: 20mm; border-radius: 4mm; }
+  .brand-name { font-family: Georgia, serif; font-size: 16pt; font-weight: 700; color: var(--navy); line-height: 1.1; }
+  .brand-sub { font-size: 7.5pt; letter-spacing: 0.17em; text-transform: uppercase; color: var(--muted); margin-top: 1mm; }
+  .cover h1 { font-size: 40pt; margin: 20mm 0 4mm; max-width: 150mm; }
+  .cover .lede { font-size: 13pt; max-width: 132mm; }
+  .cover-hero {
+    margin-top: 12mm;
+    border: 1px solid var(--rule);
+    background: var(--white);
+    box-shadow: 0 2mm 6mm rgba(23, 41, 63, 0.12);
+    overflow: hidden;
+    height: 118mm;
+  }
+  .cover-hero img { width: 100%; display: block; margin-top: -4mm; }
+  .cover-foot {
+    position: absolute;
+    left: 16mm; right: 16mm; bottom: 12mm;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    font-size: 8pt; color: var(--muted);
+    border-top: 1px solid var(--rule); padding-top: 3mm;
+  }
+  .pill {
+    display: inline-block; border: 1px solid var(--navy); color: var(--navy);
+    border-radius: 2mm; padding: 1mm 2.4mm; font-size: 7.8pt; font-weight: 600;
+    margin-right: 1.5mm;
+  }
+  .cover-note {
+    margin-top: 5mm; font-size: 8.4pt; color: var(--muted);
+    border-left: 3px solid var(--verdigris); padding-left: 3mm;
+  }
+  .path {
+    font-family: Consolas, "Courier New", monospace;
+    background: var(--paper-deep);
+    border: 1px solid var(--rule);
+    border-radius: 1.5mm;
+    padding: 0.5mm 1.6mm;
+    font-size: 8.6pt;
+    color: var(--navy);
+    white-space: nowrap;
+  }
+
+  /* Content pages */
+  .content { padding: 12mm 15mm 9mm; }
+  .contents { columns: 2; column-gap: 10mm; margin-top: 2mm; }
+  .contents div { break-inside: avoid; padding: 1.2mm 0; border-bottom: 1px solid var(--rule); font-size: 9.4pt; }
+  .contents strong { color: var(--navy); }
+  .contents span { color: var(--muted); }
+
+  .callout {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--navy);
+    padding: 3.2mm 4.5mm;
+    margin: 3.5mm 0;
+    break-inside: avoid;
+  }
+  .callout.green { border-left-color: var(--verdigris); }
+  .callout.amber { border-left-color: var(--amber); }
+  .callout.red { border-left-color: var(--oxblood); }
+  .callout h4 { margin-top: 0; }
+  .callout p:last-child { margin-bottom: 0; }
+
+  ul, ol { margin: 0 0 3mm; padding-left: 5.5mm; }
+  li { margin-bottom: 1.2mm; }
+  li::marker { color: var(--navy); font-weight: 600; }
+
+  figure { margin: 3mm 0 5mm; break-inside: avoid; text-align: center; }
+  figure img { width: 91%; display: block; margin: 0 auto; border: 1px solid var(--rule); background: var(--white); }
+  figure img.compact { width: 86%; }
+  figcaption { font-size: 7.8pt; color: var(--muted); margin-top: 2mm; line-height: 1.4; text-align: left; }
+  figcaption b { color: var(--navy); font-weight: 600; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin: 3mm 0 5mm; }
+  th { text-align: left; background: var(--paper-deep); color: var(--navy); font-weight: 700; padding: 1.7mm 2.2mm; border-bottom: 1.5px solid var(--navy); }
+  td { padding: 1.7mm 2.2mm; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  tr { break-inside: avoid; }
+  td code, p code, li code { font-family: Consolas, monospace; font-size: 8.3pt; background: var(--paper-deep); padding: 0.2mm 1mm; border-radius: 1mm; }
+  td .path, dd .path { white-space: normal; word-break: break-word; }
+
+  .kv { display: grid; grid-template-columns: 34mm 1fr; gap: 1.5mm 3mm; font-size: 9pt; }
+  .kv dt { color: var(--navy); font-weight: 600; }
+  .kv dd { margin: 0; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .step {
+    border-top: 2px solid var(--navy);
+    padding-top: 2mm;
+    margin-bottom: 3mm;
+    break-inside: avoid;
+  }
+  .step-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8mm; }
+  .step .n {
+    font-family: Georgia, serif;
+    font-size: 18pt;
+    color: var(--amber);
+    line-height: 1;
+  }
+  .step h4 { margin: 1mm 0 1.5mm; }
+  .footer-line {
+    position: absolute; left: 15mm; right: 15mm; bottom: 8mm;
+    border-top: 1px solid var(--rule);
+    padding-top: 2mm;
+    font-size: 7.2pt; color: var(--muted);
+    display: flex; justify-content: space-between;
+  }
+  .badge { display: inline-block; font-size: 7.6pt; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; padding: 0.5mm 1.8mm; border-radius: 1mm; }
+  .b-green { background: #dcebe4; color: var(--verdigris); }
+  .b-amber { background: #efe4cc; color: var(--amber); }
+  .b-red { background: #f0dcd8; color: var(--oxblood); }
+  .b-navy { background: #dde3ea; color: var(--navy); }
+
+  @media print {
+    html, body { background: #fff; }
+    .page { break-after: page; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- COVER -->
+<section class="page cover">
+  <div class="brand">
+    <img src="images/app-icon.png" alt="LexResearch AI icon">
+    <div>
+      <div class="brand-name">LexResearch AI</div>
+      <div class="brand-sub">Local-first legal research</div>
+    </div>
+  </div>
+
+  <h1>User guide<br>for the desktop app</h1>
+  <p class="lede">One place to run a legal research paper from topic to a traceable publication package — on your own Windows machine.</p>
+
+  <div class="cover-hero">
+    <img src="images/dashboard-top.png" alt="LexResearch AI research dashboard">
+  </div>
+
+  <div class="cover-note">
+    <b>Nothing leaves this machine unless a switch allows it and a person asks.</b>
+    No manuscript is submitted, no editor is emailed, no fee is paid, and no claim is marked verified by a machine.
+  </div>
+
+  <div class="cover-foot">
+    <div>
+      <span class="pill">Version 1.3.0</span>
+      <span class="pill">Windows 11</span>
+      <span class="pill">13 December 2026</span>
+    </div>
+    <div>LexResearch AI — User Guide</div>
+  </div>
+</section>
+
+<!-- CONTENTS -->
+<section class="page content">
+  <p class="eyebrow">Start here</p>
+  <h2>What this application does</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">LexResearch AI manages a research project from idea to submission readiness. It is not an essay generator: every material claim is tied to a source, a locator and a verification state, and the platform stops where a human must decide.</p>
+
+  <div class="two-col" style="margin-top:5mm;">
+    <div>
+      <h4>It does</h4>
+      <ul>
+        <li>Discover academic literature and Indian legal material from free sources.</li>
+        <li>Deduplicate, screen, retrieve and index what it finds.</li>
+        <li>Maintain source provenance, pinpoints and a claim–evidence ledger.</li>
+        <li>Draft, check, revise and export a manuscript from recorded evidence.</li>
+        <li>Recommend venues and assemble a submission package.</li>
+        <li>Run the whole pipeline from one Start action and survive restarts.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>It refuses to</h4>
+      <ul>
+        <li>Submit a paper, email an editor or pay a fee.</li>
+        <li>Verify a fact, approve a gate or sign as a human.</li>
+        <li>Issue an originality certificate.</li>
+        <li>Invent citations, provisions, holdings or pinpoints.</li>
+        <li>Claim a journal is indexed without a recorded human check.</li>
+        <li>Switch silently to a paid model when the local model is unavailable.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+  <h3>Contents</h3>
+  <div class="contents">
+    <div><strong>1 · Launch the desktop app</strong><br><span>Executable, data folder, first run</span></div>
+    <div><strong>2 · Meet the dashboard</strong><br><span>Health strip, operator name, start panel</span></div>
+    <div><strong>3 · Create a research project</strong><br><span>The five-step brief</span></div>
+    <div><strong>4 · Start one research run</strong><br><span>Seven phases, one action</span></div>
+    <div><strong>5 · Work inside the project</strong><br><span>Stages, tabs and the guided flow</span></div>
+    <div><strong>6 · Read the research library</strong><br><span>Sources, authorities and screening</span></div>
+    <div><strong>7 · Use the evidence ledger</strong><br><span>Claims, support and pinpoints</span></div>
+    <div><strong>8 · Assemble the manuscript</strong><br><span>Readiness, checks, exports</span></div>
+    <div><strong>9 · Choose a venue</strong><br><span>Recommendation, package, gates</span></div>
+    <div><strong>10 · Decide at human gates</strong><br><span>What approval does and does not do</span></div>
+    <div><strong>11 · Settings and operations</strong><br><span>Budget, network, providers, logs</span></div>
+    <div><strong>12 · Troubleshooting</strong><br><span>Common states and what to do</span></div>
+    <div><strong>13 · Limits worth knowing</strong><br><span>Honest boundaries of the system</span></div>
+    <div><strong>14 · Quick reference</strong><br><span>Paths, keys and shortcuts</span></div>
+  </div>
+
+  <div class="callout green" style="margin-top:7mm;">
+    <h4>Every figure is a real screen</h4>
+    <p>Screenshots in this guide were captured from the running application on 13 December 2026, using the pilot project <b>AGENTIC-AI-DIGITAL-LENDING</b>. Counts and statuses reflect that project at that moment; your own projects will show their own numbers.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>1.3.0</span></div>
+</section>
+
+<!-- LAUNCH -->
+<section class="page content">
+  <p class="eyebrow">1 · Launch</p>
+  <h2>Start the desktop application</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The standalone build needs no Python installation and no virtual environment. It opens its own window, starts the local server, and stops the server when the window closes.</p>
+
+  <div class="step-grid">
+  <div class="step">
+    <div class="n">01</div>
+    <h4>Double-click the executable</h4>
+    <p>The delivered copy is on the Desktop:</p>
+    <p><span class="path">C:\Users\mohit\Desktop\LexResearch AI.exe</span></p>
+    <p>The build artifact is <span class="path">dist_app\LexResearchAI.exe</span>. Either file runs the same application. The first launch takes a few seconds longer while the bundle unpacks.</p>
+  </div>
+
+  <div class="step">
+    <div class="n">02</div>
+    <h4>Accept the SmartScreen prompt, once</h4>
+    <p>The build is unsigned, so Windows may ask for confirmation on first launch. Choose <b>More info</b> → <b>Run anyway</b>. There is no installer, registry entry or background service.</p>
+  </div>
+
+  <div class="step">
+    <div class="n">03</div>
+    <h4>Wait for the window</h4>
+    <p>The app shows the workbench in a native WebView2 window. If WebView2 cannot start, it falls back to an Edge app window. If neither can open, an error dialog points at the log.</p>
+    <p class="small">Log for the executable: <span class="path">%LOCALAPPDATA%\LexResearch AI\logs\desktop.log</span></p>
+  </div>
+
+  <div class="step">
+    <div class="n">04</div>
+    <h4>Know where your data lives</h4>
+    <p>The executable keeps writable data in its own folder and never writes beside itself:</p>
+    <p><span class="path">%LOCALAPPDATA%\LexResearch AI\</span> — <b>data</b>, <b>outputs</b>, <b>logs</b>, WebView profile.</p>
+    <p>Set <span class="path">LRP_HOME</span> before launching to use a different folder. A <span class="path">.env</span> placed there overrides individual settings.</p>
+  </div>
+  </div>
+
+  <div class="callout amber">
+    <h4>Two stores by design</h4>
+    <p>The Desktop executable and the repository shortcut use different data folders. A project created in one is not visible in the other unless you deliberately copy the database file or point both at one file with <span class="path">LRP_HOME</span> or <span class="path">LRP_DATABASE_PATH</span>. Nothing is merged automatically.</p>
+  </div>
+
+  <h4>Two ways to launch</h4>
+  <table>
+    <tr><th style="width:38mm;">&nbsp;</th><th>Desktop executable</th><th>Repository shortcut</th></tr>
+    <tr><td><b>Needs Python</b></td><td>No — the runtime is inside the file.</td><td>Yes — uses the repository <span class="path">.venv</span>.</td></tr>
+    <tr><td><b>Data folder</b></td><td><span class="path">%LOCALAPPDATA%\LexResearch AI</span></td><td>The repository's <span class="path">data\</span> folder.</td></tr>
+    <tr><td><b>Best for</b></td><td>Daily use, or a machine without a development setup.</td><td>Development, tests and source-level inspection.</td></tr>
+  </table>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Launch</span></div>
+</section>
+
+<!-- DASHBOARD -->
+<section class="page content">
+  <p class="eyebrow">2 · Dashboard</p>
+  <h2>The first screen</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Every figure on the dashboard is read from the local SQLite database. The numbers are not placeholders and not a target: they are what the backend returned.</p>
+
+  <figure>
+    <img class="compact" src="images/dashboard-top.png" alt="Dashboard with the one-action start panel, run list and summary figures">
+    <figcaption><b>Figure 1.</b> The dashboard opens with one dominant action: <b>Start research</b>. The strip above it reports backend, database, local AI, provider, offline, paid-API, gate and key state, with the time it was read.</figcaption>
+  </figure>
+
+  <h4>What to look at first</h4>
+  <table>
+    <tr><th style="width:36mm;">Area</th><th>What it tells you</th></tr>
+    <tr><td><b>Health strip</b></td><td>Whether the backend and database are reachable, whether the local model and providers are available, and whether paid APIs are blocked. Each item loads independently, so the app still opens without Ollama.</td></tr>
+    <tr><td><b>Actor</b></td><td>The name that signs human-only decisions. Set it in the header before recording any approval. A machine-shaped actor is refused.</td></tr>
+    <tr><td><b>Start research</b></td><td>Write a working title and research problem, then press once. A durable run is created; pressing again returns the same run rather than starting a duplicate.</td></tr>
+    <tr><td><b>Research runs</b></td><td>One row per project, newest first. Status, phase, heartbeat and pending gate come from the backend run record. The summary cards above repeat projects, recorded sources, spend and gates waiting.</td></tr>
+  </table>
+
+  <div class="callout">
+    <h4>Set your name first</h4>
+    <p>Press the <b>ACTOR</b> control in the header and enter your name. The name is kept in the browser profile on this machine. The same name appears in the approval record and in exported reports. A decision signed by nobody is refused with <b>human_actor_required</b>.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Dashboard</span></div>
+</section>
+
+<section class="page content">
+  <p class="eyebrow">2 · Dashboard, continued</p>
+  <h2>Projects, runs and gates</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Below the start panel, the dashboard summarises every project and every gate waiting on a person. Both panels are read-only; the workspace that owns the record is one click away.</p>
+
+  <figure>
+    <img src="images/dashboard-bottom.png" alt="Dashboard lower section with summary cards, project rows and gates waiting on a person">
+    <figcaption><b>Figure 1b.</b> Summary cards, project rows and gates. A project row reports stage, thesis state, readiness, budget, paid-API state and the last update; the gates panel names the exact question, estimated cost, requester and opening time.</figcaption>
+  </figure>
+
+  <h4>Reading the lower dashboard</h4>
+  <table>
+    <tr><th style="width:36mm;">Area</th><th>What it tells you</th></tr>
+    <tr><td><b>Project row</b></td><td>Current stage, thesis state, readiness, budget against the ceiling, paid-API state and last update. Open it to reach the seventeen workspaces.</td></tr>
+    <tr><td><b>Gates waiting</b></td><td>The gate name, project, exact question, estimated cost, requester and opening time. A row is a request for judgement, not an error.</td></tr>
+    <tr><td><b>Evidence and budget</b></td><td>Recorded sources, full-text capture and human verification as separate bars; spend and remaining against the ceiling. A grey segment means the claim cannot be carried yet.</td></tr>
+  </table>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Dashboard</span></div>
+</section>
+
+<!-- NEW PROJECT -->
+<section class="page content">
+  <p class="eyebrow">3 · New project</p>
+  <h2>Create the brief</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">A project is created once, in five steps. Nothing is written to the database until the final step, and the request that writes it is a single API call.</p>
+
+  <figure>
+    <img src="images/new-project.png" alt="New research project wizard, step 1: research brief">
+    <figcaption><b>Figure 2.</b> Step 1 of the five-step wizard. A title of at least three characters is required; the research problem becomes the anchor the later manuscript must address.</figcaption>
+  </figure>
+
+  <div class="two-col">
+    <div>
+      <h4>The five steps</h4>
+      <ol>
+        <li><b>Research brief</b> — title, problem and primary jurisdiction.</li>
+        <li><b>Research design</b> — type of study, depth and time window.</li>
+        <li><b>Research sources</b> — which free academic and legal providers to use.</li>
+        <li><b>AI configuration</b> — local model, or a hosted endpoint you explicitly configure.</li>
+        <li><b>Review and create</b> — the one request that writes the project.</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Good input, better output</h4>
+      <ul>
+        <li>State what is unsettled, why it matters, and what the paper should establish.</li>
+        <li>Name the jurisdiction precisely; add comparators only if the design needs them.</li>
+        <li>Use the keywords the literature itself uses, including statutory names.</li>
+        <li>A vague brief produces vague search strings; the platform will not invent a scope for you.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout green">
+    <h4>After creation</h4>
+    <p>Open the project and press <b>Start research</b> on the Overview tab. The run is durable: closing the window or the browser does not stop it, and a process restart parks it as <b>PAUSED</b> with a resume instruction.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>New project</span></div>
+</section>
+
+<!-- WORKSPACE OVERVIEW -->
+<section class="page content">
+  <p class="eyebrow">4 · Start one run</p>
+  <h2>The project workspace</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">One workspace holds the whole project: sixteen stages on the rail, seventeen tabs for the record, and a guided flow that sequences the real pipeline behind a single start action.</p>
+
+  <figure>
+    <img src="images/workspace-top.png" alt="Project workspace with stage rail, summary cards, tabs and the seven-phase guided flow">
+    <figcaption><b>Figure 3.</b> The Overview tab. The stage rail shows what the backend actually recorded; the seven phase cards are the guided flow, not a second pipeline. Completed phases are ticked, the current phase is marked, and pending phases state what is waiting.</figcaption>
+  </figure>
+
+  <h4>The seven phases</h4>
+  <table>
+    <tr><th style="width:8mm;">#</th><th>Phase</th><th>What the run does</th></tr>
+    <tr><td>01</td><td><b>Choose the research topic</b></td><td>Generates candidate problems and scores them against recorded signals.</td></tr>
+    <tr><td>02</td><td><b>Approve the research protocol</b></td><td>Freezes the fifteen-field design the researcher approves before work starts.</td></tr>
+    <tr><td>03</td><td><b>Approve the publication target</b></td><td>Records the venue and the human choice behind it.</td></tr>
+    <tr><td>04</td><td><b>Research</b></td><td>Runs discovery, screening, retrieval, legal collection and synthesis.</td></tr>
+    <tr><td>05</td><td><b>Review the evidence</b></td><td>Shows the ledger: which claims have support and which still do not.</td></tr>
+    <tr><td>06</td><td><b>Manuscript, peer review and revisions</b></td><td>Assembles, checks and revises a candidate manuscript.</td></tr>
+    <tr><td>07</td><td><b>Publication package</b></td><td>Prepares files; the act of submitting stays a human step.</td></tr>
+  </table>
+
+  <div class="callout amber">
+    <h4>Start once, then let it work</h4>
+    <p>Press <b>Start research</b> once. The backend advances the run in its own thread, step by step, and persists every output and audit row. You do not start “Agent 2”, then “Agent 3”. A duplicate Start returns the existing run with <b>created=false</b>.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Workspace</span></div>
+</section>
+
+<!-- FLOW DETAIL -->
+<section class="page content">
+  <p class="eyebrow">5 · Inside the run</p>
+  <h2>What the run is doing</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The run panel and the step table are the honest view: completed steps are counted, waiting gates are named, and blocked steps say why they cannot start.</p>
+
+  <figure>
+    <img src="images/workspace-flow.png" alt="Run controls, workflow step table, working thesis and run history">
+    <figcaption><b>Figure 4.</b> Below the phases: run controls, the 47 declared steps with their agent and output, the working thesis, and the run history. A step waiting for a human is not silently skipped; it is listed as blocked.</figcaption>
+  </figure>
+
+  <h4>Control the run</h4>
+  <ul>
+    <li><b>Resume last run</b> — continue a paused or interrupted run. Completed stages are never re-run.</li>
+    <li><b>Start research</b> — create the run if none exists; otherwise return the same one.</li>
+    <li><b>Max steps this call</b> — bound one chunk of work. The run checkpoints and can continue later.</li>
+    <li><b>Halt on block</b> — stop the chunk at the first human gate or missing prerequisite instead of racing ahead.</li>
+  </ul>
+
+  <div class="two-col">
+    <div class="callout green">
+      <h4>Durable</h4>
+      <p>Closing the browser does not stop the worker. A process restart marks the run <b>PAUSED</b> with “interrupted by a process restart; resume to continue”. Resume continues without duplication or gate bypass.</p>
+    </div>
+    <div class="callout red">
+      <h4>Not magic</h4>
+      <p>A step can fail for a real reason: no network, a provider rate limit, a model timeout, or a missing approval. The failure is written down and the independent branches continue. Nothing is papered over with a green tick.</p>
+    </div>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Inside the run</span></div>
+</section>
+
+<!-- LIBRARY -->
+<section class="page content">
+  <p class="eyebrow">6 · Sources</p>
+  <h2>The research library</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Discovery collects metadata; screening decides what is worth reading; retrieval captures text only where access is legitimate. Every row keeps its provider, verification state and access state.</p>
+
+  <figure>
+    <img src="images/literature.png" alt="Literature tab with library filters and a list of records">
+    <figcaption><b>Figure 5.</b> The Literature tab on the pilot project. 432 records were discovered, 381 screened, and 0 verified by a human at that moment. “Not verified” is a real state, not an error.</figcaption>
+  </figure>
+
+  <div class="two-col">
+    <div>
+      <h4>What the columns mean</h4>
+      <dl class="kv">
+        <dt>Screening</dt><dd>Include, exclude, defer or review — with the rule that produced it.</dd>
+        <dt>Full text</dt><dd>Bound or available only where a legitimate open route exists; a paywall is not bypassed.</dd>
+        <dt>Verification</dt><dd><b>VERIFIED</b> requires a named human. A model can mark text machine-derived, never verified.</dd>
+      </dl>
+    </div>
+    <div>
+      <h4>Legal authorities</h4>
+      <p>Statutes, provisions, circulars, guidance and judgments are kept as authorities, not as ordinary papers. In-force status, commencement and amendments start <b>UNKNOWN</b> / <b>NOT_VERIFIED</b> until a person checks the official source.</p>
+      <p class="small">A judgment without a URL is not recorded as an authority. A headnote is not treated as the judgment.</p>
+    </div>
+  </div>
+
+  <div class="callout amber">
+    <h4>Retrieval is not relevance</h4>
+    <p>Keyword search on Indian regulator sites returns many recent circulars that are not topically relevant. The platform keeps them, labels them and expects screening. It does not pretend that a search hit is authority for a proposition.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Sources</span></div>
+</section>
+
+<!-- LEDGER -->
+<section class="page content">
+  <p class="eyebrow">7 · Integrity</p>
+  <h2>The evidence ledger</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">This is the trust feature. Every material claim should resolve to support, a locator and a verification state. A claim without support is shown as a gap, not filled with a plausible-looking citation.</p>
+
+  <figure>
+    <img src="images/evidence-ledger.png" alt="Evidence ledger with claim counts, evidence gaps and quote checking">
+    <figcaption><b>Figure 6.</b> The ledger separates claims on record, human-verified claims, citation-quotable support and claims with no support. On this pilot snapshot the manuscript had not yet produced claims, so the ledger correctly shows zero rather than inventing rows.</figcaption>
+  </figure>
+
+  <h4>Rules the code enforces</h4>
+  <ul>
+    <li><b>Human verification only.</b> <b>VERIFIED</b> and <b>PARTIALLY_VERIFIED</b> require <span class="path">actor_kind == "USER"</span> and, for a claim, a source with captured text. A machine signer raises <b>VerificationDenied</b>; through the API that is a 403 with <b>human_actor_required</b>.</li>
+    <li><b>Quotes are checked.</b> The quote verifier answers matched, not matched, or not checkable because no text was stored. It does not guess.</li>
+    <li><b>Pinpoints come from the document.</b> Page numbers and paragraph locators come from the stored page map, never from a model's imagination.</li>
+    <li><b>Contradictions stay visible.</b> A source can support, contradict, qualify or contextualise. The ledger keeps the relationship.</li>
+  </ul>
+
+  <div class="callout red">
+    <h4>What the ledger is not</h4>
+    <p>It is not a plagiarism checker and not an originality certificate. It is a record of which claims have which support. Absence of overlap is a search boundary, not proof of novelty.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Evidence ledger</span></div>
+</section>
+
+<!-- MANUSCRIPT -->
+<section class="page content">
+  <p class="eyebrow">8 · Manuscript</p>
+  <h2>From evidence to a paper</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The manuscript is assembled from recorded evidence and then checked. The exporter produces files locally; it never uploads them anywhere.</p>
+
+  <figure>
+    <img src="images/manuscript.png" alt="Manuscript tab with assembly status, export controls and originality assessment">
+    <figcaption><b>Figure 7.</b> The Manuscript tab. Export controls produce DOCX, PDF, Markdown, bibliography, RIS/BibTeX, the evidence ledger and the network. The originality panel reports a bounded comparison and the coverage it could not check.</figcaption>
+  </figure>
+
+  <div class="two-col">
+    <div>
+      <h4>Readiness, not a verdict</h4>
+      <p>The readiness figure is a machine signal built from checks. It is not a journal's decision and not a human approval. A <b>FINAL_MANUSCRIPT</b> gate still requires a named person.</p>
+      <h4>Checks before export</h4>
+      <ul>
+        <li>Citation integrity against records that exist.</li>
+        <li>Privacy check and unresolved-verification list.</li>
+        <li>Style, structure and claim–citation reconciliation.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Exports</h4>
+      <ul>
+        <li>Manuscript DOCX, PDF and Markdown.</li>
+        <li>Bibliography, RIS and BibTeX.</li>
+        <li>Claim–evidence ledger, authorities register and source manifest.</li>
+        <li>Peer-review report, venue suitability, protocol and run report.</li>
+      </ul>
+      <p class="small">The DOCX writer numbers citations as endnotes and adds a conversion note; it cannot create real Word footnote parts. Journal house styles are not implemented.</p>
+    </div>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Manuscript</span></div>
+</section>
+
+<section class="page content">
+  <p class="eyebrow">8 · Manuscript, continued</p>
+  <h2>Exports and the originality boundary</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Exporting is a local file operation. The originality comparison is a bounded finding about a scoped corpus, not a certificate and not a journal's decision.</p>
+
+  <figure>
+    <img src="images/manuscript-exports.png" alt="Manuscript export controls with citation style and bundle options, above the originality panel">
+    <figcaption><b>Figure 7b.</b> Exports are written under the configured export directory. A bundle path that resolves outside it is refused. The originality panel directly below reports the finding, its coverage and the works it could not screen.</figcaption>
+  </figure>
+
+  <div class="callout amber">
+    <h4>The originality finding is bounded</h4>
+    <p>It compares a scoped corpus and reports the dimensions it checked and those it could not. The word “certificate” appears only in the sentence saying none is issued. A human must read the closest works before accepting a differentiation claim.</p>
+  </div>
+
+  <h4>Read the finding in this order</h4>
+  <ul>
+    <li><b>Finding and confidence</b> — for example <b>INSUFFICIENT_EVIDENCE</b>; confidence is separate from the overlap bars.</li>
+    <li><b>Corpus and searches</b> — which providers were queried, how many searches were logged and how many records were screened.</li>
+    <li><b>Dimensions</b> — topic, question, doctrine, method, thesis and contribution, each with its own measured overlap.</li>
+    <li><b>Stated limits</b> — no abstract screening, no full-text comparison, no non-English works and no books outside the providers' reach.</li>
+  </ul>
+
+  <p class="small">A high overlap bar is a prompt to read, not a plagiarism verdict. A low bar is not proof of originality. The finding is one input to the <b>ORIGINALITY_CONCLUSION</b> gate, where a named person records the judgement.</p>
+
+  <p style="font-family:Georgia,serif; font-size:13pt; line-height:1.35; color:var(--navy); margin:9mm 0 2mm;">“It is a finding to be judged, not a certificate.”</p>
+  <p class="tiny">The Manuscript tab states this above the originality comparison.</p>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Manuscript</span></div>
+</section>
+
+<!-- PUBLICATION -->
+<section class="page content">
+  <p class="eyebrow">9 · Publication</p>
+  <h2>Choose a venue and prepare the package</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The platform recommends; a person chooses. It can prepare a package; it cannot submit it, accept declarations or pay a fee.</p>
+
+  <figure>
+    <img src="images/publication.png" alt="Publication tab with ranked venue recommendations and package controls">
+    <figcaption><b>Figure 8.</b> The Publication tab opens with the best, second and third venue recommendation, the eight weighted factors, twelve due-diligence dimensions and integrity flags. Indexing remains <b>NOT_CHECKED</b> unless a person recorded it from the official list.</figcaption>
+  </figure>
+
+  <h4>What the recommendation shows</h4>
+  <ul>
+    <li><b>Fit and reasons</b> — scope, method, type and audience, with the weight of each factor.</li>
+    <li><b>Cost and waiver</b> — APC evidence, with “not recorded” where the record does not know.</li>
+    <li><b>Integrity flags</b> — missing indexing evidence, budget gaps, duplicate or weak records. Flags are not silently cancelled by a score.</li>
+    <li><b>Package controls</b> — choose a stored venue, build the anonymised package, and see exactly what is not automatic.</li>
+  </ul>
+
+  <div class="callout red">
+    <h4>There is no submit button that submits</h4>
+    <p>The submission endpoint returns <b>409 submission_not_automated</b> with the human steps. The platform never logs into a journal portal, emails an editor, accepts a legal declaration or pays an APC. You submit in the publisher's own portal.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Publication</span></div>
+</section>
+
+<!-- APPROVALS -->
+<section class="page content">
+  <p class="eyebrow">10 · Human gates</p>
+  <h2>Decide what only a person can decide</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">A gate is a request for judgement. Approving it records a decision; it does not perform the gated act. The approval centre states both sides on every row.</p>
+
+  <figure>
+    <img src="images/approvals-gates.png" alt="Approval centre showing gate definitions and pending decisions">
+    <figcaption><b>Figure 9.</b> The approval centre. Each gate explains what approval does and does not do. A pending row is not a failure; it is the workflow waiting where it should.</figcaption>
+  </figure>
+
+  <h4>Typical gates</h4>
+  <table>
+    <tr><th style="width:46mm;">Gate</th><th>Asks you to</th></tr>
+    <tr><td><b>FINAL_THESIS</b></td><td>Accept the thesis statement as your own position.</td></tr>
+    <tr><td><b>RESEARCH_PROTOCOL</b></td><td>Freeze the design the run will execute.</td></tr>
+    <tr><td><b>ORIGINALITY_CONCLUSION</b></td><td>Review the bounded originality finding; no certificate is issued.</td></tr>
+    <tr><td><b>FINAL_MANUSCRIPT</b></td><td>Mark a candidate version as final for your records.</td></tr>
+    <tr><td><b>JOURNAL_SELECTION</b></td><td>Choose the venue you will approach yourself.</td></tr>
+    <tr><td><b>SUBMIT_PAPER / MAKE_PAYMENT</b></td><td>Record a human step that happened outside the platform — never performed here.</td></tr>
+  </table>
+
+  <div class="callout">
+    <h4>Signed by a person</h4>
+    <p>Every decision requires a named human actor. An automated or machine-shaped actor is refused with <b>human_actor_required</b>. The refusal is the guarantee working, not a bug to route around. Approving a gate resumes the run automatically.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Human gates</span></div>
+</section>
+
+<!-- SETTINGS -->
+<section class="page content">
+  <p class="eyebrow">11 · Settings</p>
+  <h2>Budget, network and providers</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Platform settings are read-only by design. The values come from <span class="path">.env</span> or the environment; the page shows what is in force, not a form that quietly changes it.</p>
+
+  <figure>
+    <img src="images/platform.png" alt="Platform settings showing researcher profile, money and network controls">
+    <figcaption><b>Figure 10.</b> Profile, money, network, upload and audit settings. A secret is reported as set or missing — never printed. Every value has a source, default and current state.</figcaption>
+  </figure>
+
+  <div class="two-col">
+    <div>
+      <h4>Money</h4>
+      <ul>
+        <li>Default project ceiling: <b>₹200</b>.</li>
+        <li>Paid APIs: <b>off</b> by default; paid allowance <b>₹0</b>.</li>
+        <li>A chargeable call is refused before it leaves the machine and written to the audit with <b>blocked=True</b>.</li>
+        <li>Manual costs need a named human.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Network</h4>
+      <ul>
+        <li>Offline mode stops collection without pretending the corpus is complete.</li>
+        <li>Free providers are enabled per project; rate limits and robots rules still apply.</li>
+        <li>Manuscript text stays local unless an external upload is explicitly allowed and approved at a gate.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout green">
+    <h4>Where settings live</h4>
+    <p>Settings come from environment variables with the <span class="path">LRP_</span> prefix, or from a <span class="path">.env</span> file. The packaged executable reads an optional <span class="path">.env</span> from <span class="path">%LOCALAPPDATA%\LexResearch AI</span> before importing its configuration. An explicit environment variable always wins.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Settings</span></div>
+</section>
+
+<section class="page content">
+  <p class="eyebrow">11 · Settings, continued</p>
+  <h2>Reading the Operations page</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The Operations page reports what the running process can see: database, model, spend, backups, schema and free disk. It is monitoring, not a second control panel.</p>
+
+  <figure>
+    <img src="images/operations.png" alt="Operations page with database, local model, spend, backups, schema and diagnostics readings">
+    <figcaption><b>Figure 10b.</b> Every reading is derived from the running process. Secrets are reported as set or missing, never printed. Recovery actions that would change data require a named human and are refused as machine requests.</figcaption>
+  </figure>
+
+  <h4>What the readings mean</h4>
+  <table>
+    <tr><th style="width:40mm;">Reading</th><th>What it tells you</th></tr>
+    <tr><td><b>Database and schema</b></td><td>Whether the SQLite file is reachable, plus WAL mode and the schema version. A schema behind the app triggers a migration on start.</td></tr>
+    <tr><td><b>Model and spend</b></td><td>The configured local model, whether the runtime is present, and recorded spend against the ceiling. Neither a model nor a spend row approves anything.</td></tr>
+    <tr><td><b>Backups and disk</b></td><td>Verified backup count, newest backup time, free disk and the gates waiting on a named human. Create, restore and cleanup are human-only.</td></tr>
+  </table>
+
+  <p class="small">The scheduler is off by default. Turning a job on cannot approve, verify, submit or pay; those actions still pass through the human gates.</p>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Settings</span></div>
+</section>
+
+<!-- TROUBLESHOOTING -->
+<section class="page content">
+  <p class="eyebrow">12 · Help</p>
+  <h2>Troubleshooting</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">Most states that look like errors are the platform telling the truth about a boundary: a missing provider, a paused run, a gate, or a model that timed out.</p>
+
+  <table>
+    <tr><th style="width:62mm;">Symptom</th><th>What it means and what to do</th></tr>
+    <tr><td><b>PAUSED — interrupted by a process restart</b></td><td>The application stopped mid-run. Press <b>Resume</b>. Completed stages are not re-run.</td></tr>
+    <tr><td><b>per-run request ceiling reached</b></td><td>The chunk reached its request limit. Resume; the round continues where it stopped.</td></tr>
+    <tr><td><b>START returns created=false</b></td><td>An active run already exists for this project. Open it instead of creating a duplicate.</td></tr>
+    <tr><td><b>Provider rows say OFFLINE</b></td><td>Offline mode is on, or the provider is unreachable. Turn offline off to collect, and check the provider state on Operations.</td></tr>
+    <tr><td><b>HTTP 429 / provider exploded</b></td><td>A rate limit or transient failure. The pair retries next round; independent providers continue.</td></tr>
+    <tr><td><b>Local AI: timeout / fallback used</b></td><td>The local model exceeded the call timeout. The step fell back deterministically and labelled the output. Raise the timeout deliberately, or use a faster endpoint.</td></tr>
+    <tr><td><b>No venues found</b></td><td>Venue discovery needs network. Add a venue manually; verification remains a human step.</td></tr>
+    <tr><td><b>No window / WebView2 error</b></td><td>The app falls back to an Edge app window. If neither opens, read <span class="path">%LOCALAPPDATA%\LexResearch AI\logs\desktop.log</span>.</td></tr>
+    <tr><td><b>SmartScreen warning</b></td><td>The executable is unsigned. Use <b>More info</b> → <b>Run anyway</b> after confirming the file is the one you built or received.</td></tr>
+    <tr><td><b>Project missing after switching launch method</b></td><td>The executable and repository shortcut use separate data folders. Pick one, or point both at the same database deliberately.</td></tr>
+  </table>
+
+  <div class="callout">
+    <h4>If a run looks stuck</h4>
+    <p>Check the run's heartbeat and the step state, then the desktop log. Recovery uses thread liveness, not only the heartbeat; a long chunk can show an old heartbeat while the thread is alive. Do not delete the database to “reset” it — that would destroy the research record.</p>
+  </div>
+
+  <h4>First diagnostic steps</h4>
+  <ol>
+    <li><b>Read the header strip.</b> A red or absent backend, database or local-AI state tells you which layer failed before you open a run.</li>
+    <li><b>Open Operations.</b> Provider health, recent jobs, audit rows and the schema version are recorded there.</li>
+    <li><b>Open the run's step table.</b> A failed step carries its error; a blocked step names the gate or prerequisite it is waiting for.</li>
+    <li><b>Read the desktop log.</b> For the packaged app: <span class="path">%LOCALAPPDATA%\LexResearch AI\logs\desktop.log</span>. For the repository shortcut: <span class="path">logs\desktop.log</span>.</li>
+    <li><b>Do not delete the database.</b> A backup and a resume are safer than a reset that destroys the source register and evidence ledger.</li>
+  </ol>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Troubleshooting</span></div>
+</section>
+
+<!-- LIMITS -->
+<section class="page content">
+  <p class="eyebrow">13 · Boundaries</p>
+  <h2>What this system does not claim</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The boundaries are part of the product. A program that cannot break a promise is worth more than a policy document that asks it not to.</p>
+
+  <div class="two-col">
+    <div>
+      <h4>Research limits</h4>
+      <ul>
+        <li>Collection is only as good as the free sources. Scopus, Web of Science, SSCI and UGC-CARE have no free machine route here; they remain <b>NOT_CHECKED</b> with official URLs for a human.</li>
+        <li>Google Scholar and Consensus have no API in this build. SSRN is metadata-only.</li>
+        <li>Paywalls are not bypassed; scanned PDFs without a text layer are flagged, not guessed.</li>
+        <li>Absence of overlap is a search boundary, not evidence of novelty.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Legal limits</h4>
+      <ul>
+        <li>In-force status, amendments and commencement start <b>UNKNOWN</b> and require confirmation against the official source.</li>
+        <li>Statutory text extraction is literal-substring based; it does not interpret provisions.</li>
+        <li>A judgment without a URL is not recorded; case analysis fields are machine-derived.</li>
+        <li>Nothing in the platform is legal advice.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="two-col" style="margin-top:4mm;">
+    <div>
+      <h4>Machine limits</h4>
+      <ul>
+        <li>The default local model is <b>qwen2.5:7b-instruct</b> at temperature 0.15 — useful for structuring and critique, not an authority.</li>
+        <li>Model output is labelled <b>AI_INFERENCE</b> and <b>requires_human_review</b>; it never becomes a verified fact.</li>
+        <li>A complete live gate-to-package journey has not been observed in one sitting on this CPU-only workstation.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Operational limits</h4>
+      <ul>
+        <li>Single-user, single-machine, bound to <b>127.0.0.1</b>. No login layer.</li>
+        <li>SQLite is not encrypted at rest; use BitLocker or EFS on a shared disk.</li>
+        <li>The executable is unsigned; a signed installer is a release task, not a claim made here.</li>
+        <li>No cloud sync, multi-user collaboration or background service.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout red">
+    <h4>Before calling a paper publication-ready</h4>
+    <p>The evidence ledger must be complete with human verification for every cited proposition; citation integrity and privacy checks must pass; a named human must approve the final manuscript; a human must choose the journal and check its indexing; and the author must submit in the publisher's portal. This platform prepares the record. It does not replace the author.</p>
+  </div>
+
+  <div style="margin-top:9mm; border-top:1px solid var(--rule); padding-top:6mm;">
+    <p style="font-family:Georgia,serif; font-size:15pt; line-height:1.35; color:var(--navy); margin-bottom:3mm;">“A project that produces a manuscript but cannot provide its source trail is not complete.”</p>
+    <p class="small">The standard this platform is built to meet: every material claim traceable, every legal status dated, every decision signed.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Boundaries</span></div>
+</section>
+
+<!-- STATUS + FINAL CHECK -->
+<section class="page content">
+  <p class="eyebrow">13 · Boundaries</p>
+  <h2>Status words, and the final check</h2>
+  <div class="rule-thick"></div>
+  <p class="lede">The labels are not decoration. Each one tells you what kind of knowledge you are looking at, and who is allowed to change it.</p>
+
+  <h4>Status vocabulary</h4>
+  <table>
+    <tr><th style="width:48mm;">Label</th><th>What it means</th></tr>
+    <tr><td><b>VERIFIED</b></td><td>A named human checked the item against the recorded source. Only a person can set this.</td></tr>
+    <tr><td><b>PARTIALLY_VERIFIED</b></td><td>A named human accepted part of the item and left the remainder open.</td></tr>
+    <tr><td><b>NOT_VERIFIED</b></td><td>No person has checked it. The platform will not present it as settled.</td></tr>
+    <tr><td><b>NOT_CHECKED</b></td><td>A claim about the outside world (for example, indexing) was never checked. It is not a “no”.</td></tr>
+    <tr><td><b>UNKNOWN</b></td><td>The record does not know yet — common for in-force status and commencement.</td></tr>
+    <tr><td><b>AI_INFERENCE</b></td><td>A model produced the text. It is labelled and requires human review; it never becomes a verified fact.</td></tr>
+    <tr><td><b>COMPLETED_WITH_WARNINGS</b></td><td>The run finished while some required checks remained open or some optional branches failed.</td></tr>
+  </table>
+
+  <h4>Before you call it publication-ready</h4>
+  <ol>
+    <li>The evidence ledger is complete, with human verification for every cited proposition.</li>
+    <li>Citation integrity and privacy checks pass, and unresolved items are on the outstanding list.</li>
+    <li>A named human approves the final manuscript version.</li>
+    <li>A named human selects the target journal and checks its indexing from the official list.</li>
+    <li>The submission package, declarations and checklist are reviewed by the author.</li>
+    <li>The author submits in the publisher's portal. This platform never performs that act.</li>
+  </ol>
+
+  <h4>If an error is found later</h4>
+  <ol>
+    <li>Report the suspected error and freeze the affected version.</li>
+    <li>Recheck the source and the legal currentness date.</li>
+    <li>Correct the claim and every downstream citation.</li>
+    <li>Publish a version note and preserve the previous version and correction history.</li>
+  </ol>
+
+  <h4>Where the labels appear</h4>
+  <table>
+    <tr><th style="width:52mm;">Label</th><th>Typical place</th></tr>
+    <tr><td><b>VERIFIED / PARTIALLY_VERIFIED / NOT_VERIFIED</b></td><td>The evidence ledger, per source and per claim. Only a named human can set verification.</td></tr>
+    <tr><td><b>NOT_CHECKED</b></td><td>Publication indexing and venue due diligence, until a person records the official list.</td></tr>
+    <tr><td><b>UNKNOWN</b></td><td>In-force status and commencement, until confirmed against the official source.</td></tr>
+    <tr><td><b>AI INFERENCE</b></td><td>Model-written analysis and drafts. It never becomes a verified fact automatically.</td></tr>
+  </table>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Status and final check</span></div>
+</section>
+
+<!-- QUICK REFERENCE -->
+<section class="page content">
+  <p class="eyebrow">14 · Quick reference</p>
+  <h2>Paths, keys and shortcuts</h2>
+  <div class="rule-thick"></div>
+
+  <h4>Application and data</h4>
+  <table>
+    <tr><th style="width:40mm;">Item</th><th>Location</th></tr>
+    <tr><td>Desktop application</td><td><span class="path">C:\Users\mohit\Desktop\LexResearch AI.exe</span></td></tr>
+    <tr><td>Build artifact</td><td><span class="path">dist_app\LexResearchAI.exe</span></td></tr>
+    <tr><td>Executable data folder</td><td><span class="path">%LOCALAPPDATA%\LexResearch AI</span></td></tr>
+    <tr><td>Executable log</td><td><span class="path">%LOCALAPPDATA%\LexResearch AI\logs\desktop.log</span></td></tr>
+    <tr><td>Repository shortcut log</td><td><span class="path">logs\desktop.log</span></td></tr>
+    <tr><td>Local database (executable)</td><td><span class="path">%LOCALAPPDATA%\LexResearch AI\data\legalresearch.sqlite3</span></td></tr>
+    <tr><td>Outputs and exports</td><td><span class="path">%LOCALAPPDATA%\LexResearch AI\outputs</span> and <span class="path">outputs\exports</span></td></tr>
+    <tr><td>Change the data folder</td><td>Set <span class="path">LRP_HOME</span> before launch.</td></tr>
+  </table>
+
+  <h4>Commands for the repository build</h4>
+  <table>
+    <tr><th style="width:40mm;">Task</th><th>Command</th></tr>
+    <tr><td>Install and launch from source</td><td><span class="path">powershell -ExecutionPolicy Bypass -File .\install_and_launch.ps1</span></td></tr>
+    <tr><td>Install the Desktop shortcut</td><td><span class="path">powershell -ExecutionPolicy Bypass -File .\scripts\install_desktop_shortcut.ps1</span></td></tr>
+    <tr><td>Rebuild the web client</td><td><span class="path">npm --prefix frontend run build</span></td></tr>
+    <tr><td>Rebuild the executable</td><td><span class="path">.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --distpath dist_app --workpath build_exe packaging\LexResearchAI.spec</span></td></tr>
+    <tr><td>Run the test suite</td><td><span class="path">$env:PYTHONPATH = "src"; python -m pytest tests -q</span></td></tr>
+  </table>
+
+  <h4>Keyboard and accessibility</h4>
+  <ul>
+    <li>All primary actions are reachable with <b>Tab</b> and operable with <b>Enter</b> or <b>Space</b>; focus-visible rings follow the ink-on-paper palette.</li>
+    <li>Wide source and claim tables scroll inside their own labelled region, so the page itself does not overflow.</li>
+    <li>Status is never conveyed by colour alone: verification, gates and readiness carry text labels.</li>
+    <li>Charts expose a text summary to assistive technology; the underlying numbers are in the tables.</li>
+  </ul>
+
+  <div class="callout green">
+    <h4>Back up the record, not just the paper</h4>
+    <p>Copy the database and the outputs folder together. The manuscript is only meaningful with its source register, evidence ledger and run record. Use the repository's backup guide or a file-level copy while the app is closed.</p>
+  </div>
+
+  <div class="footer-line"><span>LexResearch AI · User guide</span><span>Quick reference</span></div>
+</section>
+
+</body>
+</html>

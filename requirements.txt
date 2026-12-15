@@ -1,0 +1,40 @@
+# LexResearch AI runtime dependencies.  Install with:  pip install -r requirements.txt
+# (or `pip install -e .` which reads the same list from pyproject.toml)
+#
+# Python 3.10+ is required; developed and tested on 3.11 (Windows).
+requests>=2.32,<3.0
+beautifulsoup4>=4.12,<5.0
+lxml>=6.1,<7.0
+PyYAML>=6.0,<7.0
+python-dotenv>=1.0,<2.0
+pydantic>=2.7,<3.0
+pydantic-settings>=2.2,<3.0
+SQLAlchemy>=2.0.30,<2.1
+pymupdf>=1.24
+python-docx>=1.1
+networkx>=3.2
+fastapi>=0.111
+uvicorn>=0.30
+streamlit>=1.35
+# pyarrow is streamlit's dataframe serialiser. 15.x wheels are built against NumPy 1.x and
+# raise "numpy.core.multiarray failed to import" beside NumPy 2, which turns every table in
+# the dashboard into the text fallback, so the floor is set above them.
+pyarrow>=17.0
+# The timer behind LRP_ENABLE_SCHEDULER (off by default). Jobs are rows in scheduled_jobs first;
+# APScheduler only decides when a row is attempted.
+APScheduler>=3.10,<4.0
+# Native desktop window for desktop/desktop_app.py (WebView2 on Windows). Without it the
+# launcher falls back to an Edge app window, so the web app still works.
+pywebview>=5.4,<7.0
+# Pillow is only needed to rebuild the app icon: python scripts/build_desktop_icon.py
+
+# Test-only (not needed to run the platform):
+#   pytest>=8.0
+#   httpx>=0.27
+#
+# Optional local model support (nothing here is required; LRP_LLM_BACKEND=none is the default):
+#   ollama>=0.3
+#
+# Deliberately absent: no OCR engine, no cloud SDK, no paid-API client library.
+# Scanned PDFs are flagged for the researcher rather than guessed at, and no dependency of
+# this project is allowed to place a billable request on your account.

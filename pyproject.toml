@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "legalresearch"
+version = "1.3.0"
+description = "Low-budget autonomous legal research and publication preparation platform"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "Researcher" }]
+dependencies = [
+  "requests>=2.32",
+  "beautifulsoup4>=4.12",
+  "lxml>=6.1,<7.0",
+  "PyYAML>=6.0",
+  "python-dotenv>=1.0",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.2",
+  "SQLAlchemy>=2.0.30",
+  "pymupdf>=1.24",
+  "python-docx>=1.1",
+  "networkx>=3.2",
+  "fastapi>=0.111",
+  "uvicorn>=0.30",
+  "streamlit>=1.35",
+  # pyarrow 15.x wheels are built against NumPy 1.x and fail beside NumPy 2, which turns every
+  # dashboard table into the text fallback.
+  "pyarrow>=17.0",
+  # The optional timer (LRP_ENABLE_SCHEDULER). Off by default; jobs stay rows until opted in.
+  "apscheduler>=3.10,<4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+local-llm = ["ollama>=0.3"]
+
+[project.scripts]
+legalresearch = "legalresearch.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+  "network: tests that make real outbound requests; skipped unless --run-network or LRP_RUN_NETWORK=1",   
+]

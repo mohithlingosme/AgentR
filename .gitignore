@@ -1,0 +1,50 @@
+# Local secrets. The application reads keys from here or from the process environment.
+# Copy .env.example to .env; .env itself must never be committed.
+.env
+.env.local
+*.env
+!.env.example
+
+# The research record: database, uploads, cached provider responses, generated exports, logs.
+data/
+logs/
+outputs/
+exports/
+.cache/
+
+# Runtime profiles, packaged builds and local build output
+.run/
+build_exe/
+dist_app/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling and scratch
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+_tmp*/
+tmp/
+_scratch/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.probe*
+
+# The web client: dependencies, build output and incremental type-check state.
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Windows / editors
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
