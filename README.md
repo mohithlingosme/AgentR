@@ -112,6 +112,10 @@ Architecture, workflow and usage: [docs/AUTOMATION_ARCHITECTURE.md](docs/AUTOMAT
 [docs/AUTOMATION_AUDIT.md](docs/AUTOMATION_AUDIT.md) ·
 [docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md](docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md).
 
+Manifest-driven orchestration — what the declarative task manifest asks for, which of it the code
+already enforces, and what is declared-unavailable rather than faked:
+[docs/MANIFEST_ORCHESTRATION.md](docs/MANIFEST_ORCHESTRATION.md).
+
 ## The workbench
 
 The canonical interface is the React app in `frontend/`, built into `frontend/dist` and served by

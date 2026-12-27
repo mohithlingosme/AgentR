@@ -1,0 +1,341 @@
+# Manifest orchestration: the requirement-to-code traceability matrix
+
+`tasks.json` (`lexresearch.task-manifest/v1`, workflow `WF-RESEARCH-TO-PUBLICATION`, TASK-001 →
+TASK-008) describes a declarative workflow the platform is expected to *execute*. This document is
+the reconciliation of that document against the source as it exists, performed before any code was
+written. It exists so that nobody — including a later session with less context than this one —
+rebuilds a queue, a lease, an approval gate or an agent registry that the repository already has.
+
+**The rule this matrix applies.** A capability is `implemented` only when code enforces it, with a
+file and line to prove it. "A planning document says it is missing" is not evidence, and "an enum
+member names it" is not enforcement. Where a manifest requirement conflicts with the architecture as
+built, the conflict is stated here rather than resolved silently in favour of the document.
+
+## The manifest as received
+
+Verified counts, read out of the delivered JSON rather than from prose about it:
+
+| Declared | Count | Notes |
+| --- | --- | --- |
+| Workflows | 1 | `WF-RESEARCH-TO-PUBLICATION`, entry TASK-001, terminal TASK-008 |
+| Tasks | 8 | TASK-001 … TASK-008 |
+| `execution.mode` values | 7 | `single_agent` ×2, `parallel_by_source`, `parallel_by_jurisdiction_and_source`, `parallel_by_document_then_merge`, `independent_parallel_review_then_consolidate`, `parallel_sections_then_editorial_integration`, `parallel_venue_research_then_consolidate` |
+| `worker_pool` values | 6 | research, connectors, legal_research, analysis, writing, publication |
+| `max_parallel_instances` | 1–6 | 1, 4, 4, 6, 3, 1, 5, 3 by task |
+| `permitted_tools` names | 33 | union across tasks; see the capability map below |
+| `prohibited_actions` names | 29 | union across tasks |
+| `quality_checks` names | 34 | union across tasks |
+| `acceptance_criteria` | 40 | 5 per task, 6 on TASK-007 |
+| `human_gate.required` | 5 | TASK-003, 005, 006, 007, 008 — all `pause_until_approved` |
+| Runtime states | 12 | `pending … skipped`, `storage: "database"` |
+| Emitted events | 16 | `task.created … task.cancelled` |
+| Required audit fields | 11 | `event_id … policy_decision` |
+
+Gate names as declared, and what they map onto:
+
+| Manifest `approval_type` | Task | Existing `ApprovalGate` | Verdict |
+| --- | --- | --- | --- |
+| `primary_authority_review` | TASK-003 | — | **missing** → `PRIMARY_AUTHORITY_REVIEW` |
+| `research_gap_and_contribution_approval` | TASK-005 | — | **missing** → `RESEARCH_GAP_AND_CONTRIBUTION` |
+| `thesis_and_outline_approval` | TASK-006 | `FINAL_THESIS` | implemented |
+| `full_manuscript_review` | TASK-007 | `FINAL_MANUSCRIPT` | implemented |
+| `final_venue_and_submission_package_approval` | TASK-008 | `JOURNAL_SELECTION` (+ `SUBMIT_PAPER` for the act of submitting) | implemented |
+
+Two of five gates are genuinely new. The other three exist as enum members *and* as enforced checks —
+which is the distinction [Section G](#g-declared-versus-enforced-gates) keeps explicit.
+
+## A. Manifest loading, schema and validation
+
+| Requirement | Verdict | Evidence and what it actually proves |
+| --- | --- | --- |
+| Strict schema, unknown keys rejected | `missing` | No manifest module exists. The convention to follow is the API's: request bodies use `ConfigDict(extra="forbid")` (`api/routes/*`), and pydantic v2 is already a dependency (`requirements.txt`). |
+| Manifest file located in the repo | `missing` | `config/` holds `ci_suites.yaml`, `ci_regressions.yaml`, `official_high_courts.yaml`, `release_gates.json`. No `config/tasks.json`. Phase 1 adds it. |
+| Schema-version identity pinned | `partial` | The repo pins contract identity elsewhere the same way — `scripts/check_ci_suites.py` refuses a suite config that drifts, and `tests/test_truthful_claims.py` pins documentation strings to code. Nothing pins a *manifest* version. |
+| Version compatibility (1.x accepted, 2.x refused, not degraded) | `missing` | `db/migrations.py` has a real version ledger (`head_version` 16) but that is schema, not task templates. |
+| Rejection codes, one per defect class | `partial` | The error envelope exists and is uniform — `{"error": {code, message, kind, request_id}}` via `api/deps.py:174 refuse()` — but no manifest-specific codes. |
+| Reject unknown `task_type` | `missing` | `TaskKind` (`domain/enums.py:270`) has 4 members and is a *step-kind*, not a manifest task type; nothing maps the 8 declared `task_type` values. |
+| Reject unregistered handler | `implemented` (mechanism) | `orchestration/engine.py:44 HANDLERS` + `handler_for():81` is the registry, and 47 keys exist (`S01-scope` … `A08-payment`). The validator must consult it; the registry itself needs no change. |
+| Reject undeclared tool | `partial` | `providers/registry.py:60 all_adapters()` / `:70 get_adapter()` and `research_tools/registry.py:76 _specs()` are the two authoritative catalogs. No function answers "is this tool name backed?" — Phase 1 adds the resolver. |
+| Reject invalid or circular dependencies | `missing` | `ResearchTask.depends_on` (`models_core.py:197`) is a free-form JSON list; `Orchestrator.ready()` (`engine.py:389`) reads dependencies but no cycle detector exists. |
+| Reject unsafe permission requests | `partial` | Platform prohibitions are hard-coded, not declarative, so a manifest *cannot* relax them today: `evidence/ledger.py:394-405`, `journals/shortlist.py:63-72`, `services/projects.py:336-348`. What is missing is refusing the request *at validation time* with a code, instead of failing later at execution. |
+| Never fabricate a capability for a missing one | `implemented` (mechanism) | `research_tools/registry.py:76-159` is the precedent: 16 tools recorded with `default_status` `UNAVAILABLE_NOT_VERIFIED` / `PLAN_REQUIRED` / `USER_ACTION_REQUIRED` and `supports=frozenset()` where nothing is automatable. `manifest_state: declared_unimplemented` reuses that honesty pattern rather than inventing it. |
+
+## B. Task persistence — models, not new tables
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Runtime task instances persisted in the database | `implemented` | `research_tasks` (`models_core.py:176-225`) is the instance table: `project_id`, `code`, `kind`, `agent_name`, `provider`, `cost_class`, `status`, `depends_on`, `input_payload`, `output_payload`, `checkpoint`, `attempts`, `max_attempts`, `last_error`, `error_log`, `requires_approval`, `approval_gate`, `approval_id`, `estimated_cost_inr`, `actual_cost_inr`, `started_at`, `finished_at`, `resumable`, `notes`. |
+| Idempotent task creation | `implemented` | `UniqueConstraint("project_id","code")` (`models_core.py:222`, named `uq_task_project_code`) plus `idempotency_key(String(128))` at `:201`. |
+| Duplicate enqueue prevention | `implemented` | `ux_run_queue_active_idem` — a *partial unique index* on active states (`models_queue.py:73`, `_ACTIVE_SQL` at `:36`) — and the `IntegrityError` race path in `services/queue.py:140-147`. |
+| Project isolation as a schema property | `implemented` | Every task, queue, event, approval, artifact and checkpoint row carries `project_id` with `ondelete="CASCADE"` (e.g. `models_core.py:148-149`, `models_queue.py:47`, `models_output.py:311`). |
+| Mutable state never lives in the manifest | `implemented` | `runtime_fields_not_to_edit_in_manifest` has no counterpart in code because no manifest object exists to edit; the compiled `Step.payload` (`engine.py:86-106`) carries template data and the mutable fields live on the row. |
+| Manifest state vocabulary (12) | `partial` | `TaskStatus` has 8 members and `QUEUE_STATES` has 8 (`models_queue.py:34`). Neither will be widened: `manifest_state` is an added `String(24)` column so the existing UI and every existing assertion keeps reading `TaskStatus`. |
+| New tables | `not needed` | `ResearchTask` + `RunQueue` + `RunEvent` + `FlowRun` + `ExportArtifact` + `CheckpointRecord` + `ApprovalRecord` + `AuditLog` cover the contract. The plan's zero-new-tables decision stands after this audit. |
+| Additive columns need no migration step | `implemented` | `_add_column_ddl()` emits `ALTER TABLE … ADD COLUMN` for nullable or literally-defaulted columns (`db/migrations.py:140-149`), `sync_additions()` also creates missing indexes (`:179-187`), and `migrate()` ends in `repair()` → `create_all(checkfirst=True)` + `sync_additions()` (`:520-564`). `head_version` stays 16, which `tests/test_migrations.py:126` pins. |
+
+## C. Scheduling and dependency enforcement
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Dependency graph compiled before execution | `missing` | `build_workflow` (`orchestration/workflow.py:51`) yields 47 hand-written `_step()` calls; `Step.depends_on` (`engine.py:92`) is a tuple of codes. Nothing compiles a graph from a declarative source. |
+| Ready-task selection | `implemented` | `Orchestrator.ready()` (`engine.py:389`) selects runnable steps and honours `retry_at` (`:397-400`). |
+| Dependency-aware selection (validated output required) | `partial` | Readiness checks dependency *status*; it cannot check that the dependency's artifact passed contract validation, because no contract result is stored. `contract_ok` is a Phase 3 column. |
+| Sequential execution | `implemented` | `Orchestrator.run()` (`engine.py:693`) advances one step at a time under `project_lock`. |
+| Independent tasks run concurrently | `missing` | The 47-step workflow is a sequence. Parallelism today is *within* a handler (per-provider fan-out, `LRP_DISCOVERY_WORKERS`, `providers/registry.py:78-83`), never across queue rows. |
+| Bounded parallel instances per task | `missing` | No cap is read from anywhere at claim time. |
+| Per-project concurrency limit | `missing` | Nothing in `services/queue.py` counts active rows per project; `claim()` takes any `QUEUED` row ordered by `priority DESC, id ASC` (`queue.py:168-170`). The nearest existing guards are `FlowRun.active_slot` (`models_flow.py:33`, `UniqueConstraint` at `:50`) which serialises *runs*, and `project_lock` (`engine.py:50`). |
+| Worker pool membership | `missing` | No `worker_pool` term exists anywhere in `src/legalresearch`. Additive `run_queue.worker_pool` column is the extension. |
+
+## D. Worker runtime, leases and recovery
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Durable queue with leases | `implemented` | `services/queue.py:159 claim()` opens `BEGIN IMMEDIATE` at `:167`, bumps `attempt` and `fencing_token` (`:176-180`), and rolls back when `rowcount != 1`. Proven across real processes by `tests/test_run_queue.py::test_two_os_processes_claim_a_row_once`. |
+| Lease expiry and reclaim | `implemented` | `reclaim_expired()` (`queue.py:441`) plus the `RECLAIMED` `RunEvent`; pinned by `tests/test_run_queue.py:194`, `test_queue_reclaim.py`. |
+| Heartbeat | `implemented` | `heartbeat()` (`queue.py:200`) guards with `WHERE id=? AND owner=? AND state IN (active)`, optional fencing token; `holds_lease():224`, `LeaseKeeper:238` (thread `:267`, stop `:272`). |
+| Timeout | `implemented` | `Step.timeout_seconds` (`engine.py:102`) → `deadline.begin()` (`orchestration/deadline.py:19`), checked at `engine.py:583` and post-handler `:589-591`. |
+| Bounded retry | `implemented` | `fail()` (`queue.py:322`) with backoff `min(2**attempt, 60)` (`:351`), `max_attempts` on both `ResearchTask:204` and `RunQueue`, retry scheduling with jitter at `engine.py:651-664`. |
+| Cooperative cancellation | `implemented` | `cancellation.py:17 RequestCancelled` / `:29 checkpoint`, and `_cancellation_watch()` (`flow_runner.py:318`) which polls `FlowRun.cancel_requested` at ≤2 reads/second through its own session and also reports lease loss. `queue.cancel():416`; `flow_runner.cancel():210` sets the flag and audits `flow.run.cancel_requested` at `:223`. |
+| Graceful shutdown | `implemented` | `start_worker` (`flow_runner.py:598`) starts one daemon thread named `queue-worker` (`:605-608`); `stop_worker():614` signals an event and joins with a 5 s timeout; `api/app.py:338-354` wires both to the FastAPI lifespan through `LRP_RUN_WORKER_IN_PROCESS` (`config.py:202`). |
+| Recovery after restart | `partial` | `recover_stale()` (`flow_runner.py:269`, called from `api/app.py:336`) marks runs left `RUNNING` by a dead process as `PAUSED` with stop reason *"interrupted by a process restart; resume to continue"* — deliberately **not** auto-resumed, because a restart is not a human decision. `queue.reclaim_expired()` is called by the worker loop itself (`flow_runner.py:560`). **Conflict, stated:** the manifest asks for policy-driven resumption; the product's existing rule is that no machine may decide to continue a person's run. Smallest safe extension: recovery rebuilds the *ready set* and reclaims leases mechanically (no new decision), while *starting* work stays behind the existing resume action. |
+| Multiple workers | `missing` | One thread today. Phase 2 raises this to a bounded pool that drives the same `claim()` path, so SQLite still sees one writer. |
+
+## E. Capability and authority
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Registered agents | `implemented` | `llm/agents/__init__.py:24 AGENT_CLASSES` — 12 agents (research_director, topic_discovery, academic_literature, evidence_auditor, originality_position, indian_legal_research, case_law_analyst, comparative_research, critical_review, scholarly_writing, peer_review, journal_discovery), with `ORDER:39`, `AGENT_STAGES:42`, `make():132`, `run_agent():139`, `roster():213`, `run_all():237`. |
+| Role → agent resolution for the manifest's 6 primary + 19 eligible roles | `partial` | No mapping exists; `agent_name(String(64))` on the task row is free text. Phase 1 adds `orchestration/manifest_authority.py`. |
+| `agent_version` provenance | `missing` | No version field exists on an agent. `LlmCall` records the model, not the role version. The plan's content digest (`sha256(prompt_name + title + package version)[:40 → 12]`) is labelled as a digest, because no semantic version exists — that is a limitation, not a claim. |
+| Permitted-tool enforcement | `partial` | The nearest existing mechanism is `AGENT_SCOPE` (`llm/agents/__init__.py:68`), a read/write allowlist enforced by `llm/agents/privilege.py`, plus `tests/test_agent_privilege.py:46-55` which forbids agents from importing `legalresearch.research_tools` at all. Extending that pattern is how tool authority gets enforced; nothing grants authority from a request document. |
+| Tools cannot be acquired by declaring them | `implemented` | The `privilege.py` guard and the layer test are the enforcement; `api/deps.py:389 human_signature()` is the human-only guard. |
+| Backend executes tools, not agents | `implemented` | `providers/http.py:541 CallCounter` and the ceiling at `:635-639` (`settings.max_requests_per_run`, `config.py:132`), `providers/base.py:152 is_enabled()` / `:173 supports()`, plus the outbound URL guard in `llm/gateway.py`. |
+| No unrestricted DB / filesystem / shell / network | `implemented` | Architecture guard `scripts/check_architecture.py` (`FORBIDDEN_EDGES`, `EDGE_CEILINGS:76-81`, transport and infra bans, 9 frozen mutual pairs) measured at 241 modules with no violations; `tests/test_ssrf_guard.py`; `config.py:321 LOOPBACK_HOSTS` with `BindRefused` at `:325`. |
+| Explicit traceable refusal for unsupported capability | `partial` | `refuse()` (`api/deps.py:174`) produces the envelope; `research_tools/registry.py:43 ToolMethodUnsupported` raises with a reason. Missing: a manifest-level `declared_unavailable` row in the plan output. |
+
+## F. Human gates
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Approval records as durable rows | `implemented` | `ApprovalRecord` (`models_core.py:249-283`) with `scope_json` (`:276`) and `consumed_at` (`:277`) — the scope column is exactly the "approval covers this run/step" field the manifest needs. |
+| Machine cannot approve | `implemented` | `services/projects.py:307 decide_approval()` requires `actor_kind == "USER"` (`:336-339`) and a named human (`:345-348`), with a stale-precondition check (`:350`). Pinned by `tests/test_gate_adversarial.py` and `tests/test_gate_transactions.py`. |
+| Gate parking | `implemented` | `queue.park()` → `WAITING_APPROVAL` (`queue.py:380`), `ApprovalRequired` halt (`engine.py:234`, raised at `handlers.py:844`, `:1115`, `:1405`), and `flow_runner.resume_after_decision` (`flow_runner.py:240`) as the re-entry point. **Audit finding:** `queue.wake()` (`queue.py:390`) has **zero production call sites** — only `tests/test_run_queue.py:173` and `tests/test_growth_spine.py:1818` — so the re-entry path is `resume_after_decision`, not `wake`. Manifest resumption must reuse it. |
+| Continue-with-flags | `partial` | `continue_with_flags` has no counterpart; `ReadinessTab`/`services/readiness.py` records flags, but nothing threads them onto an artifact contract report. |
+| Two new gates | `missing` | `PRIMARY_AUTHORITY_REVIEW`, `RESEARCH_GAP_AND_CONTRIBUTION` — added with effect rows (`domain/gates.py:20 GATE_EFFECTS`, `effect_of():79`) **and** an enforcement point, because an enum member alone is not a gate. |
+
+## G. Declared versus enforced gates
+
+`ApprovalGate` declares 14 members (`domain/enums.py:311-327`). The workflow declares gates on 7 of
+47 steps, and only some members have a check that actually stops execution. Quoting one number for
+"how many gates are enforced" has been wrong before, so this document separates the three sets:
+
+| Set | Count | Source of truth |
+| --- | --- | --- |
+| Declared | 14 | `ApprovalGate` members |
+| Declared on a workflow step | 7 | `build_workflow` + `gates_in_workflow()` (`workflow.py:343`) |
+| Enforced at execution | 4 mechanisms | `engine.py:484-505` (`is_approved` / `request_approval`), `engine.py:613-620`; `handlers.py:844/:1115/:1388/:1405`; `journals/publication.py:43/:211/:453`; `services/readiness.py:252/:334/:518`; `api/deps.py:389 human_signature()` via route guards |
+| Declared, not enforced | 1 today | `SHARE_CONFIDENTIAL` has no runtime check |
+
+Phase 3 adds 2 declared members and must add their enforcement sites in the same change, with
+blocking and adversarial tests, so the "not enforced" count does not grow.
+
+## H. Artifacts, provenance and audit
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Content-addressed artifact row | `implemented` (unused) | `ExportArtifact` (`models_output.py:309-331`): `project_id`, `manuscript_id`, `kind(String16)`, `path`, `sha256`, `bytes`, `verification` JSON, `generated_by`, `UniqueConstraint("manuscript_id","kind","sha256")`. **Audit finding: application code never inserts one** — the only reads are `services/readiness.py:317-324`, the only construction in the tree is `tests/test_intelligence.py:176`. Manifest artifacts become the first real writer. |
+| Versioned intermediate JSON | `implemented` | `CheckpointRecord` (`models_core.py:308-326`) with `scope`, `key`, `version`, `is_current` and the `(project_id, scope, key, version)` unique constraint — free history for `task:<code>` payloads. |
+| Output contract validation | `missing` | `llm/agents/base.py:133-158` has the `BAD_SCHEMA` discipline for a *model reply*, not for a declared artifact contract. |
+| Quality checks as pass/fail | `partial` | `services/readiness.py` has check ids that overlap the manifest's 34 (`citation_integrity`, `claims_have_evidence`, `authorities_confirmed`, `journal_legitimacy`); the rest have no implementation and must be recorded as `declared_unimplemented`, never as a pass. |
+| Append-only event stream | `implemented` | `RunEvent` (`models_queue.py:78-96`) documented "Application code inserts; nothing updates or deletes these rows", written by `_event()` (`queue.py:98-104`, called at `:186`, `:305`, `:365`, `:409`, `:434`, `:470`). |
+| 16 event names | `missing` | Queue event kinds exist (`CLAIMED`, `RECLAIMED`, …) but not the `task.*` vocabulary; `run_events.kind` is `String(48)` so the names fit without a schema change. |
+| 11 audit fields as fields | `partial` | `AuditLog` (`models_core.py:329-349`) has actor/actor_kind/action/entity/before/after/note/request_id, written by `services/projects.py:163 audit()`; `CostController.audit` (`cost/ledger.py:605`). Missing: `task_instance_id`, `agent_role`, `agent_version`, `input/output_artifact_ids`, `policy_decision` as columns. |
+| Provenance: model output vs code output | `implemented` | Every agent run carries `origin: AI_INFERENCE` into roster, model log and audit (`tests/test_local_ai.py` proves the path; `record_llm` at `engine.py:169`). |
+
+## I. Budgets and external actions
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| Per-project budget envelope | `implemented` | `research_projects.budget_max_inr`, `paid_api_budget_inr`, `paid_api_approved`, `allow_network` (`models_core.py:78-82`), `budget_spent_inr` / `budget_remaining_inr` properties (`:132-138`). |
+| Estimate → commit → spend | `implemented` | `cost/ledger.py:96 CostController`, `precheck():270` (offline `:294`, `remaining_inr <= 0` `:306`, paid budget `:349`, per-call ceiling `:371`), `record_estimate():424`, `record_spend():435`, `_cap_block():237` (per-run `:252-255`, global `:262-265`), `assert_budget_allows():700`. |
+| Per-task budget counters | `missing` | `actual_cost_inr` exists on the task row (`models_core.py:213`); model calls, input/output tokens and external requests do not. Four additive columns. |
+| Per-call cost attribution to a task | `missing` | `llm/gateway.py:779 _log()` inserts `models.LlmCall` (`:786-800`) with no task reference. Additive `llm_calls.task_instance_id`. |
+| Token/ceiling breach stops the task | `partial` | `_refused()` (`gateway.py:407`) and `_gate()` (`:474`) refuse a call; nothing maps a refusal to a *task* state transition yet. |
+| Paid spend needs consent | `implemented` | `LRP_ALLOW_PAID_APIS` + `PAID_API_SPEND` gate + `require_approval_for_any_paid_call`; `max_single_paid_call_inr=0` in the shipped configuration; `paid_providers_enabled()` returns `[]` by design (`config.py:314-317`). |
+| External-model upload needs consent | `implemented` | `allow_manuscript_text_to_external_llm` + `EXTERNAL_MODEL_UPLOAD` gate, enforced at `handlers.py:1388` and via `_open_upload_approval()` (`gateway.py:556`). |
+| No submission, editorial contact, payment | `implemented` | `journals/shortlist.py:63-72`, 409 `submission_not_automated` (`api/routes/*`), `publication.py:43/:211/:453`, and the `A06-contact-editor` / `A07-submit` / `A08-payment` steps carrying their own gates. |
+
+## J. Isolation, refusal and honesty
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| One project cannot read another | `implemented` | `api/deps.py:295 get_project()` (404 at `:290-292`), `:311 row_or_404()`; proven by `tests/test_project_scope.py:169-241`, `tests/test_agent_privilege.py:201-238`, `tests/test_budget_scope.py:115`. |
+| Legal propositions are human-only verdicts | `implemented` | `evidence/ledger.py:394-405` refuses machine verification of a claim. |
+| Offline mode is a real switch, not a label | `implemented` | `providers/base.py:152-157 is_enabled()` = `enabled and not offline_mode`; `gateway.py:146 _unavailable_reason()` short-circuit, `:164 _ping_ollama()` bail, `:217 installed_models()`; `tests/test_offline_guard.py` fails the build if the default path ever makes an outbound call. |
+| Documentation states numbers that match code | `implemented` | `tests/test_truthful_claims.py:81` (operations/paths), `:86-92` (charter set-equality with `docs/charter/api-operations.json`), `:97` (tabs), `:99` (tables), `:102-107` (every README `.md` link resolves). |
+
+## K. Interface and UI
+
+| Requirement | Verdict | Evidence |
+| --- | --- | --- |
+| REST surface, versioned prefix | `implemented` | `api/app.py:59 API_PREFIX = "/api/v1"`, mounted at `:552`, index at `:562`; `api/routes/__init__.py:39 ALL_ROUTERS` with 29 routers (`:40-68`). |
+| Task/manifest endpoints | `missing` | No router exposes a manifest. Phase 4 adds `api/routes/tasks.py`; **no** approve route — decisions stay on `api/routes/approvals.py:202`. |
+| Worker activity visibility | `partial` | Queue rows and `RunEvent` are queryable, and `OverviewTab.tsx:64-66` already reads `api.pipeline.steps` / `api.pipeline.runs`; no per-pool or per-task worker view. |
+| Dependency graph visibility | `missing` | Nothing serialises `depends_on` into a graph for the client. |
+| No duplicate dashboard, no duplicate agent monitor | `constraint` | The workbench is 18 tabs (`frontend/src/tabs/index.ts:23-42`); `OverviewTab.tsx` sections are "Run the workflow" `:87`, "Workflow steps" `:172`, "Working thesis" `:212`, "Runs" `:224`, "Gates opened by this workflow" `:245`, "Platform guarantees on record" `:250`; `AgentsTab.tsx` sections are "What the roster can honestly claim" `:248`, "Run the roster" `:280`, "Model call log" `:355`, reading `api.analysis.agents` `:222` and `api.analysis.modelLog` `:223`. Manifest execution extends these two; `api` object at `api/client.ts:252`, `Envelope` at `api/types.ts:181`. |
+
+## L. Capability map: what the 33 requested tools actually rest on
+
+Two authoritative catalogs exist and neither will be widened by a manifest request:
+
+* **21 provider adapters** with declared capabilities — `providers/registry.py:34 _ADAPTER_TYPES`,
+  measured 2026-12-27: openalex (`author_search, citation_discovery, doi_lookup, keyword_search,
+  related_papers, title_search`), crossref, doaj, semantic_scholar, arxiv, internet_archive, ssrn,
+  india_code (`statute_lookup, section_headings, official_fulltext_link, …`), e_gazette, rbi, sebi,
+  ibbi, mca, meity, mas, supreme_court, high_court, eur_lex (`celex_lookup, comparator_research`),
+  sso_legislation, courtlistener, zotero (`library_import`).
+* **16 vendor tools** in `research_tools/registry.py:76-159`, recorded with `auth_mode`,
+  `default_status` and a `supports` set: the five institutional legal databases (manupatra,
+  scc_online, westlaw, lexisnexis, heinonline) carry `supports=frozenset()` — *no method is
+  automatable*; `sider_scholar`, `consensus`, `elicit` are `advisory_only=True`; `researchrabbit`,
+  `inciteful`, `connected_papers`, `mendeley`, `endnote` are export/import only.
+
+Per-tool resolution therefore has exactly three honest answers: `available` (backed by an adapter
+capability or a local service), `gated` (exists behind consent, budget or a human), `unavailable`
+(returned with a traceable refusal — no synthetic result, ever).
+
+The 33 requested tools, resolved against that code (measured 2026-12-27). Three have **no backing at
+all** and must return a refusal; six are *adapter-only*, meaning the capability is a network call and
+therefore disappears under `LRP_OFFLINE_MODE` or an unconfigured key; three are backed but
+**human-gated** at the consequential step. This corrects the earlier working estimate of seven
+unbacked tools, which was a guess made before the registry was read.
+
+| Tool | Class | Backing implementation |
+| --- | --- | --- |
+| `academic_search` | service | `services/discovery.py:181 run_discovery` — fan-out over enabled free adapters, ingests hits |
+| `academic_search_preview` | service | `orchestration/handlers.py:422 _pilot_search` — two queries, `commit=False`, reports new/duplicate counts |
+| `authorised_legal_database_search` | **no backing** | `research_tools/registry.py:137-159` records manupatra, scc_online, westlaw, lexisnexis, heinonline as `USER_ACTION_REQUIRED` with `supports=frozenset()` — "never automated"; only the researcher's own export or upload is accepted |
+| `authority_status_lookup` | service | `legal/asof.py:52 derive_in_force_state`, writers `:106 create_snapshot` / `:183 add_text_version`, read `api/routes/legal.py:222` |
+| `citation_graph_search` | service | `graph/citations.py:50 build_network`, `:92 analyse`; edges from `services/discovery.py:562 harvest_citations` |
+| `citation_resolve` | service | `citation/verify.py:120 verify_citation` — DOI/title agreement verdicts |
+| `claim_map_read` | service | `api/routes/evidence.py:211 claims` / `:290 claim_detail`; `orchestration/handlers.py:1261 _argument_map` |
+| `crossref_search` | adapter only | `providers/crossref.py:107 CrossrefAdapter.search` |
+| `deduplicate_by_identifier` | service, human-gated merge | `services/ingest.py:72 find_existing_source`; candidates `literature/screening.py:249 possible_duplicates`; the merge at `:275` is human-confirmed via `api/routes/library.py:766` |
+| `doaj_lookup` | adapter only | `providers/doaj.py:100 DoajAdapter` (`doi_lookup` capability at `:107`) |
+| `document_extract` | service | `services/documents.py:106 ingest_file`, `:222 reextract` |
+| `document_read` | service | `services/documents.py:403 get_text`, `:460 export_document_text`, `:520 search_in_documents` |
+| `evidence_ledger_read` | service | `evidence/ledger.py:462 ledger_rows` |
+| `evidence_ledger_write_draft` | service, human-only verdict | `evidence/ledger.py:65 create_claim`, `:172 attach_evidence`; verification raises `VerificationDenied(PermissionError)` at `:31` |
+| `gap_assessment_write` | service, human-gated status | `db/models_evidence.py:148 ResearchGap`; sole writer `ui/tab_gaps.py:284` requires a named human; `api/routes/questions.py:279-288` returns 403 `human_actor_required` when `actor_kind != "USER"` |
+| `journal_fit_assessment` | service | `journals/discovery.py:713 score_journal`, `:799 match_to_manuscript`, archived `:908 record_assessment` |
+| `journal_metadata_lookup` | service | `journals/issn.py:277 issn_lookup_corroborating`, `journals/discovery.py:432 discover_journals` |
+| `manuscript_diff` | **no backing** | no version-to-version text diff exists; only `difflib` case-name similarity (`citation/checks_legal.py:37`) and a stored field-level profile diff (`api/routes/profiles.py:40`) |
+| `manuscript_version_create` | service | `llm/agents/writing.py:525 _persist` (`:547` construction), `:604 _copy_version` over `ManuscriptVersion` (`db/models_output.py:18`) |
+| `metadata_normalise` | service | `domain/normalise.py:27/36/67/109/201`, applied by `providers/base.py:214 make_record` |
+| `official_court_search` | adapter only | `providers/legal/courtlistener.py:89` (key-required, off by default) and `legal/cases.py:152 discover` |
+| `official_journal_guidelines_lookup` | service | `journals/legitimacy.py:908 check_author_guidelines`, snapshot `journals/requirements.py:45`, report `:101` |
+| `official_legislation_search` | service | `legal/statutes.py:179 discover` over india_code / e_gazette / eur_lex / sso_legislation |
+| `openalex_search` | adapter only | `providers/openalex.py:118 OpenAlexAdapter.search` |
+| `outline_artifact_write` | service | `ManuscriptVersion.outline` JSON (`db/models_output.py:36`) written by `writing.py:552` / `manuscript/assembly.py:54`; the plan object is `ResearchProtocol` (`db/models_plan.py:77`, `planning/protocol.py:422`) |
+| `quality_audit_run` | service | `citation/checks.py:146 check_manuscript` → `IntegrityReport`; gate scoring `services/readiness.py:469 assess` |
+| `regulator_search` | adapter only | `providers/legal/regulators.py:118 HtmlIndexAdapter.search` (rbi, sebi, ibbi, mca, meity, mas) |
+| `semantic_scholar_search` | adapter only | `providers/semantic_scholar.py:92 SemanticScholarAdapter.search` |
+| `source_catalog_lookup` | service | `services/ingest.py:397 library_stats`, `api/routes/library.py:258` / `:364` |
+| `source_locator_read` | service | `extraction/chunking.py:135 find_locators` → `:114 LocatorHit`, `:450 build_locator`, `:492 format_locator`; ledger pinpoint `evidence/ledger.py:261` |
+| `submission_package_generate` | service, never submits | `journals/shortlist.py:485 prepare_submission_package`, `manuscript/publication.py:389 assemble_package` → `SubmissionPackage` (`db/models_growth.py:731`) |
+| `thesis_repository_search` | **no backing** | arxiv is preprints, and `providers/ssrn.py:82` declares `capabilities = set()`; no thesis/dissertation adapter or route exists |
+
+Consequence for Phase 1: the resolver returns `available` for 24 rows, `gated` for 6 (the adapter-only
+searches, which are inert under `LRP_OFFLINE_MODE`) plus the three human-gated consequential steps,
+and `unavailable` for `authorised_legal_database_search`, `manuscript_diff` and
+`thesis_repository_search` — with `policy_decision` recorded on the refusal so a manifest that asks
+for one of them fails traceably instead of quietly producing a synthetic result.
+
+
+## Conflicts between the document and the architecture
+
+1. **Restart resumption.** Manifest: "survives restart and resumes." Product: `recover_stale()`
+   pauses and waits for a person (`flow_runner.py:269-297`, "a restart is not a human decision").
+   Resolution: recovery reclaims leases and rebuilds the ready set; the decision to continue stays human.
+2. **Parallel execution.** Manifest: tasks run concurrently with bounded pools. Product: one
+   `queue-worker` thread, one SQLite writer, and a per-project `RLock` whose meaning is "one planner
+   at a time" (`engine.py:50`, `tests/test_orchestration_concurrency.py`). Resolution: more threads
+   that only enqueue and claim through the existing transaction, so the single-writer invariant and
+   the lock's contract are untouched.
+3. **`permitted_tools` as a grant.** Manifest reads a tool list as authority. Product: authority is
+   code (`AGENT_SCOPE`, `privilege.py`, `human_signature()`). Resolution: the manifest list is a
+   *request* that the resolver narrows; it can never widen.
+4. **12 runtime states.** Mapping them into `TaskStatus` would rewrite existing assertions and the
+   UI. Resolution: a separate persisted `manifest_state` projection; `TaskStatus` stays 8 members.
+5. **`cost_limit: null`.** The manifest's null means "unset" here, not "unlimited": with
+   `allow_paid_apis=false` and `max_single_paid_call_inr=0` a null ceiling cannot authorise spend.
+
+## Phase log
+
+### Phase 0 — audit and CI baseline (complete)
+
+Audited facts: `origin/main` at `600b2ff`, clean tree, zero pre-existing manifest code — the terms
+`task_manifest`, `manifest_id`, `TaskManifest`, `manifest_state`, `worker_pool`, `artifact_type`,
+`contract_ok`, `policy_decision`, `agent_version` and `needs_human_review` return no hits anywhere in
+`src/legalresearch`, `frontend/src` or `tests`. `idempotency_key` *does* exist (queue column
+`models_queue.py:66` + partial unique index `:73`, task column `models_core.py:201`,
+`Step.idempotency_key():108`), so idempotency is reused rather than reinvented. The layer guard
+reports no violations **and no shrink note**, i.e. all four ratcheted edges (`api→db 37`, `ui→db 48`,
+`llm→db 10`, `orchestration→db 6`) sit exactly at their ceilings, so not one new
+`from legalresearch.db …` import may appear in a route or an orchestration module — all task
+persistence goes through `services/tasks.py` (`services→db` carries no ceiling).
+
+Fixed in this phase:
+
+* `tests/test_run_queue.py::test_a_force_killed_worker_lease_is_reclaimed_once` invoked Windows
+  `taskkill`, which does not exist on the Ubuntu runners, so the release-blocking `critical-guard`
+  job errored. Now `proc.kill()` + `proc.wait()` — the same ungraceful death, on every platform —
+  with every assertion below it unchanged.
+* `tests/test_local_ai.py` read the operator's private `.env`, which a runner does not have. Now
+  `ENV_FILE = Path(os.environ.get("LRP_TEST_ENV_FILE") or PROJECT_ROOT / ".env")` resolves it, CI
+  points the variable at the committed `config/test_local_ai.env`, and a new guard test asserts that
+  committed file names no credential and holds no non-loopback endpoint. Locally the real `.env` is
+  still held to the identical money-control assertions. No assertion was skipped, relaxed or deleted.
+* `.gitignore` carried `*.env`, which would have excluded the new fixture from the commit and left CI
+  red for a different reason; an exact-path negation (`!config/test_local_ai.env`) was added, leaving
+  `.env` and every other `*.env` uncommittable — verified with `git check-ignore`.
+
+Limitations recorded, not hidden: the manifest's `agent_version` will be a content digest, not a
+semantic version; 2 of 5 declared gates and 4 of the 11 audit fields are genuinely new; the
+`affected-cross-module` CI job cannot prune schema work, so ORM changes widen it to the full suite.
+
+**Baseline to beat**, measured on this branch with both CI fixes in the tree (`-m "not network"`,
+each tier exit 0):
+
+| Run set | Modules owned | Result characters observed | Outcome |
+| --- | --- | --- | --- |
+| smoke | 5 | 103 | 103 passed |
+| critical | 31 | 750 | 750 passed |
+| full | 58 | 1,501 | 1,499 passed, 1 skipped, 1 xfailed |
+
+The full tier is one test larger than the `1,498 passed / 1 skipped / 1 xfailed` recorded in
+`docs/release/21_FINAL_READINESS_DOSSIER.md` because of the secret-scan guard added to
+`tests/test_local_ai.py` in this phase. Alongside the suites: `scripts/check_architecture.py` reports
+241 modules with no violations, `scripts/check_ci_suites.py` reports 58 modules each owned once with
+9 S1/S2 defects carrying a regression test, and `ruff check src tests scripts` is clean. Every later
+phase must leave these numbers larger, never smaller.
+
+### Phase 1 — manifest foundation
+
+*(appended when landed)*
+
+### Phase 2 — execution integration
+
+*(appended when landed)*
+
+### Phase 3 — governance, artifact contracts, provenance
+
+*(appended when landed)*
+
+### Phase 4 — API and workbench
+
+*(appended when landed)*
+
+### Phase 5 — quality assurance
+
+*(appended when landed)*
