@@ -13,8 +13,10 @@ call was made and nothing here claims one.
    project workspace. Results: 18 screenshots in `docs/release/screenshots/`, every page showed
    its heading and no error state; the header honestly reported `providers 0/21 on` and
    `offline on`.
-2. **Automated suite.** 1500 tests across 58 modules in the full run-set (1498 passed + 1 skipped
-   + 1 xfailed; 0 failures; measured 2026-12-24 after LRAI-JRN-003, up from 1431 across 56 modules on
+2. **Automated suite.** 1817 tests across 68 modules in the full run-set (1815 passed + 1 skipped
+   + 1 xfailed; 0 failures; measured 2026-12-27 after the task-manifest Phase 3 authority module landed,
+   up from 1694 across 63 modules after Phase 2 the same day, 1500 across 58 modules on 2026-12-24 and
+   1431 across 56 modules on
    2026-12-20) + 44
    frontend tests (measured 2026-12-20 after LRAI-TST-007). Provider and tool integrations are tested with fakes and contract checks; the
    real adapters are not exercised against live endpoints.

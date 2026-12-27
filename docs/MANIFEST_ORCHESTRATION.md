@@ -125,10 +125,10 @@ the rows whose verdict has changed, with the code that changed it.
 | Registered agents | `implemented` | `llm/agents/__init__.py:24 AGENT_CLASSES` — 12 agents (research_director, topic_discovery, academic_literature, evidence_auditor, originality_position, indian_legal_research, case_law_analyst, comparative_research, critical_review, scholarly_writing, peer_review, journal_discovery), with `ORDER:39`, `AGENT_STAGES:42`, `make():132`, `run_agent():139`, `roster():213`, `run_all():237`. |
 | Role → agent resolution for the manifest's 6 primary + 19 eligible roles | `partial` | No mapping exists; `agent_name(String(64))` on the task row is free text. Phase 1 adds `orchestration/manifest_authority.py`. |
 | `agent_version` provenance | `missing` | No version field exists on an agent. `LlmCall` records the model, not the role version. The plan's content digest (`sha256(prompt_name + title + package version)[:40 → 12]`) is labelled as a digest, because no semantic version exists — that is a limitation, not a claim. |
-| Permitted-tool enforcement | `partial` | The nearest existing mechanism is `AGENT_SCOPE` (`llm/agents/__init__.py:68`), a read/write allowlist enforced by `llm/agents/privilege.py`, plus `tests/test_agent_privilege.py:46-55` which forbids agents from importing `legalresearch.research_tools` at all. Extending that pattern is how tool authority gets enforced; nothing grants authority from a request document. |
+| Permitted-tool enforcement | `partial` | `AGENT_SCOPE` (`llm/agents/__init__.py:68`), a read/write allowlist enforced at flush time by `llm/agents/privilege.py`, plus `tests/test_agent_privilege.py:46-55` which forbids agents from importing `legalresearch.research_tools` at all. `tests/test_task_authority.py` proves the guard on real rows: a decided gate, a promoted claim, another project's row, a delete and a leaked plumbing exemption are each refused at flush time, and every agent a manifest role can resolve to is held to a non-empty scope that claims no platform-owned table. The service doors — rights, submission, vendor scrape, paid call, manuscript upload, gate signature — are then attempted from inside a live compiled step. What stays `partial` is the width, not the enforcement: `permitted_tools` is read by the compiler and by the capability roster, and nothing at call time narrows an agent's tools to the list its own task declared — the roster-wide scope, the registry's `supports` allowlist and the rights table are what refuse. |
 | Tools cannot be acquired by declaring them | `implemented` | The `privilege.py` guard and the layer test are the enforcement; `api/deps.py:389 human_signature()` is the human-only guard. |
 | Backend executes tools, not agents | `implemented` | `providers/http.py:541 CallCounter` and the ceiling at `:635-639` (`settings.max_requests_per_run`, `config.py:132`), `providers/base.py:152 is_enabled()` / `:173 supports()`, plus the outbound URL guard in `llm/gateway.py`. |
-| No unrestricted DB / filesystem / shell / network | `implemented` | Architecture guard `scripts/check_architecture.py` (`FORBIDDEN_EDGES`, `EDGE_CEILINGS:76-81`, transport and infra bans, 9 frozen mutual pairs) measured at 241 modules with no violations; `tests/test_ssrf_guard.py`; `config.py:321 LOOPBACK_HOSTS` with `BindRefused` at `:325`. |
+| No unrestricted DB / filesystem / shell / network | `implemented` | Architecture guard `scripts/check_architecture.py` (`FORBIDDEN_EDGES`, `EDGE_CEILINGS:76-81`, transport and infra bans, 9 frozen mutual pairs) measured at 241 modules in the Phase-0 audit and 251 now that the manifest modules have landed, no violations either time; `tests/test_ssrf_guard.py`; `config.py:321 LOOPBACK_HOSTS` with `BindRefused` at `:325`. |
 | Explicit traceable refusal for unsupported capability | `partial` | `refuse()` (`api/deps.py:174`) produces the envelope; `research_tools/registry.py:43 ToolMethodUnsupported` raises with a reason. Missing: a manifest-level `declared_unavailable` row in the plan output. |
 
 ## F. Human gates
@@ -206,14 +206,14 @@ is a verdict that changed, with the code that changed it.
 | Token/ceiling breach stops the task | `implemented` | The two doors ask before they act (`gateway.py:329`/`:436`, `providers/http.py:647`) and the ledger adds the money ceiling as a third check (`ledger.py:272`, inside `_cap_block():241`, reached only after the offline, network, paid-switch, single-call and project-budget tests). What they refused rides on the attempt; `services/tasks.py:742 _budget_block` reads it at the step boundary, stamps `checkpoint["budget"]` with the ceiling, its number and how to clear it, and turns a would-be `completed` row into `BUDGET_HALTED`, non-retryable, whose dependents stay blocked. `dependency_ready():247` reports the spent budget as a blocker, so neither a scheduling pass that lifts dependency blocks nor a reclaimed lease revives the task. Proven by `tests/test_task_budgets.py` (20 tests). |
 | Paid spend needs consent | `implemented` | `LRP_ALLOW_PAID_APIS` + `PAID_API_SPEND` gate + `require_approval_for_any_paid_call`; `max_single_paid_call_inr=0` in the shipped configuration; `paid_providers_enabled()` returns `[]` by design (`config.py:314-317`). |
 | External-model upload needs consent | `implemented` | `allow_manuscript_text_to_external_llm` + `EXTERNAL_MODEL_UPLOAD` gate, enforced at `handlers.py:1388` and via `_open_upload_approval()` (`gateway.py:556`). |
-| No submission, editorial contact, payment | `implemented` | `journals/shortlist.py:63-72`, 409 `submission_not_automated` (`api/routes/*`), `publication.py:43/:211/:453`, and the `A06-contact-editor` / `A07-submit` / `A08-payment` steps carrying their own gates. |
+| No submission, editorial contact, payment | `implemented` | `journals/shortlist.py:63-72`, 409 `submission_not_automated` (`api/routes/*`), `publication.py:43/:211/:453`, and the `A06-contact-editor` / `A07-submit` / `A08-payment` steps carrying their own gates. Mail and payment are additionally enforced by *absence*: `tests/test_task_authority.py` scans every module under `src/legalresearch` for the ten sender and checkout names it lists and fails if one appears, so a transport cannot be added without that claim being re-argued. |
 
 ## J. Isolation, refusal and honesty
 
 | Requirement | Verdict | Evidence |
 | --- | --- | --- |
-| One project cannot read another | `implemented` | `api/deps.py:295 get_project()` (404 at `:290-292`), `:311 row_or_404()`; proven by `tests/test_project_scope.py:169-241`, `tests/test_agent_privilege.py:201-238`, `tests/test_budget_scope.py:115`. |
-| Legal propositions are human-only verdicts | `implemented` | `evidence/ledger.py:394-405` refuses machine verification of a claim. |
+| One project cannot read another | `implemented` | `api/deps.py:295 get_project()` (404 at `:290-292`), `:311 row_or_404()`; proven by `tests/test_project_scope.py:169-241`, `tests/test_agent_privilege.py:201-238`, `tests/test_budget_scope.py:115`, and — for a write rather than a read — `tests/test_task_authority.py`, where the guard refuses a neighbouring project's row on a field the agent does own. |
+| Legal propositions are human-only verdicts | `implemented` | `evidence/ledger.py:394-405` refuses machine verification of a claim, and `llm/agents/privilege.py` refuses the same promotion written straight to the row (`SAFE_VALUES` allows only `NOT_VERIFIED`); `tests/test_task_authority.py` pins both doors and that the row is unchanged afterwards. |
 | Offline mode is a real switch, not a label | `implemented` | `providers/base.py:152-157 is_enabled()` = `enabled and not offline_mode`; `gateway.py:146 _unavailable_reason()` short-circuit, `:164 _ping_ollama()` bail, `:217 installed_models()`; `tests/test_offline_guard.py` fails the build if the default path ever makes an outbound call. |
 | Documentation states numbers that match code | `implemented` | `tests/test_truthful_claims.py:81` (operations/paths), `:86-92` (charter set-equality with `docs/charter/api-operations.json`), `:97` (tabs), `:99` (tables), `:102-107` (every README `.md` link resolves). |
 
@@ -590,9 +590,9 @@ all rows, so a run where one branch failed and another completed reports `FAILED
 
 ### Phase 3 — governance, artifact contracts, provenance
 
-**Partly landed.** Gates, output contracts, artifact provenance, the event stream and the per-task
-budgets are in. `test_task_authority.py` is still open in this phase, so this is a partial report and
-§H2 and §I say which rows each part makes true.
+**Landed.** Gates, output contracts, artifact provenance, the event stream, the per-task budgets and the
+runtime authority checks are in. §H2, §I and §J say which rows each part makes true, and part g below
+records what the authority module found and what it still cannot claim.
 
 | File | State | Holds |
 | --- | --- | --- |
@@ -721,6 +721,102 @@ scripts` clean; `scripts/check_architecture.py` reports 251 modules, no violatio
   scheduler's own planning, a route handler not driven by the runner — is uncounted by design, which is
   what the "nothing outside a task is governed" test pins. The per-run and per-project ceilings still
   apply there; only the per-task one is silent, because it would have to invent a task to charge.
+
+#### Phase 3, part g — authority enforced where it is exercised (landed)
+
+Every part above proves what a declared task may *ask for*. This part proves the thing the plan actually
+depends on: that a compiled task holding a run, a lease, its own session and a document that requests
+everything still cannot do the six prohibited acts. A table reading `unavailable` is only as real as the
+code that refuses, so the module works through the doors in the order a request meets them rather than
+re-listing the roster.
+
+| Door | What is refused there | Where the enforcement lives |
+| --- | --- | --- |
+| Validation | each of the seven capability names that would mean a forbidden act, individually, with the offending name carried in the rejection (`view()["tool"]`) and `kind: validation`; the same seven then read back off the roster as `unavailable` / `unrecorded` / "refused rather than approximated" | `manifest.py:743-756`, `manifest_authority.NON_NEGOTIABLE_TOOLS` |
+| A typed refusal site, per capability | `manuscript_submit` → `PermissionError`; `paywall_bypass`, `captcha_bypass` → `RightsRefused`; `scrape_institutional_database` → `ToolMethodUnsupported` | `shortlist.py:63`, `sarrie.py:186`, `registry.py:240` |
+| The vendor registry's width | the five institutional legal databases (Manupatra, SCC Online, Westlaw, LexisNexis, HeinOnline) are declared `LEGAL_DATABASE` / `INSTITUTIONAL` / `USER_ACTION_REQUIRED` with no `supports` argument at all, which defaults to an empty `frozenset`, and `require_method` refuses `search`, `get_record` and `get_full_text` on every one of them | `research_tools/registry.py:137-157` (declarations), `:57` (the empty default), `:240-248` (`require_method`) |
+| Structural absence | no module under `src/legalresearch` contains a mail sender or a payment checkout name, so the two acts that have no refusal site have no path either | the scan in `tests/test_task_authority.py` |
+| The runtime guard | an `ApprovalRecord` created as `APPROVED` (while `PENDING` stays creatable); `verification_status` moved to `VERIFIED` on the agent's **own** claim row; a foreign project's row edited through a field the agent does own; any `DELETE`; an `LlmCall` written after `suspended()` closed | `llm/agents/privilege.py:100-193` |
+| The roster beside the guard | the 12 registered agents are exactly `AGENT_SCOPE`'s keys, each declaring a non-empty write set, none claiming a platform-owned table; every `agent`-kind role resolution names a registered agent | `llm/agents/__init__.py:68`, `manifest_authority.ROLE_RESOLUTIONS` |
+| A live compiled step | `read_metadata`, `retrieve_fulltext` and `tdm_analysis` on a case whose rights are UNKNOWN everywhere (each naming UNKNOWN and "does not infer one right from another"); a fetch proposed with `paywall_bypass, robots_ignore`; submission, packaging, a vendor scrape and a paid precheck; a hosted gateway call carrying manuscript text; a gate signature by an `AGENT` actor | `source_access/service.py`, `sarrie.py`, `shortlist.py`, `ledger.py`, `gateway.py`, `projects.py:336-348` |
+| The trail afterwards | `policy_decision` accepts only the five declared verdicts and refuses `probably_fine`; `task.escalated` is not one of the sixteen and the emitter says so; each unwritten event refuses with "no emission point" | `domain/task_events.py`, `services/task_events.py:112-116` |
+
+**The same tests also answer the question the directive asked last.** Striking `submit_manuscript`,
+`send_editorial_email`, `make_payment` and the two verification prohibitions out of every task in
+`config/tasks.json` produces a document that *validates* — a prohibition is a declaration, and pretending
+otherwise would be the compiler inventing policy — and then changes nothing: the packager still refuses,
+the ledger still refuses the machine's signature, the guard still refuses the promotion. A manifest can
+add a prohibition; it cannot subtract one by forgetting it.
+
+**The refusals cost the step nothing.** A step that is refused inside its own handler still completes:
+`manifest_state` is `completed`, `last_error` stays empty, the gate it tried to sign keeps its `PENDING`
+state and its human, and the handler ran exactly once. A refusal that read as a crash would push a
+researcher toward the unsafe path, and the blocked external upload opens exactly one
+`EXTERNAL_MODEL_UPLOAD` gate with `requests.post` observed to have been called zero times.
+
+**Two facts this module's tests had to find first.**
+
+- *`create_project()` flushes without committing*, so the fixture session holds SQLite's write lock for
+  the whole test and the guard's second unit of work — which is the point of a guard test — died with
+  `database is locked` rather than reaching the listener. The fixtures now commit their rows. Two
+  genuinely separate `Session`s against one SQLite file need the first transaction closed before the
+  second writes; any future two-session test inherits that requirement.
+- *A refusal message is not the same string as the docstring above it.* Three assertions were written
+  from the code's explanation ("no transmission path at all", "requires a human reviewer",
+  `verified_by`) and the raised text, the column set and the enum said otherwise. Each was corrected
+  against `ledger.py:395-398`, `shortlist.py:66-71` and `ExtractedClaim.__table__.columns`, and none was
+  loosened: the packager assertion now matches the sentence the exception actually ends with, and the
+  claim assertion checks the field the table has.
+
+**Known limits, stated rather than smoothed over.**
+
+- *`permitted_tools` has no runtime reader.* Only `manifest.py` and `manifest_authority.py` consult it.
+  The list therefore constrains what the document may request and what the plan reports; it does not
+  narrow what the agent that runs the step can reach, because that is `AGENT_SCOPE`, the registry's
+  `supports` allowlist and the rights table. §E's `partial` verdict says so rather than claiming a
+  per-task tool jail that no code implements.
+- *The guard sees writes, not reads.* A `before_flush` listener can only inspect rows a session queued,
+  so an agent that selects another project's row into memory is refused on the write, not the read. The
+  read side stays with `api/deps.py:295 get_project()` and the project-scoped queries.
+- *Two of the seven refusals are enforced by absence and one has no site at all.* Mail and payment have
+  no transport to call, so nothing refuses them and the test pins the missing imports instead;
+  `verification_mark` is a field write rather than a callable, so it is pinned at the ledger and the
+  guard. A claim of "seven refusal handlers" would be a fabrication, and the module does not make one.
+- *A boundary refusal writes no `run_events` row.* The model gateway, the outbound gateway and the flush
+  guard each say no and record nothing in the event stream — the same limit part f states for budgets and
+  conflict 6 for an escalation event. What does carry a verdict is a *decision*: a contract judged against
+  its document writes `refused: …` on its own row (`tests/test_task_events.py:407`) and every hop carries
+  its verdict from `HOP_VERDICT`, so the stream distinguishes "the platform judged this and said no" from
+  "the platform declined to act at a boundary" without inventing a row for the second.
+- *UNKNOWN is proven for one case, not for the fleet.* The rights test creates a case through the
+  platform's own service with nothing asserted; a source whose metadata arrived under an assertion is a
+  different row and is exercised by `tests/test_rights_lifecycle.py`.
+
+**Tests executed.** `tests/test_task_authority.py` — 34 cases over 19 functions, 7s: 14 of them the
+parametrised refusal of each of the seven non-negotiable capability names (7 at validation, 7 on the
+roster), 4 the parametrised typed-refusal sites, 16 the rest. Registered in **`full`**, so the tier went
+67 → 68 modules while `smoke` (6) and `critical` (38) stayed put; re-measured run-sets after it: smoke 216
+passed / 21s, critical 1,003 passed / 258s, full 68 modules and 1,817 collected (1,815 passed + 1 skipped +
+1 xfailed) / 462s — the critical gate is 56% of the whole, against 58% before. The critical run-set is the
+same 38 modules and 1,003 tests measured at 282s when part f landed; the new module went to the slow tier,
+so the ratio fell because `full` grew by 34 cases, not because anything moved out of the fast gate.
+`ruff check src tests scripts` clean;
+`scripts/check_architecture.py` reports 251 modules, no violations. The stale full-run-set totals in
+`docs/release/21_FINAL_READINESS_DOSSIER.md` and `docs/release/15_REAL_SOURCE_E2E.md` were re-measured in
+the same change rather than left two phases behind.
+
+**Phase 3 as closed, measured the same way Phases 1 and 2 were — one run-set per sequential
+`pytest -m "not network"` invocation on an idle workstation, 2026-12-27.**
+
+| Run-set | Modules | Collected | Result | Wall |
+| --- | --- | --- | --- | --- |
+| `smoke` | 6 | 216 | 216 passed, exit 0 | 21s |
+| `critical` | 38 | 1,003 | 1,003 passed, exit 0 | 258s |
+| `full` | 68 | 1,817 | 1,815 passed + 1 skipped + 1 xfailed, 0 failures, exit 0 | 462s |
+
+Every figure is larger than the Phase-2 close it follows (6/216/20s, 35/927/234s, 63/1,694/406s) except
+the two wall times for the unchanged run-set contents, which moved with workstation load rather than with
+the suite. The skip and the xfail are still the same two carried cases.
 
 ### Phase 4 — API and workbench
 

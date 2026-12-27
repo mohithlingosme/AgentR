@@ -1,22 +1,22 @@
 # Suite ownership for `LRAI-TST-014` (continuous integration and regression protection).
 #
-# Why a file instead of markers on the tests: a marker has to be added to each of 67 modules and
+# Why a file instead of markers on the tests: a marker has to be added to each of 68 modules and
 # silently disappears when a module is renamed, whereas this list is *checked* —
 # `scripts/check_ci_suites.py` fails when a `tests/test_*.py` exists here under no suite, or is
 # listed but absent. So the day a new adversarial test is written, CI notices if nobody decided
 # how fast it must run.
 #
 # The three suites are a latency contract, not three views of the same list. The wall times below
-# were measured on 2026-12-27 after the per-task budget rules landed by running each run-set once,
+# were measured on 2026-12-27 after the runtime authority module landed by running each run-set once,
 # sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
 # network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
 # deselected. A CI container is not this machine, so treat them as a ratio rather than a promise: the
 # contract is that the critical rules report in a clear fraction of the time everything takes — 46%
 # measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2 and Phase 3 gate modules, 57% after
-# the event stream, 58% now —
+# the event stream, 58% after the per-task budget module, 56% now —
 # and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 6 modules, 216 tests, 20s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 21s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -32,14 +32,19 @@
 #               start), what the run can later be read as (the event stream's eleven audit fields, one
 #               project per read) and what one declared task is permitted to spend (its ceilings enforced
 #               at the two doors that make a call, atomic counters, and a halt that survives a resume).
-#               38 modules — this list plus `smoke` — 1003 tests, 282s measured 2026-12-27 after the
-#               per-task budget module.
+#               38 modules — this list plus `smoke` — 1003 tests, 258s measured 2026-12-27 after the
+#               runtime authority module (the module itself went to `full`, so this tier's contents did
+#               not move).
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 487s on 2026-12-27: every module on disk — 67 — and 1783
-#               collected = 1781 passed + 1 skipped + 1 xfailed), and that the
-#               fast gate is the one a reviewer watches.
+#               whole suite (measured 462s on 2026-12-27: every module on disk — 68 — and 1817
+#               collected = 1815 passed + 1 skipped + 1 xfailed), and that the
+#               fast gate is the one a reviewer watches. The newest addition here is the manifest
+#               authority module, which re-opens the refusals that the compile-side modules already
+#               pin and proves the two that only hold at call time — the flush-time privilege guard on
+#               a second session's write, and the absence of any mail or payment transport in the
+#               source — so it belongs with the slow feature-shaped work rather than the fast gate.
 #
 # `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
 # service or model changes, so a change under `src/legalresearch/db/` runs every module that touches
@@ -134,3 +139,4 @@ full:
   - test_cfp.py                   # CFP extraction, monitoring and matching without a network call
   - test_task_artifacts.py        # what a finished task's artifact really holds, and its hash
   - test_task_api.py              # the manifest over HTTP, and observably inert on the way through
+  - test_task_authority.py        # the refusal happens at runtime: the guard, the service doors, the verdicts
