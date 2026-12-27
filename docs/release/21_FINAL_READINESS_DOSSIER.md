@@ -33,7 +33,7 @@ for release-gate sign-off or for closing the remaining audit cards.
 | UI surface | 8 navigation groups, 16 primary destinations, 18 project tabs | `frontend/src/navigation.ts`, `frontend/src/tabs/index.ts`, `03_PAGE_AND_UX_INVENTORY.md` |
 | Agent roster | 12 roles (`llm.agents.roster()`), no tools/human-only writes | `06_AGENT_REGISTRY.md` |
 | Providers | 21 adapters registered, 19 enabled under default offline settings (no keys/spend) | `provider_status(Settings())`, README pins |
-| Tests | full run-set 69 modules: **1,841 collected = 1,839 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 in 402s (re-measured 2026-12-27 on an idle workstation after the end-to-end manifest walkthrough module landed; 1,829/68 after Phase 4 the same day, 1,817/68 after Phase 3 the same day, 1,694/63 after Phase 2, 1,676/62 after Phase 1, 1,500/58 on 2026-12-24, 1,431/56 on 2026-12-20); critical run-set 38 modules **1,003 passed**, exit 0 in 223s; smoke run-set 6 modules **216 passed** in 17s; frontend **59 passed over 15 files**. The same three run-sets timed 23s/312s/410s while a frontend test run shared the machine, so these figures are a workstation ratio, not a CI budget | `.run/p5_full.log`, `.run/p5_critical.log`, `.run/p5_smoke.log`, `../MANIFEST_ORCHESTRATION.md` Phase 5 close |
+| Tests | full run-set 69 modules: **1,841 collected = 1,839 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 in 402s (re-measured 2026-12-27 on an idle workstation after the end-to-end manifest walkthrough module landed; 1,829/68 after Phase 4 the same day, 1,817/68 after Phase 3 the same day, 1,694/63 after Phase 2, 1,676/62 after Phase 1, 1,500/58 on 2026-12-24, 1,431/56 on 2026-12-20); critical run-set 38 modules **1,003 passed**, exit 0 in 223s; smoke run-set 6 modules **216 passed** in 17s; frontend **59 passed over 15 files**. The same three run-sets timed 23s/312s/410s while a frontend test run shared the machine, These figures are a workstation ratio, not a CI budget; the hosted runner of the same tree collected the same 1,841 and reported **1,840 passed + 1 xfailed**, the difference being the one Windows-only skip | `.run/p5_full.log`, `.run/p5_critical.log`, `.run/p5_smoke.log`, `../MANIFEST_ORCHESTRATION.md` Phase 5 close |
 | E2E results | Six permanent journeys `test_e2e_01..06` in `tests/test_growth_spine.py`; reproducible real-PDF upload/extraction/search scenario; the shipped task manifest drained through its own handlers in `tests/test_task_workflow_e2e.py` (real graph, stub providers only, zero outbound calls and ₹0 spent, stopping honestly at an empty authority register); 18 offline browser screenshots | `15_REAL_SOURCE_E2E.md`, `docs/release/screenshots/`, `../MANIFEST_ORCHESTRATION.md` |
 
 The two non-passing full-suite cases are unchanged and documented: 1 skip in
@@ -69,7 +69,7 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 | Local AI (Ollama loopback) | Configuration-dependent | loopback stub tests, SSRF guard; runtime not exercised live |
 | External commercial tools and legal databases | Not implemented / configuration-dependent | honest registry statuses (`KEY_REQUIRED`, `PLAN_REQUIRED`, `USER_ACTION_REQUIRED`, `UNAVAILABLE_NOT_VERIFIED`); import/export fallback |
 | Security controls (SSRF, upload safety, prompt isolation, least privilege, confidentiality) | Verified by adversarial tests, with documented residual limits | critical suite, `13_SECURITY_THREAT_MODEL.md` §7, scan logs; no independent pentest |
-| CI and regression protection | Partial / working-with-limitations | suites and checks green locally **and the workflow has now executed on a hosted `ubuntu-latest` runner** (`19_CONTINUOUS_INTEGRATION.md` §6.1: 5 of 8 jobs pass, including the release-blocking `critical-guard`); the red jobs are the two Windows-only test assumptions, fixed on `feat/task-manifest-orchestration`; branch protection unset; dependency-advisories advisory and it found one live `pillow` advisory |
+| CI and regression protection | Partial / working-with-limitations | **green end to end on a hosted `ubuntu-latest` runner** for `feat/task-manifest-orchestration` @ `beced7e` — all eight jobs, smoke 216 / critical 1,003 / full 1,840 passed + 1 xfailed / frontend 59 over 15 files (`19_CONTINUOUS_INTEGRATION.md` §6.1). `main` is still red because it predates the two platform fixes; branch protection is unset, so nothing is required; `dependency-advisories` is advisory and it did find one live `pillow` advisory |
 | Legacy Streamlit dashboard | Deprecated / limited | off by default, `legacy-ui` extra only; 28 tests pass separately; deletion deferred |
 | Desktop executable | Configuration-dependent | unsigned; not rebuilt in this pass |
 | PDF export (PyMuPDF AGPL) | Configuration-dependent | requires `agpl-pdf` extra and human licence acceptance; DOCX/Markdown work without it |
@@ -83,7 +83,7 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 | Source-rights report | `10_RIGHTS_SARRE_REPORT.md` §9; `tests/test_rights_lifecycle.py`; `.run/rights_lifecycle.txt` |
 | Prompt-injection tests | `tests/test_prompt_isolation.py` (35 tests, webpage/email/JSON channels); `.run/prompt_iso.txt` |
 | Test reports | `14_TEST_REPORT.md`; `.run/tst007_full_final.txt`, `.run/tst007_critical_final.txt`, `.run/tst007_smoke_final.txt` |
-| CI run-sets and protection | `19_CONTINUOUS_INTEGRATION.md` (incl. §6.1 hosted-runner verdict); `config/ci_suites.yaml`; `.run/tst007_ci_check_final.txt`; runner logs `.run/main_backend_full.log`, `.run/hosted_backend.log`, `.run/branch_advisories.log` |
+| CI run-sets and protection | `19_CONTINUOUS_INTEGRATION.md` (incl. §6.1 hosted-runner verdict); `config/ci_suites.yaml`; `.run/tst007_ci_check_final.txt`; runner logs `.run/main_backend_full.log`, `.run/hosted_backend.log`, `.run/branch_advisories.log`, `.run/fix_backend_full.log`, `.run/fix_contract-smoke.log`, `.run/fix_critical-guard.log`, `.run/fix_frontend.log` |
 | Benchmark / ROQE | `09_ROQE_BENCHMARK.md` (pilot, no production calibration) |
 | Screenshots | `docs/release/screenshots/` (18 headless-Edge captures at 1440×1100) |
 | Backup / restore proof | `tests/test_ops.py`; `tests/test_growth_spine.py::test_e2e_06_interruption_restart_export_restore_retain_state_and_provenance`; `04_SCHEMA_AND_MIGRATIONS.md`; SARRE backup refusal in `tests/test_rights_lifecycle.py` |
@@ -114,9 +114,9 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 ## 7. Why this verdict is not plain `READY`
 
 Plain `READY` would require the five human gates signed, the remaining charter cards audited, hosted
-CI green end to end **with branch protection enabled** (the workflow has now run on a hosted runner
-and three of its jobs are still red on the commit before the fix; `main` is unprotected, so no check
-is required), a live-network opt-in run against real
+CI green end to end **with branch protection enabled and merged to the default branch** (the workflow is green
+on a hosted runner for `feat/task-manifest-orchestration`, but `main` predates the fix and is red, and no check
+is required because `main` is unprotected), a live-network opt-in run against real
 sources, signed installation artefacts and a calibration dataset. None is claimed here. The
 product-evidence spine and critical security/rights rules pass locally and in the adversarial
 suites, so `READY_WITH_DOCUMENTED_EXTERNAL_LIMITATIONS` is the highest honest verdict; the

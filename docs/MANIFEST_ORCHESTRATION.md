@@ -1079,7 +1079,7 @@ in its header instead of presenting a number without its conditions.
   revisited, not its assertions relaxed.
 
 **Hosted CI verdict after Phase 5 (2026-12-27).** The directive asked for the two current CI failures to be
-fixed, and the first real runner executions are what show whether they are. Three runs on
+fixed, and the first real runner executions are what show whether they are. Five runs on
 `ubuntu-latest` / Python 3.11.18, all read from the runner's own job logs and tabulated in
 `docs/release/19_CONTINUOUS_INTEGRATION.md` §6.1:
 
@@ -1088,6 +1088,8 @@ fixed, and the first real runner executions are what show whether they are. Thre
 | `52090229938` | push `main` @ `600b2ff` | `critical-guard`, `backend-full`, `affected-cross-module`, `evidence` |
 | `52156468416` | push this branch @ `9096933` | `backend-full`, `affected-cross-module`, `evidence` |
 | `52156516486` | PR #1 @ `9096933` | `backend-full`, `affected-cross-module`, `evidence` |
+| `52158573854` | PR #1 @ `beced7e` | none |
+| `52158569082` | push this branch @ `beced7e` | none |
 
 `backend-full` on `main` collected **1,500 tests: 1,493 passed, 1 xfailed, 6 failed**, and those six are two
 defects: the `taskkill` case in `tests/test_run_queue.py`, and five cases in `tests/test_local_ai.py` that
@@ -1108,12 +1110,18 @@ its environment — the other source every setting is addressed by, and the one 
 the dotenv file. The file a developer points at locally and the file CI points at are now treated identically
 in-process and in the spawned checker.
 
-Verified before pushing, both ways round: `tests/test_local_ai.py` is **58 cases, exit 0** with
-`LRP_TEST_ENV_FILE=config/test_local_ai.env`, and **58 cases, exit 0** without it against the real `.env`;
-`ruff check src tests scripts` clean, `scripts/check_architecture.py` 251 modules no violations,
+Verified locally before pushing, both ways round: `tests/test_local_ai.py` is **58 cases, exit 0** with
+`LRP_TEST_ENV_FILE=config/test_local_ai.env`, and **58 cases, exit 0** without it against the operator's own
+`.env`; `ruff check src tests scripts` clean, `scripts/check_architecture.py` 251 modules no violations,
 `scripts/check_ci_suites.py` 69 modules each owned once, tiers still smoke 6 / critical 38 / full 69.
-What is **not** yet true: a hosted run of this commit. The claim "full CI green" stays unproven until
-`backend-full`, `affected-cross-module` and `evidence` come back green from the runner, and that is the open
-item — not a red test left in the tree. Nothing in this phase skips, marks `xfail`, or narrows an assertion
-to get there; the `network` marker stays opt-in and `tests/test_offline_guard.py` stays the real offline
-proof.
+
+The result, `beced7e`, is **green on all eight jobs on both of its runs** (`52158573854` for the pull
+request, `52158569082` for the push), with the runner's own counts — smoke 216, critical 1,003, full
+1,840 passed + 1 xfailed, frontend 59 tests over 15 files — matching this workstation's collection exactly
+apart from the one Windows symlink skip that Linux actually runs. So "full CI green" is now a runner log
+rather than a local claim, and the only red CI left in the repository is `main` itself, which stays red until
+a human merges pull request #1. Nothing in this phase skips, marks `xfail`, or narrows an assertion to get
+there; the `network` marker stays opt-in and `tests/test_offline_guard.py` stays the real offline proof. The
+markdown-only commit that follows it re-runs `tests/test_truthful_claims.py`, `tests/test_ci_suites.py` and
+the whole smoke tier locally, all exit 0, because a release document that contradicts the runner is the exact
+defect `test_truthful_claims.py` exists to catch.

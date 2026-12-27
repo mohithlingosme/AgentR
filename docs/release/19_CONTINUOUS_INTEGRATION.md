@@ -187,13 +187,15 @@ evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SAR
 
 ### 6.1 The hosted runner verdict (2026-12-27)
 
-Three runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+Four runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
 
 | Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
 |---|---|---|---|---|---|---|---|---|---|
 | `52090229938` | push `main` @ `600b2ff` | pass | **fail** | **fail** | **fail** | pass | pass | pass | **fail** |
 | `52156468416` | push `feat/task-manifest-orchestration` @ `9096933` | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
 | `52156516486` | PR #1 (same head) | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52158573854` | PR #1 @ `beced7e` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52158569082` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
 
 `main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
 (`.run/main_backend_full.log`). Those six are two defects, not six:
@@ -206,20 +208,32 @@ either. Both are fixed on the feature branch: `proc.kill()` + `proc.wait()` for 
 assertion below it unchanged), and `config/test_local_ai.env` + `LRP_TEST_ENV_FILE` for the
 configuration, with the child process now handed the same file the in-process cases read through
 `_script_env` in `tests/test_local_ai.py`. `critical-guard` green on Linux is the runner-side proof
-of the first fix; `52156516486` still shows the second fix absent, because that run is the commit
-before it. No assertion was weakened, skipped or deleted in either fix — the property under test
-("a populated local-AI configuration selects local inference and keeps every money control shut")
-is now checked against a configuration the runner actually has.
+of the first fix. The second fix landed in `beced7e`, and both runs of that commit — `52158573854` for
+the pull request and `52158569082` for the push — are green on **all eight jobs**, including `evidence`,
+which fails when a mandatory job did not pass. No assertion was weakened, skipped or deleted in either
+fix — the property under test ("a populated local-AI configuration selects local inference and keeps
+every money control shut") is now checked against a configuration the runner actually has.
+
+The runner agrees with this workstation on what the suites contain, which is what the contract is for:
+**smoke 216 passed in 15.48 s, critical 1,003 passed in 154.86 s, full 1,840 passed + 1 xfailed in
+223.72 s** (`52158573854`), and frontend **59 tests over 15 files** with `tsc -b` clean, `vite build`
+clean and `npm audit --omit=dev` at 0 vulnerabilities. One count moves between platforms: the
+`tests/test_environment_config.py` symlink case that cannot run on this Windows workstation runs on
+Linux, so 1,841 collected reports as 1,840 passed + 1 xfailed there instead of 1,839 + 1 skipped + 1
+xfailed. Wall times do not transfer at all — 224 s against 402 s for the full tier — so the 55% ratio in
+§2 belongs to this machine, not to the suites, which is why `config/ci_suites.yaml` and
+`tests/test_ci_suites.py` are written in module counts rather than seconds.
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow now runs on a hosted runner, and it found what Windows could not.** §6.1 records
-   the three runs of 2026-12-27: `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records the five
+   runs of 2026-12-27: `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
    `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
-   tests that read the operator's `.env`), both since fixed on `feat/task-manifest-orchestration`
-   with no assertion relaxed. The §2 wall times and the §3 "status today" column remain **local**
-   Windows measurements; the runner's own numbers are the ones in §6.1, and a Linux runner can still
-   surface locale- or timing-dependent differences that no local run predicts.
+   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` @
+   `beced7e` is green on all eight jobs. The §2 wall times and the §3 "status today" column remain **local**
+   Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
+   §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
+   timing-dependent differences that no local run predicts.
 2. **Branch protection was not changed and no gate was approved.** Pushing the branch and opening
    pull request #1 are done; making the seven checks in §6 required is an owner action, `main` is
    still unprotected, so a red build remains advisory rather than blocking.
