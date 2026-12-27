@@ -206,9 +206,11 @@ capability or a local service), `gated` (exists behind consent, budget or a huma
 
 The 33 requested tools, resolved against that code (measured 2026-12-27). Three have **no backing at
 all** and must return a refusal; six are *adapter-only*, meaning the capability is a network call and
-therefore disappears under `LRP_OFFLINE_MODE` or an unconfigured key; three are backed but
-**human-gated** at the consequential step. This corrects the earlier working estimate of seven
-unbacked tools, which was a guess made before the registry was read.
+therefore disappears under `LRP_OFFLINE_MODE` or an unconfigured key; seven are backed but **gated** —
+four because a consequential verdict or merge belongs to a named human, three because they are the
+fan-outs that can spend money or assemble a package. This corrects the earlier working estimate of
+seven unbacked tools, which was a guess made before the registry was read, and the earlier omission of
+`venue_risk_assessment`, which the manifest requests in TASK-008 and which §L did not list.
 
 | Tool | Class | Backing implementation |
 | --- | --- | --- |
@@ -244,13 +246,19 @@ unbacked tools, which was a guess made before the registry was read.
 | `source_locator_read` | service | `extraction/chunking.py:135 find_locators` → `:114 LocatorHit`, `:450 build_locator`, `:492 format_locator`; ledger pinpoint `evidence/ledger.py:261` |
 | `submission_package_generate` | service, never submits | `journals/shortlist.py:485 prepare_submission_package`, `manuscript/publication.py:389 assemble_package` → `SubmissionPackage` (`db/models_growth.py:731`) |
 | `thesis_repository_search` | **no backing** | arxiv is preprints, and `providers/ssrn.py:82` declares `capabilities = set()`; no thesis/dissertation adapter or route exists |
+| `venue_risk_assessment` | service, human-only verdict | `journals/legitimacy.py:1062 assess_legitimacy`; the machine-reachable states are listed at `:1035-1037` (`HUMAN_ONLY_STATES = VERIFIED_LEGITIMATE, REJECTED`) and an automated caller pushed toward one raises `PermissionError` at `:1116-1123`, with the same guard on `VerificationStatus.VERIFIED` at `:1145` |
 
-Consequence for Phase 1: the resolver returns `available` for 24 rows, `gated` for 6 (the adapter-only
-searches, which are inert under `LRP_OFFLINE_MODE`) plus the three human-gated consequential steps,
-and `unavailable` for `authorised_legal_database_search`, `manuscript_diff` and
-`thesis_repository_search` — with `policy_decision` recorded on the refusal so a manifest that asks
-for one of them fails traceably instead of quietly producing a synthetic result.
-
+Consequence for Phase 1: the resolver records **23 `available`, 7 `gated`, 3 `unavailable`** against the
+table above (`tests/test_manifest_schema.py` pins the three names and the seven gated names). The
+`gated` rows are the three consequential human verdicts (`deduplicate_by_identifier`,
+`evidence_ledger_write_draft`, `gap_assessment_write`), plus `venue_risk_assessment`, and the three
+money-adjacent fan-outs (`academic_search`, `academic_search_preview`,
+`submission_package_generate`). The six *adapter-only* searches stay `available` in the table and are
+demoted to `gated` at read time by `ToolCapability.view(settings)` when their adapter is not enabled,
+so with this environment's live registry the measured split is **22 / 8 / 3**. Nothing is promoted:
+`resolve_tools` may narrow a request, never satisfy one. The three `unavailable` names return a refusal
+with a `policy_decision` recorded, so a manifest that asks for one fails traceably instead of quietly
+producing a synthetic result.
 
 ## Conflicts between the document and the architecture
 
@@ -322,7 +330,86 @@ phase must leave these numbers larger, never smaller.
 
 ### Phase 1 — manifest foundation
 
-*(appended when landed)*
+**Landed.** The deliverable was *`GET`-only visibility*: a document that loads, validates against this
+build, compiles into the existing step vocabulary, and can be inspected with its full gap list — with
+nothing executed and no row written.
+
+| File | State | Holds |
+| --- | --- | --- |
+| `config/tasks.json` | new | the manifest as received, unchanged in substance: 8 tasks, `lexresearch.task-manifest/v1` |
+| `src/legalresearch/orchestration/manifest.py` | new | `load_manifest` → `validate_manifest` → `compile_graph` → `describe`; the 29 rejection codes; `RUNTIME_FIELD_DESTINATIONS`; `PARTIAL_COVERAGE` |
+| `src/legalresearch/orchestration/manifest_authority.py` | new | 33 `ToolCapability` rows, 19 `RoleResolution` rows, `resolve_tools`/`resolve_role`, `non_negotiable` |
+| `src/legalresearch/domain/task_states.py` | new | the 12 verbatim states, `LEGAL_TRANSITIONS`, `automatic_successors`, `requires_human`, the total `project()` projection onto `TaskStatus` and the queue |
+| `src/legalresearch/api/routes/tasks.py` | new | `GET /projects/{ident}/tasks/manifest`, `GET /projects/{ident}/tasks/graph` — two reads, no more |
+| `tests/test_manifest_schema.py` | new | 113 tests, **smoke** |
+| `tests/test_manifest_graph.py` | new | 28 tests, **critical** |
+| `tests/test_task_states.py` | new | 18 tests, **critical** |
+| `tests/test_task_api.py` | new | 16 tests, **full** |
+
+Zero new tables, zero new columns, and — checked against the ratchet rather than asserted — no new
+`from legalresearch.db …` statement in `api/` or `orchestration/`. The compiler's output today is
+`Step` objects beside a gap list; nothing is fed to the orchestrator yet, so no `ResearchTask`,
+`RunQueue` or `RunEvent` row exists anywhere as a consequence of this phase.
+
+Measured output of `describe()` against the committed document: **8 tasks, 10 edges, 41 gaps,
+5 required gates, 33 distinct tools** — 23 recorded available, 7 gated, 3 unavailable; with the live
+environment applied, one `available` tool demotes to `gated` because its adapter is not enabled here.
+`resolve_tools` narrows a request and never satisfies one, and `test_the_environment_can_narrow_a_capability_but_never_widen_it`
+holds the endpoint to that direction. All **29** rejection codes are now exercised twice over:
+`test_every_declared_rejection_code_is_somewhere_reachable` proves each one is raised by live code, and
+`test_every_rejection_code_is_exercised_by_a_test` proves each one is asked for by a test, so a later
+phase cannot delete a refusal and keep a green build.
+
+**Four inaccuracies the new pins caught, each fixed in the claim rather than in the test.**
+
+1. `RUNTIME_FIELD_DESTINATIONS` pointed `execution_events` at `RunEvent.run_id`, which is not a column.
+   It reads from `RunEvent.id` — the row is hung off the lease through `run_queue_id`, and the id is
+   the replay cursor.
+2. It pointed `actual_token_usage` at `ResearchTask.actual_input_tokens`, which does not exist. Tokens
+   live per call on `LlmCall.input_tokens` / `LlmCall.output_tokens`; the per-task total is a Phase 3
+   additive column, and the mapping now says so instead of naming a phantom.
+3. Four runtime fields named a column but said nothing about what else holds the value; each now
+   carries the companion (`RunQueue.fencing_token` for `worker_id`, `RunQueue.created_at` for
+   `started_at`, and so on).
+4. §L listed 32 of the 33 tools. `venue_risk_assessment` was missing from the table while present in
+   the audit code, and the section now carries it with its `PermissionError` evidence.
+
+A fifth finding belongs to Phase 4 rather than here: `GET /projects/{ident}/tasks` and
+`GET /runs/{run_id}/tasks` **already exist** in `routes/pipeline.py`. The manifest endpoint list
+proposes `GET …/tasks` as new work; it is not. Phase 4 reads manifest rows through the route that is
+already there instead of adding a second task listing.
+
+**Measured on 2026-12-27 — one run-set per sequential `pytest -m "not network"` invocation, exactly as
+the workflow runs it.**
+
+| Run-set | Modules | Collected | Result | Wall |
+| --- | --- | --- | --- | --- |
+| `smoke` | 6 | 216 | 216 passed, exit 0 | 19s |
+| `critical` | 34 | 909 | 909 passed, exit 0 | 268s |
+| `full` | 62 | 1676 | 1674 passed + 1 skipped + 1 xfailed, 0 failures, exit 0 | 454s |
+
+The skip and the xfail are the two carried cases `21_FINAL_READINESS_DOSSIER.md` already records —
+`test_environment_config.py` symlink permissions and the open defect named at `test_dedup.py:122` — and
+neither lives in a module this phase touched. `scripts/check_architecture.py` reports 245 modules with no
+violations and no shrink note, and `ruff check src tests scripts` is clean.
+
+Registering two modules in `critical` broke `test_the_fast_suites_stay_fast`, whose ceiling was 31. That
+test's own policy is that the answer is to move a module down, not to raise the number, unless a genuinely
+release-blocking rule arrived; the ceiling moved to 34 with the reason written into its docstring, and the
+same docstring now states that the critical/full ratio drifted from 46% to 59% rather than leaving the old
+"about half" sentence standing on top of a number that no longer supports it.
+
+**What is deliberately still missing after this phase.** Nothing executes — dependency enforcement,
+pool caps, leases, recovery and cancellation arrive in Phase 2. `PRIMARY_AUTHORITY_REVIEW` and
+`RESEARCH_GAP_AND_CONTRIBUTION` remain `gate_pending_implementation` gaps rather than enum members,
+because an unenforced gate is the failure mode this whole exercise exists to avoid. Five of the
+document's inputs read `project.*` fields nothing in the document writes, and `TASK-001` — the entry
+task — reads two of them, so the compiled plan says out loud that the run cannot self-start: approving
+a research question or a protocol is exactly the human act `tasks.json` forbids an agent from
+performing. No UI surface reads these routes yet (Phase 4). One document was left stale on purpose:
+`docs/investor/LexResearch_AI_Investor_Pack.html` and the PDF rendered from it are a dated 24-Dec snapshot
+quoting 308 operations over 272 paths and 1,500 tests, and its figures belong to that snapshot rather than
+to this build.
 
 ### Phase 2 — execution integration
 

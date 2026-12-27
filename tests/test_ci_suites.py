@@ -81,13 +81,29 @@ def test_the_fast_suites_stay_fast(suites):
     screen of it. Nothing was moved out to make room: every module already in `critical` guards a
     rule whose breach blocks a release.
 
-    Re-measured the same day, one run-set per sequential `pytest` invocation on the development
-    workstation: smoke 23s (103 tests), critical 223s (748 tests), full 481s (1482 tests). The
-    contract that matters — the critical rules report in about half the time the whole suite takes,
-    with nothing skipped to get there — holds at 46%.
+    The reason recorded on 2026-12-27 for 31 -> 34: the task manifest introduced a class of rule the
+    tier did not yet cover — *what a declared workflow is permitted to ask for*.
+    `tests/test_manifest_graph.py` pins that `config/tasks.json` compiles into the existing step
+    vocabulary, that a dependency cycle is refused with the cycle named instead of silently truncated
+    into an order that runs, and that a capability with no backing surfaces as a stated gap rather than
+    an omission from the tool list. `tests/test_task_states.py` pins the 12-state vocabulary and which
+    states only a human may leave. Both belong here for the same reason the gate modules do: a plan that
+    compiles to something other than what it declares, or that lets an automated actor settle a
+    human-only state, blocks a release rather than degrading one screen of it. `test_manifest_schema.py`
+    went to `smoke` rather than here because it needs no database and its failure mode is a document
+    that will not load at all. Nothing was moved out to make room.
+
+    Re-measured on 2026-12-27, one run-set per sequential `pytest` invocation on the development
+    workstation: smoke 19s (216 passed), critical 268s (909 passed), full 454s (1676 collected =
+    1674 passed + 1 skipped + 1 xfailed), all exit 0. The contract that matters — the critical rules
+    report in roughly half the time the whole suite takes, with nothing skipped to get there — has
+    drifted to 59%: `critical` grew 161 tests while `full` measured faster than the 481s recorded on
+    2026-12-22. The margin a reviewer actually feels is the absolute one, 4m28s against 7m34s, so the
+    split still earns its keep; if the ratio reaches parity the honest response is to move a module
+    down, not to describe the split as a latency contract in one breath and run everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 31
+    assert len(ci.run_set(suites, "critical")) <= 34
 
 
 # ============================================================ the run-set, as CI reads it

@@ -10,11 +10,11 @@ the route-by-route tables further down still describe the 2026-12-18 surface the
 
 | Measure | Value |
 |---|---|
-| `/api/v1` paths with at least one verb | **272** |
-| Operations (GET/POST/PUT/PATCH/DELETE) | **308** |
+| `/api/v1` paths with at least one verb | **274** |
+| Operations (GET/POST/PUT/PATCH/DELETE) | **310** |
 | Docs URL | `/api/v1/docs` |
 | Base prefix | `/api/v1` (constant `API_PREFIX`) |
-| README pin | "308 operations over 272 paths" (asserted by `test_readme_counts_are_pinned_to_the_code`; 305/269 before `GET /api/v1/ops/diagnostics/preview` was added by LRAI-OPS-002; 304/268 before `GET /api/v1/system/data-transfer` was added by LRAI-SEC-003; 306/270 before `GET /api/v1/projects/{ident}/cfp/{code}/history` was added for LRAI-OPP-011; 307/271 before `GET /api/v1/projects/{ident}/journals/{journal_id}/assessments` was added for LRAI-JRN-003) |
+| README pin | "310 operations over 274 paths" (asserted by `test_readme_counts_are_pinned_to_the_code`; 308/272 before `GET /api/v1/projects/{ident}/tasks/manifest` and `GET /api/v1/projects/{ident}/tasks/graph` were added by the manifest-orchestration work; 305/269 before `GET /api/v1/ops/diagnostics/preview` was added by LRAI-OPS-002; 304/268 before `GET /api/v1/system/data-transfer` was added by LRAI-SEC-003; 306/270 before `GET /api/v1/projects/{ident}/cfp/{code}/history` was added for LRAI-OPP-011; 307/271 before `GET /api/v1/projects/{ident}/journals/{journal_id}/assessments` was added for LRAI-JRN-003) |
 
 Every operation on the workbench goes through this prefix; there is no second data source or
 fixture file. One operation lives outside it — `GET /`, the service-identity document, which the
@@ -25,7 +25,7 @@ that the published number means "the surface the workbench is built on".
 
 | Segment | Ops | Segment | Ops |
 |---|---|---|---|
-| `projects` | 128 | `evidence` | 4 |
+| `projects` | 130 | `evidence` | 4 |
 | `ops` | 18 | `governance` | 4 |
 | `manuscript` | 14 | `profiles` | 4 |
 | `research-control` | 14 | `scheduler` | 4 |
@@ -47,7 +47,7 @@ that the published number means "the surface the workbench is built on".
 
 `projects` includes the one-button guided flow under `/projects/...` and the 18-tab workspace
 endpoints, and grew from 126 to 128 with the CFP capture history and venue-assessment history
-routes. `ops` includes the diagnostics preview and `system` the data-transfer route.
+routes, then to 130 with the two manifest reads (`tasks/manifest`, `tasks/graph`) that opened the task-orchestration work; both are `GET` and neither starts anything. `ops` includes the diagnostics preview and `system` the data-transfer route.
 The research-gap routes are counted under `projects` rather than `questions`,
 because the segment comes from the path: `GET /projects/{ident}/gaps`,
 `POST /projects/{ident}/gaps/{gap_id}/review` and

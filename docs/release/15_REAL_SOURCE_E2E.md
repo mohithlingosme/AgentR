@@ -18,9 +18,10 @@ call was made and nothing here claims one.
    2026-12-20) + 44
    frontend tests (measured 2026-12-20 after LRAI-TST-007). Provider and tool integrations are tested with fakes and contract checks; the
    real adapters are not exercised against live endpoints.
-3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 308
-   operations / 272 paths, 18 tabs, 87 declared tables) are asserted against live code (re-checked
-   2026-12-24 after LRAI-JRN-003).
+3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 310
+   operations / 274 paths, 18 tabs, 87 declared tables) are asserted against live code (re-checked
+   2026-12-27 after the two manifest `GET` routes landed; the step, adapter, approval-step, tab and
+   table counts did not move — the manifest compiles its steps on demand and adds no table).
 4. **Reproducible local real-text document scenario (LRAI-REL-002).**
    `tests/test_growth_spine.py::test_e2e_01_profile_led_topic_to_reviewed_package` creates real
    PDF bytes from public-domain text of Articles 14 and 21 of the Constitution of India, uploads

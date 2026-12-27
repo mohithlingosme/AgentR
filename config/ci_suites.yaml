@@ -1,21 +1,21 @@
 # Suite ownership for `LRAI-TST-014` (continuous integration and regression protection).
 #
-# Why a file instead of markers on the tests: a marker has to be added to each of 58 modules and
+# Why a file instead of markers on the tests: a marker has to be added to each of 62 modules and
 # silently disappears when a module is renamed, whereas this list is *checked* —
 # `scripts/check_ci_suites.py` fails when a `tests/test_*.py` exists here under no suite, or is
 # listed but absent. So the day a new adversarial test is written, CI notices if nobody decided
 # how fast it must run.
 #
 # The three suites are a latency contract, not three views of the same list. The wall times below
-# were measured on 2026-12-22 after LRAI-PRD-006 and LRAI-OPP-006 by running each run-set once,
+# were measured on 2026-12-27 after the four manifest modules landed by running each run-set once,
 # sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
 # network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
 # deselected. A CI
 # container is not this machine, so treat them as a ratio rather than a promise: the contract is that
-# the critical rules report about half as fast as everything does, and that nothing is skipped to get
-# there.
+# the critical rules report in a clear fraction of the time everything takes — 46% measured on
+# 2026-12-22, 59% now — and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 5 modules, 103 tests, 23s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 19s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -24,13 +24,14 @@
 #               leases), whether money or the outside world can be reached (budget, SSRF, bind
 #               policy), whether what an agent touches at runtime stays inside its declared scope,
 #               what may leave the machine as manuscript or confidential text, and whether the
-#               schema can be built and rebuilt (migrations).
-#               31 modules, 748 tests, 223s measured 2026-12-22 after LRAI-PRD-006 and LRAI-OPP-006.
+#               schema can be built and rebuilt (migrations), and what a declared workflow may ask
+#               for (the manifest graph compiles, and its states are the platform's own).
+#               34 modules, 909 tests, 268s measured 2026-12-27 after the manifest Phase 1 modules.
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 481s on 2026-12-22 after LRAI-OPP-006), and that the fast
-#               gate is the one a reviewer watches.
+#               whole suite (measured 454s on 2026-12-27: 62 modules, 1676 collected), and that the
+#               fast gate is the one a reviewer watches.
 #
 # `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
 # service or model changes, so a change under `src/legalresearch/db/` runs every module that touches
@@ -48,6 +49,7 @@ smoke:
   - test_truthful_claims.py       # README/docs numbers recomputed from the live code
   - test_offline_guard.py         # no outbound call on the default offline path
   - test_workflow.py              # the step/gate definition the whole product is built on
+  - test_manifest_schema.py       # the task document is refused field by field, never approximated
 
 critical:
   # who may decide
@@ -83,6 +85,9 @@ critical:
   - test_orchestration_concurrency.py  # concurrent runs cannot double-execute a step
   - test_migrations.py            # the additive ledger builds, replays and reports truthfully
   - test_ops.py                   # backup, retention and restore still work across a schema change
+  # what a declared workflow may ask for
+  - test_manifest_graph.py        # the declared graph compiles to steps, or it names the cycle
+  - test_task_states.py           # the manifest states, and which ones only a human may leave
 
 full:
   # the surfaces a researcher actually touches
@@ -115,3 +120,4 @@ full:
   - test_intelligence.py          # intelligence, gate packets, readiness and evaluation over HTTP
   - test_local_ai.py              # a local model against a stub on 127.0.0.1, never a paid endpoint
   - test_cfp.py                   # CFP extraction, monitoring and matching without a network call
+  - test_task_api.py              # the manifest over HTTP, and observably inert on the way through

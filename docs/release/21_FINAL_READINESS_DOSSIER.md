@@ -29,11 +29,11 @@ for release-gate sign-off or for closing the remaining audit cards.
 | Product version | 1.3.0 | `pyproject.toml`, README pins |
 | Platform | Windows 10.0.26300 x64, Python 3.11 (`.venv`), Node.js v24.22.1, SQLite WAL, FastAPI `/api/v1`, React 19 + Vite | environment, `pyproject.toml`, `frontend/package.json` |
 | Schema head | 16 of 16 additive migrations; 87 declared ORM tables (`Base.metadata.tables`). Two tables are metadata-declared with no ledger step of their own — `cfp_capture_snapshots` (LRAI-OPP-011) and `venue_assessments` (LRAI-JRN-003) — and reach an existing database through `migrate()`'s repair step, so no 17th ledger entry was cut for either | `legalresearch.db.migrations.plan()["head_version"]==16`, `steps==16`, `tests/test_truthful_claims.py`, `tests/test_migrations.py` |
-| API surface | 308 operations over 272 paths | live `create_app().openapi()` |
+| API surface | 310 operations over 274 paths | live `create_app().openapi()` |
 | UI surface | 8 navigation groups, 16 primary destinations, 18 project tabs | `frontend/src/navigation.ts`, `frontend/src/tabs/index.ts`, `03_PAGE_AND_UX_INVENTORY.md` |
 | Agent roster | 12 roles (`llm.agents.roster()`), no tools/human-only writes | `06_AGENT_REGISTRY.md` |
 | Providers | 21 adapters registered, 19 enabled under default offline settings (no keys/spend) | `provider_status(Settings())`, README pins |
-| Tests | full run-set 58 modules: **1500 collected = 1498 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 (re-measured 2026-12-24 after LRAI-JRN-003; 1431/56 on 2026-12-20); critical 31 modules **750 passed**, exit 0; frontend **44 passed over 13 files** | `.run/inv_full.txt`, `.run/jrn005_critical.txt`, `14_TEST_REPORT.md` |
+| Tests | full run-set 62 modules: **1676 collected = 1674 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 (re-measured 2026-12-27 after the task-manifest Phase 1 modules landed; 1500/58 on 2026-12-24, 1431/56 on 2026-12-20); critical run-set 34 modules **909 passed**, exit 0; smoke run-set 6 modules **216 passed**; frontend **44 passed over 13 files** | `.run/ci_full_phase1.log`, `.run/ci_critical_phase1.txt`, `.run/ci_smoke_phase1.txt`, `14_TEST_REPORT.md` |
 | E2E results | Six permanent journeys `test_e2e_01..06` in `tests/test_growth_spine.py`; reproducible real-PDF upload/extraction/search scenario; 18 offline browser screenshots | `15_REAL_SOURCE_E2E.md`, `docs/release/screenshots/` |
 
 The two non-passing full-suite cases are unchanged and documented: 1 skip in

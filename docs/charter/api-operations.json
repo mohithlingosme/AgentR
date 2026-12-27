@@ -2154,5 +2154,19 @@
   "op_id": "model_status_api_v1_system_model_get",
   "tag": "system",
   "summary": "Ask the local runtime what it can actually run"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/graph",
+  "op_id": "get_graph_api_v1_projects__ident__tasks_graph_get",
+  "tag": "tasks",
+  "summary": "The compiled task graph and what blocks it"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/manifest",
+  "op_id": "get_manifest_api_v1_projects__ident__tasks_manifest_get",
+  "tag": "tasks",
+  "summary": "The declared task manifest, validated and resolved against this build"
  }
 ]
