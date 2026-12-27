@@ -187,7 +187,7 @@ evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SAR
 
 ### 6.1 The hosted runner verdict (2026-12-27)
 
-Four runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+Eleven runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
 
 | Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
 |---|---|---|---|---|---|---|---|---|---|
@@ -196,6 +196,22 @@ Four runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job
 | `52156516486` | PR #1 (same head) | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
 | `52158573854` | PR #1 @ `beced7e` | pass | pass | pass | pass | pass | pass | pass | pass |
 | `52158569082` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52159566534` | PR #1 @ `760d62c` | pass | pass | cancel | cancel | pass | pass | pass | **fail** |
+| `52159561489` | push (same head) | pass | pass | cancel | cancel | pass | pass | pass | **fail** |
+| `52159985623` | PR #1 @ `8c06363` | pass | cancel | cancel | cancel | pass | pass | pass | **fail** |
+| `52159979098` | push (same head) | cancel | cancel | cancel | cancel | pass | pass | pass | **fail** |
+| `52160214855` | PR #1 @ `e29f346` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52160210547` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+
+The four middle rows are **not** regressions and must not be read as one. `.github/workflows/ci.yml:31-33`
+sets `concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so each new push aborts
+the run still in flight on the same ref — visible here as jobs that were cancelled partway, one of them
+after `contract-smoke` had already passed. `evidence` then reports failure for a reason that is correct
+and easy to misread: §6 makes it fail when a mandatory job *did not pass*, and a cancelled job did not
+pass. Two commits of markdown-only edits (`760d62c`, `8c06363`) were caught by their own follow-on push
+this way, and the branch head `e29f346` was run clean on both events. The practical rule for anyone
+reading this table from the Actions tab: **a red `evidence` with cancelled siblings is an interrupted
+run, not a broken build** — the last green pair above is the verdict for the code it ran.
 
 `main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
 (`.run/main_backend_full.log`). Those six are two defects, not six:
@@ -226,11 +242,13 @@ xfailed. Wall times do not transfer at all — 224 s against 402 s for the full 
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records the five
-   runs of 2026-12-27: `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records eleven
+   runs of 2026-12-27 — three red verdicts, four green, and four interrupted by their own follow-on push,
+   which the aggregator prints as an `evidence` failure rather than as a cancellation.
+   `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
    `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
-   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` @
-   `beced7e` is green on all eight jobs. The §2 wall times and the §3 "status today" column remain **local**
+   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` is
+   green on all eight jobs at `beced7e` (code) and again at the branch head `e29f346` (markdown only). The §2 wall times and the §3 "status today" column remain **local**
    Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
    §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
    timing-dependent differences that no local run predicts.

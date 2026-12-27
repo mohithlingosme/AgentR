@@ -1125,3 +1125,17 @@ there; the `network` marker stays opt-in and `tests/test_offline_guard.py` stays
 markdown-only commit that follows it re-runs `tests/test_truthful_claims.py`, `tests/test_ci_suites.py` and
 the whole smoke tier locally, all exit 0, because a release document that contradicts the runner is the exact
 defect `test_truthful_claims.py` exists to catch.
+
+**What the runs after `beced7e` look like, and why they are not regressions.** `ci.yml:31-33` sets
+`concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so pushing the next commit aborts
+the run still in flight on the same ref. Four runs of 2026-12-27 were stopped that way — `52159566534` and
+`52159561489` at `760d62c`, `52159985623` and `52159979098` at `8c06363`, all markdown-only — and in each one
+`evidence` printed **failure** while several of its siblings printed *cancelled*. That is the aggregator
+behaving as specified: §6 of `docs/release/19_CONTINUOUS_INTEGRATION.md` makes `evidence` fail when a
+mandatory job did not pass, and a job that was cancelled did not pass. A reader of the Actions tab will
+therefore see red on this branch below `beced7e` that means "superseded", not "broken"; the full per-job
+table is in §6.1 of that file. `52160214855` and `52160210547` — the pull-request and push runs of `e29f346`,
+markdown-only like the two above it — close the sequence green on all eight jobs, and every test-affecting
+line of the branch has been green on the runner since `beced7e`. A commit carrying this paragraph runs after
+them and is not described here; if its own run shows the cancelled-then-`evidence`-red pattern above, that is
+the concurrency group, not the suite.
