@@ -15,10 +15,13 @@ from sqlalchemy import select
 
 from legalresearch.db import models
 from legalresearch.domain.enums import (
-    ApprovalGate, ApprovalState, ProvenanceKind, StageId, TaskKind, VerificationStatus,
+    ApprovalGate, ApprovalState, HUMAN_ONLY_STATUSES, ProvenanceKind, StageId, TaskKind,
+    VerificationStatus,
 )
 from legalresearch.evidence.ledger import ledger_rows
-from legalresearch.journals.discovery import MATCH_WEIGHTS, remaining_budget_inr, score_journal
+from legalresearch.journals.discovery import (
+    MATCH_WEIGHTS, assessment_text_hash, record_assessment, remaining_budget_inr, score_journal,
+)
 from legalresearch.llm.agents.base import Agent, AgentOutput, record_decision
 
 OUTLINE = [
@@ -34,6 +37,12 @@ OUTLINE = [
 
 UNSUPPRESSED = re.compile(r"\[(?:AUTHOR INPUT NEEDED|UNVERIFIED|INFERENCE)[^\]]*\]", re.I)
 CITATION_TOKEN = re.compile(r"\bCLM-\d{1,4}\b")
+#: A draft citation may carry the state flag below; the fence consumes and rewrites it in place.
+CITATION_OR_MARKER = re.compile(r"\bCLM-\d{1,4}\b(?: \[UNVERIFIED:[^\]]*\])?")
+UNSETTLED_MARKER = "[UNVERIFIED: {status} — not a human sign-off]"
+#: Codes that carry the flag after fencing. Kept separate from ``UNSUPPRESSED`` because the two
+#: markers ask for different things: one is a hole to fill in, the other is a sign-off to record.
+FLAGGED_CITATION = re.compile(r"\bCLM-\d{1,4}\b(?= \[UNVERIFIED:)")
 _WORD = re.compile(r"[A-Za-z][A-Za-z\-]{2,}")
 _STOPWORDS = frozenset(
     "about above after again against also among analysis article based been before being "
@@ -77,6 +86,7 @@ class ScholarlyWriting(Agent):
             return self._revise(payload, style, citation_style, rows)
 
         allowed = {r["claim_id"] for r in rows if r["claim_id"]}
+        unsettled = unsettled_claims(rows)
         ledger_block = _ledger_block(rows)
         target = payload.get("section") or ""
         outline = self._outline(payload)
@@ -107,7 +117,7 @@ class ScholarlyWriting(Agent):
             last_result = result
             if result.ok and (result.data.get("prose") or "").strip():
                 status = "LLM_ENRICHED"
-                prose, violations = fence_citations(result.data["prose"], allowed)
+                prose, violations = fence_citations(result.data["prose"], allowed, unsettled)
                 drafted.append({
                     "heading": item["heading"], "purpose": item.get("purpose", ""),
                     "prose": prose,
@@ -115,6 +125,7 @@ class ScholarlyWriting(Agent):
                     "citations_used": sorted(set(CITATION_TOKEN.findall(prose))),
                     "citations_not_used": sorted(allowed - set(CITATION_TOKEN.findall(prose))),
                     "removed_unsupported_citations": violations,
+                    "unsettled_citations_cited": sorted(set(FLAGGED_CITATION.findall(prose))),
                     "author_input_requests": UNSUPPRESSED.findall(prose),
                     "claims_lacking_evidence": result.data.get("claims_lacking_evidence", []),
                     "provenance": ProvenanceKind.AI_INFERENCE.value,
@@ -172,6 +183,8 @@ class ScholarlyWriting(Agent):
                          limitations=[
                              "no citation was created by the model: only claim codes present in "
                              "the ledger could be used",
+                             "a citation to a claim no human has settled is flagged with its "
+                             "verification state in the prose, not presented as checked",
                              "the abstract is composed from recorded claims and the outline; it "
                              "makes no claim the ledger does not already contain",
                              "final manuscript approval (FINAL_MANUSCRIPT) remains a human gate",
@@ -319,6 +332,7 @@ class ScholarlyWriting(Agent):
                              limitations=["nothing was rewritten: the review raised no item to "
                                           "apply"])
         allowed = {r["claim_id"] for r in rows if r["claim_id"]}
+        unsettled = unsettled_claims(rows)
         ledger_block = _ledger_block(rows)
         thesis = _one_line(self.project.thesis_statement) or "(no thesis recorded yet)"
         questions = self._research_question_lines()
@@ -357,11 +371,12 @@ class ScholarlyWriting(Agent):
             }, includes_manuscript_text=True)
             last_result = result
             if result.ok and (result.data.get("prose") or "").strip():
-                prose, violations = fence_citations(result.data["prose"], allowed)
+                prose, violations = fence_citations(result.data["prose"], allowed, unsettled)
                 revised[section.id] = {
                     "heading": section.heading, "prose": prose,
                     "citations_used": sorted(set(CITATION_TOKEN.findall(prose))),
                     "removed_unsupported_citations": violations,
+                    "unsettled_citations_cited": sorted(set(FLAGGED_CITATION.findall(prose))),
                     "author_input_requests": UNSUPPRESSED.findall(prose),
                     "status": "REVISED_MACHINE_DRAFT",
                     "provenance": ProvenanceKind.AI_INFERENCE.value,
@@ -634,6 +649,10 @@ class JournalDiscovery(Agent):
         scored.sort(key=lambda r: -r["match_score"])
         for rank, row in enumerate(scored[:10], start=1):
             journal = next(j for j in journals if j.code == row["code"])
+            record_assessment(self.session, journal, row, project_id=self.project_id,
+                              stage="agent_ranked", text_hash=row["text_hash"],
+                              manuscript="profile", position=rank,
+                              actor="journal_discovery_agent", actor_kind="AGENT")
             journal.match_score = row["match_score"]
             journal.match_rationale = row["rationale"]
             journal.shortlisted_rank = rank if row["verdict"] != "exclude" else None
@@ -758,6 +777,8 @@ class JournalDiscovery(Agent):
             "weaknesses": list(j.weaknesses or []),
             "verdict": verdict,
             "rationale": scored["rationale"][:4000],
+            # Kept so the archived assessment names the exact text this score came from.
+            "text_hash": assessment_text_hash(text),
         }
 
     def _check_flags(self, model_rows: list[dict], scored: list[dict]) -> list[dict]:
@@ -809,18 +830,44 @@ def _indexing_state(j: models.Journal) -> str:
         f"{c.get('database', '?')}={c.get('state', 'unknown')}" for c in checks[:4])
 
 
-def fence_citations(prose: str, allowed: set[str]) -> tuple[str, list[str]]:
-    """Replace any claim code that is not in the ledger with an author-input request."""
+def fence_citations(prose: str, allowed: set[str],
+                    unsettled: dict[str, str] | None = None) -> tuple[str, list[str]]:
+    """Replace any claim code that is not in the ledger with an author-input request.
+
+    A code the ledger *does* hold is kept: deleting a real reference would misrepresent the record.
+    But when no person has settled that claim, the citation is followed by the state it is actually
+    in. `LRAI-PRD-003`'s guardrail is that AI confidence never becomes human verification, and a bare
+    `CLM-0014` in machine-drafted prose reads exactly like a checked one. The marker reuses the
+    `[UNVERIFIED …]` family that ``UNSUPPRESSED`` already collects, so it reaches the researcher
+    through the channel the UI has always shown.
+
+    Re-running is safe: a marker sitting after a code is consumed and rewritten from the current
+    row, so a claim verified between passes loses its flag instead of accumulating two.
+    """
     removed: list[str] = []
+    states = unsettled or {}
 
     def repl(match: re.Match) -> str:
-        code = match.group(0)
-        if code in allowed:
-            return code
-        removed.append(code)
-        return "[AUTHOR INPUT NEEDED: no ledger entry for " + code + "]"
+        code = match.group(0).split(" ", 1)[0]
+        if code not in allowed:
+            removed.append(code)
+            return "[AUTHOR INPUT NEEDED: no ledger entry for " + code + "]"
+        status = states.get(code)
+        return code if status is None else f"{code} {UNSETTLED_MARKER.format(status=status)}"
 
-    return CITATION_TOKEN.sub(repl, prose), removed
+    return CITATION_OR_MARKER.sub(repl, prose), removed
+
+
+def unsettled_claims(rows: list[dict]) -> dict[str, str]:
+    """Ledger claim codes whose state no person recorded, mapped to that state for the marker."""
+    settled = {str(member.value) for member in HUMAN_ONLY_STATUSES}
+    out: dict[str, str] = {}
+    for row in rows:
+        code = str(row.get("claim_id") or "")
+        status = str(row.get("claim_verification_status") or "")
+        if code and status not in settled:
+            out[code] = status or "UNRECORDED"
+    return out
 
 
 def _ledger_block(rows: list[dict], limit: int = 60) -> str:

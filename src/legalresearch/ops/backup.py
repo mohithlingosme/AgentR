@@ -79,7 +79,7 @@ def _table_counts(path: Path) -> dict[str, int]:
             "AND name NOT LIKE '%_fts%' ORDER BY name")]
         for name in names:
             try:
-                counts[name] = int(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
+                counts[name] = int(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])  # nosec B608 - name is read from sqlite_master and quoted
             except sqlite3.Error:
                 counts[name] = -1
     return counts
@@ -144,6 +144,10 @@ def create_backup(settings: Settings | None = None, *, label: str = "manual",
     database = Path(settings.database_path)
     if not database.is_file():
         raise BackupError(f"no database at {database}; run `legalresearch init` first")
+    from legalresearch.source_access.lifecycle import backup_copy_refusal
+    refusal = backup_copy_refusal(database)
+    if refusal:
+        raise BackupError(refusal)
     label = _slug(label)
     include = settings.backup_include_uploads if include_uploads is None else bool(include_uploads)
     directory = Path(settings.backup_dir)

@@ -13,7 +13,9 @@ The bundle is a directory::
 
 Import creates a **new** project by default, remaps every foreign key, preserves codes within that
 project, approval records and audit history, and resets ``paid_api_approved``. A paid-API approval
-is a decision this workstation made about one project; it must not travel with a file.
+is a decision this workstation made about one project; it must not travel with a file. The single
+exception is ``flow_runs.code``, which is unique across the whole database rather than within a
+project, so an imported run is given a fresh code and keeps everything else.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import csv
 import json
 import os
 import shutil
+import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,10 +36,36 @@ from legalresearch.config import Settings, get_settings
 from legalresearch.db import models
 from legalresearch.db.base import Base
 from legalresearch.ops.backup import _sha256
+from legalresearch.services import versions as instruction_versions
 
 FORMAT = "lexresearch.project/1"
 DIR_SUFFIX = "-project-export"
 EXCLUDED_TABLES = {"users", "schema_migrations"}
+
+
+def _reproducibility(settings: Settings) -> dict[str, Any]:
+    """What produced the text inside this bundle, as far as a bundle can say.
+
+    The manifest already answers "which rows and which checksums". This block answers the next
+    question a reader asks: which prompt library, scoring rubric and screening rules were installed
+    when the model-derived sentences were written, and which backend was configured here. The
+    digests are of the code that ran (see ``services/versions.py``). They are not a claim that a
+    reviewer can regenerate the text: the prompt *inputs* are the project rows, the operator's
+    research profile and the provider responses at the time, none of which a portable bundle
+    reproduces, and no model output is stored with its full prompt.
+    """
+    return {
+        "exporter_version": __version__,
+        "instructions": instruction_versions.snapshot(),
+        "model_backend": settings.llm_backend,
+        "model_name": (settings.ollama_model if settings.llm_backend == "ollama"
+                       else settings.openai_compatible_model),
+        "provider_keys_included": False,
+        "caveat": ("digests identify the shipped instructions, not the inputs: a bundle cannot "
+                   "regenerate model text, and every model-derived row still carries its own "
+                   "per-record provenance fields"),
+    }
+
 #: CSVs a person is most likely to open; everything else stays in project.json.
 CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "research_sources": ("code", "title", "source_kind", "provider", "publication_year",
@@ -137,6 +166,10 @@ def export_project(session: Session, project: models.ResearchProject,
                    label: str = "") -> dict[str, Any]:
     settings = settings or get_settings()
     settings.ensure_dirs()
+    from legalresearch.source_access import lifecycle as rights_lifecycle
+    rights_lifecycle.assert_project_documents_action(session, project.id, "export_document")
+    if include_uploads:
+        rights_lifecycle.assert_project_documents_action(session, project.id, "retain_copy")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     tag = "".join(ch for ch in (label or "").lower() if ch.isalnum() or ch == "-")[:24]
     base = f"{project.code.lower()}-project-{stamp}" + (f"-{tag}" if tag else "")
@@ -151,12 +184,14 @@ def export_project(session: Session, project: models.ResearchProject,
     staging.mkdir()
     try:
         order, data = _collect(session, project.id)
+        reproducibility = _reproducibility(settings)
         payload = {
             "format": FORMAT,
             "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "exported_by_version": __version__,
             "source_project": {"id": project.id, "code": project.code, "title": project.title,
                                "exported_code": project.code},
+            "reproducibility": reproducibility,
             "table_order": order,
             "tables": data,
             "excludes": ["users and credentials", ".env", "the database file itself",
@@ -195,7 +230,7 @@ def export_project(session: Session, project: models.ResearchProject,
                 count += 1
                 total += destination.stat().st_size
             uploads = {"included": True, "files": count, "bytes": total}
-        readme = _readme(project, name, uploads)
+        readme = _readme(project, name, uploads, reproducibility)
         (staging / "README.md").write_text(readme, encoding="utf-8")
         counts = {table: len(rows) for table, rows in data.items()}
         files = {}
@@ -209,6 +244,17 @@ def export_project(session: Session, project: models.ResearchProject,
             "exported_at": payload["exported_at"],
             "exported_by_version": __version__,
             "source_project": payload["source_project"],
+            "reproducibility": {
+                "instructions": reproducibility["instructions"]["prompt_library"]["version"],
+                "digests": {k: v["version"] for k, v
+                            in reproducibility["instructions"].items()
+                            if isinstance(v, dict) and "version" in v},
+                "declared": reproducibility["instructions"]["rubric"]["declared"],
+                "model_backend": reproducibility["model_backend"],
+                "model_name": reproducibility["model_name"],
+                "provider_keys_included": False,
+                "caveat": reproducibility["caveat"],
+            },
             "counts": counts,
             "files": files,
             "uploads": uploads,
@@ -237,7 +283,23 @@ def export_project(session: Session, project: models.ResearchProject,
                      "and importing it resets paid-API approval")}
 
 
-def _readme(project, name: str, uploads: dict) -> str:
+def _readme(project, name: str, uploads: dict, reproducibility: dict | None = None) -> str:
+    instructions = ((reproducibility or {}).get("instructions") or {})
+
+    def digest(key: str) -> str:
+        entry = instructions.get(key)
+        return str(entry.get("version")) if isinstance(entry, dict) else "—"
+
+    version_lines = "\n".join(
+        f"| {label} | `{digest(key)}` |"
+        for key, label in (("prompt_library", "prompt library"),
+                           ("query_templates", "query templates"),
+                           ("screening_rules", "screening and de-duplication rules"),
+                           ("model_profiles", "model task profiles"),
+                           ("rubric", "ROQE rubric and thresholds"),
+                           ("gate_policy", "approval gate catalogue"),
+                           ("providers", "provider set"))
+    )
     return f"""# Project export — {project.code}
 
 **Title:** {project.title}
@@ -264,6 +326,18 @@ Uploaded source files are **{"included under uploads/" if uploads.get("included"
 
 Credentials, `.env`, the database file and backup directories are not part of an export. The
 manifest records a SHA-256 for every file, so a bundle can be checked before it is trusted.
+
+## What produced the text
+
+| instruction set | revision in force at export |
+| --- | --- |
+{version_lines}
+
+Model backend configured on this machine: `{(reproducibility or {}).get('model_backend', 'none')}`
+model `{(reproducibility or {}).get('model_name', '') or '—'}`.
+
+These are content digests of the code that was installed, so a reader can tell whether two exports
+were produced by the same instructions. {(reproducibility or {}).get('caveat', '')}
 
 ## Import
 
@@ -352,6 +426,20 @@ def _unique_code(session: Session, base: str) -> str:
         suffix += 1
         candidate = f"{base}-IMP{suffix}"[:64]
     return candidate
+
+
+def _unique_flow_code(session: Session) -> str:
+    """``flow_runs.code`` is unique across the whole database, not per project.
+
+    Carrying the original code into a database that still holds the exported run aborts the import
+    with an IntegrityError, so an imported project could never be restored into the same
+    installation it came from. The code is an opaque handle, not researcher-visible meaning, so the
+    copy is given a fresh one and every foreign key still resolves by remapped id.
+    """
+    while True:
+        candidate = f"FLOW-{uuid.uuid4().hex[:10]}"
+        if not session.scalar(select(models.FlowRun.id).where(models.FlowRun.code == candidate)):
+            return candidate
 
 
 def import_project(session: Session, bundle: str | Path, settings: Settings | None = None, *,
@@ -456,6 +544,8 @@ def import_project(session: Session, bundle: str | Path, settings: Settings | No
                 row["next_run_at"] = None
                 row["last_status"] = ""
                 row["last_run_id"] = None
+            if name == "flow_runs" and row.get("code"):
+                row["code"] = _unique_flow_code(session)
             if name == "audit_logs":
                 note = str(row.get("note") or "")
                 row["note"] = (f"[imported] {note}" if note else

@@ -1,0 +1,32 @@
+# Development and CI tooling. The platform runs on requirements.txt alone — the desktop/web app works
+# without anything in this file. One entry below (pymupdf) is imported by `src/legalresearch` when it
+# happens to be present, and the app is built to run without it; see the note on that line.
+#
+#   python -m pip install -r requirements-dev.txt
+#   python scripts/check_ci_suites.py --list smoke | xargs python -m pytest
+#
+# Pinned exactly, for two reasons that are not taste:
+#   * `scripts/check_types.py` gates on a mypy error ceiling, and that number is only comparable
+#     across identical mypy versions — a new release of mypy finds or un-finds hundreds of things.
+#   * a CI job that resolves a different linter each run produces red builds nobody can read, and
+#     the first fix people reach for is deleting the step.
+#
+# Bump deliberately, one tool at a time, and re-measure the ceiling in `scripts/check_types.py` in
+# the same change. `python -m pytest` needs 8.x: the suite relies on `tmp_path`, `-q` and the
+# opt-in `network` marker implemented in `tests/conftest.py`.
+#
+# Deliberately absent: pytest-cov (the charter's evidence is test logs plus junit XML, and a
+# coverage percentage nobody has set a floor for is a number, not a guard); any plugin that makes
+# a test reach the network — offline is the default here, and `tests/test_offline_guard.py` keeps
+# it that way.
+pytest==8.3.2
+httpx==0.28.1          # fastapi.testclient's transport; the app itself never imports httpx
+ruff==0.15.12          # `ruff check src tests scripts` is clean today, so CI forbids growth
+mypy==1.18.2           # the 745-error ceiling in scripts/check_types.py was measured with this
+# PyMuPDF is AGPL-licensed and is therefore not in requirements.txt: an operator adds it with
+# `pip install -e .[agpl-pdf]` after a human accepts the licence for the intended distribution. It
+# lives here because four test modules (test_extraction, test_growth_spine, test_prompt_isolation,
+# test_rights_lifecycle) build real PDFs with it to prove extraction, chunking and rights refusal on
+# genuine page objects. Installing it for CI is not a distribution decision; the source of truth for
+# what an end user gets is requirements.txt.
+pymupdf==1.28.2

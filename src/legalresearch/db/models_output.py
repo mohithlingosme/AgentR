@@ -193,6 +193,45 @@ class Journal(Base, TimestampMixin):
     )
 
 
+class VenueAssessment(Base, TimestampMixin):
+    """One recorded fit assessment of a manuscript against a venue, kept exactly as it was scored.
+
+    ``journals.match_score``, ``match_rationale`` and ``shortlisted_rank`` carry the latest reading; this
+    table carries the sequence. Each row is stamped with the scorer version that produced it, so a ranking
+    from an older weighting can still be told apart from a new one instead of being quietly rescored into
+    agreement. Rows are appended, never edited, and ``journal_id`` goes nullable so the assessment survives
+    the venue record it was made about.
+    """
+
+    __tablename__ = "venue_assessments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("research_projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    journal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("journals.id", ondelete="SET NULL"))
+    journal_code: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    stage: Mapped[str] = mapped_column(String(24), default="scored", nullable=False)
+    scorer_version: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # The reading-order position this write assigned, if it assigned one. A rank, not an endorsement.
+    position: Mapped[int | None] = mapped_column(Integer)
+    rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    components: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    weights: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    flags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    manuscript_ref: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    text_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    actor: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), default="SYSTEM", nullable=False)
+    assessed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        Index("ix_venue_assessment_journal", "project_id", "journal_code", "id"),
+    )
+
+
 class JournalRequirement(Base, TimestampMixin):
     """One versioned snapshot of a venue's author requirements.
 

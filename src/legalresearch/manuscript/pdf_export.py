@@ -1,4 +1,4 @@
-"""Plain, paginated PDF export using PyMuPDF (already a declared dependency).
+"""Plain, paginated PDF export using PyMuPDF (optional AGPL extra, never a default dependency).
 
 This is a readable rendering, not a typeset journal submission. Citations stay as numbered
 endnotes; unresolved markers remain visible. The writer states its limits: built-in fonts
@@ -61,7 +61,14 @@ def write_pdf(
     bibliography: list[tuple[str, list[dict]]] | None = None,
     closing_note: str = "",
 ) -> list[str]:
-    import pymupdf
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - exercised only without the optional extra
+        raise RuntimeError(
+            "PDF export needs the optional PyMuPDF extra (AGPL). It is not installed by default; "
+            "an operator who accepts the AGPL licence can install `pip install .[agpl-pdf]`. "
+            "DOCX and Markdown export remain available without it."
+        ) from exc
 
     warnings: list[str] = []
     page_width, page_height = 595.0, 842.0

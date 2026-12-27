@@ -141,6 +141,24 @@ export type OriginalityFinding =
   | "INSUFFICIENT_EVIDENCE"
   | (string & {});
 
+/**
+ * Whether the claimed gap survives the search — a different question from the proximity grade above,
+ * so a project can read "strongly differentiated" and still be `UNCERTAIN` here. There is
+ * deliberately no "novelty confirmed": `SUPPORTED` stays provisional until a named human settles the
+ * ORIGINALITY_CONCLUSION gate.
+ */
+export type NoveltyClass = "SUPPORTED" | "PROBABLE" | "UNCERTAIN" | "PRE_EMPTED" | "NO_GAP" | (string & {});
+
+/** The five ingredients LRAI-PRD-007 says a gap needs, as the engine measured them on record. */
+export interface NoveltyBasis {
+  charter?: string;
+  reason?: string;
+  legs?: Record<string, boolean>;
+  missing_legs?: string[];
+  measured?: Record<string, unknown>;
+  provisional_until?: string;
+}
+
 // -------------------------------------------------------------------- envelope
 
 export interface ApiErrorBody {
@@ -191,6 +209,90 @@ export interface Health extends Envelope {
   guarantees: string[];
 }
 
+export interface CapabilityProviderRow {
+  id: string;
+  label: string;
+  enabled: boolean;
+  cost_class: CostClass;
+  capabilities: string[];
+  requires_key: boolean;
+  key_configured: boolean;
+  note: string;
+  min_interval_ms?: number;
+  offline_mode?: boolean;
+}
+
+export interface CapabilityBudgetRow {
+  project_id: number;
+  code: string;
+  title: string;
+  currency: string;
+  budget_max_inr: number;
+  spent_inr: number;
+  committed_inr: number;
+  estimated_inr: number;
+  remaining_inr: number;
+  paid_api_budget_inr: number;
+  paid_api_spent_inr: number;
+  paid_api_remaining_inr: number;
+  paid_apis_enabled: boolean;
+  zero_budget: boolean;
+}
+
+/** `GET /system/capabilities` — a read-only snapshot; no provider request and no spending. */
+export interface CapabilitiesView extends Envelope {
+  read_only: boolean;
+  generated_at: string;
+  network: { offline_mode: boolean; allow_paid_apis: boolean };
+  providers: {
+    count: number;
+    enabled: string[];
+    assertion: string;
+    credential_values_included: boolean;
+    providers: CapabilityProviderRow[];
+  };
+  budget: {
+    defaults: {
+      project_budget_inr: number;
+      paid_api_budget_inr: number;
+      max_single_paid_call_inr: number;
+      spend_warning_threshold: number;
+      require_approval_for_any_paid_call: boolean;
+    };
+    network: { offline_mode: boolean; allow_paid_apis: boolean };
+    project_count: number;
+    truncated: boolean;
+    zero_budget_projects: number;
+    projects: CapabilityBudgetRow[];
+    note: string;
+  };
+  environment: {
+    status: string;
+    config_file?: string;
+    config_exists?: boolean;
+    setting_count?: number;
+    group_count?: number;
+    groups?: string[];
+    restart_required?: boolean;
+    pending?: string[];
+    invalid?: string[];
+    message?: string;
+    values_included: boolean;
+    secrets_exposed: boolean;
+    note?: string;
+  };
+  backups: {
+    count: number;
+    healthy: boolean;
+    age_hours?: number | null;
+    retention?: number;
+    latest?: string | null;
+    how: string;
+    note: string;
+  };
+  note: string;
+}
+
 export interface SettingsView extends Envelope {
   redaction: string;
   budget: {
@@ -210,6 +312,7 @@ export interface SettingsView extends Envelope {
     temperature: number;
     auto_run_llm_tasks: boolean;
     allow_manuscript_text_to_external_llm: boolean;
+    allow_confidential_source_to_external_llm?: boolean;
     /** Operator asserts the hosted endpoint is on a no-cost tier; unknown on older backends. */
     openai_compatible_free_tier?: boolean;
   };
@@ -223,6 +326,44 @@ export interface SettingsView extends Envelope {
   audit_retention_days: number;
   paid_providers_enabled: string[];
   flags: Record<string, unknown>;
+}
+
+export interface DataTransferCategory {
+  id: string;
+  label: string;
+  description: string;
+  approval_gate: string;
+  global_switch: string;
+  global_switch_enabled: boolean;
+  default: string;
+  approval: {
+    state: string;
+    approval_version: string | null;
+    approval_id: number | null;
+    decided_by: string;
+    decided_at: string | null;
+    expires_at: string | null;
+    scope: Record<string, unknown> | null;
+    valid_for_this_destination: boolean;
+  };
+}
+
+export interface DataTransferView extends Envelope {
+  local_by_default: boolean;
+  destination: {
+    backend: string;
+    base_url: string;
+    host: string;
+    model: string;
+    external: boolean;
+    destination_id: string;
+  };
+  data_categories: DataTransferCategory[];
+  purpose: string;
+  terms: { external: boolean; retention: string; training: string; known: boolean };
+  restricted_document_count: number;
+  approval_rule: string;
+  note?: string;
 }
 
 export interface ProviderRow extends Record<string, unknown> {
@@ -388,6 +529,13 @@ export interface ProjectRow extends Envelope {
   comparator_jurisdictions: string[];
   status: string;
   current_stage: string;
+  /**
+   * The stage spelled out as the version token a stage write names back, plus the `If-Match` form of
+   * the same value. The server owns the workflow position; these two fields are how a client proves it
+   * moved from what it read rather than over a step the pipeline took in the meantime.
+   */
+  stage_version: string;
+  etag: string;
   thesis_state: string;
   publication_readiness: number;
   budget_max_inr: number;
@@ -582,6 +730,16 @@ export interface QuestionsView extends Envelope {
   questions: QuestionRow[];
 }
 
+export interface CompetingWorkEntry {
+  citation: string;
+  relation: string;
+  why: string;
+  locator: string;
+  source_code: string;
+  recorded_by: string;
+  actor_kind: string;
+}
+
 export interface GapRow extends Record<string, unknown> {
   id: number;
   code: string;
@@ -590,7 +748,8 @@ export interface GapRow extends Record<string, unknown> {
   gap_type: string;
   evidence_basis: string[];
   supporting_claim_ids: number[];
-  competing_work: string[];
+  /** either a bare citation typed in the gap register or a structured entry from the API */
+  competing_work: (string | CompetingWorkEntry)[];
   confidence: number;
   confidence_rationale: string;
   addressed_by_question: string;
@@ -799,6 +958,10 @@ export interface GateRow extends Record<string, unknown> {
   subject_type: string;
   subject_id: string;
   state: ApprovalState;
+  state_version?: string;
+  subject_version?: string;
+  scope?: Record<string, unknown>;
+  consumed_at?: string;
   requested_by: string;
   decided_by_user_id: string | null;
   decided_at: string;
@@ -1293,6 +1456,8 @@ export interface ClaimRow extends Record<string, unknown> {
   question_code: string;
   thesis_link: string;
   verification_status: VerificationStatus;
+  verification_version?: string;
+  etag?: string;
   reviewer_status: string;
   needs_pinpoint: boolean;
   disputed: boolean;
@@ -1538,6 +1703,8 @@ export interface SynthesisBody extends Record<string, unknown> {
   methodology_coverage: Record<string, number>;
   jurisdiction_coverage: Record<string, number>;
   coverage_gaps: { kind: string; theme: string; papers: number; detail: string }[];
+  /** Claim codes in this project's ledger counted by verification state — not implied by the themes. */
+  claim_verification?: Record<string, number>;
   provenance: string;
 }
 
@@ -1565,6 +1732,9 @@ export interface OriginalityReport extends Record<string, unknown> {
   version: number;
   finding: OriginalityFinding;
   findings_possible: OriginalityFinding[];
+  novelty_class: NoveltyClass;
+  novelty_classes: NoveltyClass[];
+  novelty_basis: NoveltyBasis;
   dimensions: DimensionScores | Record<string, never>;
   existing_landscape: string;
   closest_studies: {
@@ -1789,6 +1959,8 @@ export interface JournalRow extends Record<string, unknown> {
   peer_review_basis: string;
   indexing_claims_as_stated_by_the_venue: string[];
   legitimacy_state: string;
+  state_version?: string;
+  etag?: string;
   legitimacy_states_a_machine_may_reach: string[];
   legitimacy_states_only_a_human_may_record: string[];
   verification_status: VerificationStatus;
@@ -2190,8 +2362,36 @@ export interface FlowRunsView extends Envelope {
   runs: FlowRunRow[];
 }
 
+export interface ResearchAreaProfile {
+  key?: string;
+  name: string;
+  weight: number;
+  sub_interests: string[];
+}
+
+export interface ResearchObjectiveStated {
+  priority: number;
+  note: string;
+}
+
+/** §5.1's five objective kinds. Absent means never stated, which is not the same as stated zero. */
+export interface ResearcherObjectives {
+  scholarship?: ResearchObjectiveStated;
+  professional_development?: ResearchObjectiveStated;
+  policy_impact?: ResearchObjectiveStated;
+  recognition?: ResearchObjectiveStated;
+  income?: ResearchObjectiveStated;
+}
+
+export interface ProfileCompleteness {
+  filled: string[];
+  missing: string[];
+  note: string;
+}
+
 export interface ResearcherProfileView extends Envelope {
   exists: boolean;
+  completeness?: ProfileCompleteness;
   profile: {
     username: string;
     display_name: string;
@@ -2201,9 +2401,20 @@ export interface ResearcherProfileView extends Envelope {
     disciplines: string[];
     legal_subjects: string[];
     jurisdictions: string[];
+    /** §5.1 split. A primary jurisdiction and a comparator jurisdiction are different claims. */
+    primary_jurisdictions?: string[];
+    comparator_jurisdictions?: string[];
+    languages?: string[];
+    skills?: string[];
+    hardware_constraints?: string[];
+    database_access?: string[];
+    model_constraints?: string[];
+    objectives?: ResearcherObjectives;
     technology_interests: string[];
     financial_interests: string[];
     methodologies: string[];
+    research_areas: ResearchAreaProfile[];
+    avoid_areas: string[];
     publication_preferences: {
       open_access?: boolean;
       max_apc_inr?: number;
@@ -2213,7 +2424,383 @@ export interface ResearcherProfileView extends Envelope {
     };
     weekly_hours: number;
     budget_inr: number;
+    version?: number;
     updated_by: string;
     updated_at: string;
   };
+}
+
+export interface ProfileDefaultsView extends Envelope {
+  profile: Omit<ResearcherProfileView["profile"], "username">;
+}
+
+export interface ProfileHistoryEntry {
+  version: number;
+  at: string;
+  by: string;
+  changed_fields: string[];
+  note: string;
+  after: Record<string, unknown>;
+}
+
+export interface ProfileHistoryView extends Envelope {
+  version: number;
+  count: number;
+  history: ProfileHistoryEntry[];
+}
+
+// ------------------------------------------------------------------ research intelligence
+
+export interface FeedbackEventRow extends Record<string, unknown> {
+  id: number;
+  project_id?: number | null;
+  target_type: string;
+  target_id: string;
+  target_label: string;
+  signal: string;
+  reason_code: string;
+  note: string;
+  area_key: string;
+  actor: string;
+  actor_kind: string;
+  profile_version?: number | null;
+  rubric_version?: string;
+  snapshot?: Record<string, unknown>;
+  occurred_at: string;
+}
+
+export interface FeedbackView extends Envelope {
+  project: string;
+  count: number;
+  signals_allowed: string[];
+  target_types_allowed: string[];
+  feedback: FeedbackEventRow[];
+}
+
+export interface PreferenceSuggestion extends Record<string, unknown> {
+  id: number;
+  fingerprint: string;
+  project_id?: number | null;
+  kind: string;
+  area_key: string;
+  area_name?: string;
+  current_value?: unknown;
+  proposed_value?: unknown;
+  rationale?: string;
+  sample_size?: number;
+  source_event_ids?: number[];
+  status: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision_note?: string;
+  applied_profile_version?: number | null;
+  applied_snapshot?: Record<string, unknown> | null;
+  created_at?: string;
+}
+
+export interface SuggestionsView extends Envelope {
+  count: number;
+  summary: Record<string, unknown>;
+  suggestions: PreferenceSuggestion[];
+}
+
+export interface ReadinessCheck extends Record<string, unknown> {
+  id: string;
+  label?: string;
+  status: string;
+  severity?: string;
+  required?: boolean;
+  weight?: number;
+  evidence?: string;
+}
+
+export interface ReadinessBlocker {
+  id: string;
+  label?: string;
+  status?: string;
+  severity?: string;
+  evidence?: string;
+}
+
+export interface ReadinessFinding {
+  code: string;
+  title?: string;
+  verification_status: string;
+}
+
+export interface ReadinessAssessment extends Record<string, unknown> {
+  id?: number;
+  state: string;
+  checks: ReadinessCheck[];
+  blockers: ReadinessBlocker[];
+  advisory_score?: number;
+  advisory_note?: string;
+  manuscript_id?: number | null;
+  disclosure?: unknown;
+  unresolved_claims?: ReadinessFinding[];
+  unverified_sources?: ReadinessFinding[];
+  limitations?: string[];
+  never_claimed?: string[];
+  is_acceptance_prediction?: boolean;
+  all_mandatory_pass?: boolean;
+  final_manuscript_approved?: boolean;
+  machine_max_state?: string;
+  human_approved?: boolean;
+  approved_by?: string;
+  approved_at?: string;
+  final_manuscript_approval_id?: number | null;
+  rubric_version?: string;
+  created_at?: string;
+}
+
+export interface ReadinessView extends Envelope {
+  project: string;
+  states: string[];
+  rubric_version: string;
+  current: ReadinessAssessment | null;
+  evaluation?: ReadinessAssessment;
+  is_acceptance_prediction: boolean;
+  never_claimed: string[];
+  limitations?: string[];
+  severities?: string[];
+}
+
+export interface ReadinessHistoryView extends Envelope {
+  project: string;
+  count: number;
+  assessments: ReadinessAssessment[];
+}
+
+export interface EvidenceReviewLatest {
+  id: number;
+  actor: string;
+  note: string;
+  ledger_hash: string;
+  snapshot?: Record<string, unknown>;
+  reviewed_at?: string;
+}
+
+export interface EvidenceReviewStatus {
+  recorded: boolean;
+  latest?: EvidenceReviewLatest | null;
+  current_ledger_hash?: string;
+  stale?: boolean | null;
+  stale_note?: string;
+  note?: string;
+}
+
+export interface EvidenceReviewView extends Envelope {
+  project: string;
+  review: EvidenceReviewStatus;
+}
+
+export interface ApprovalPacket extends Record<string, unknown> {
+  packet_version: string;
+  generated_at: string;
+  project: { code: string; title: string; status?: string; [key: string]: unknown };
+  gate: {
+    gate?: string | null;
+    is_human_gate?: boolean;
+    decidable_by?: string;
+    effect_of_approving?: string;
+    does_not_do?: string;
+    approval?: Record<string, unknown> | null;
+    [key: string]: unknown;
+  };
+  summary?: unknown;
+  artifact_versions: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  evidence_review?: unknown;
+  unknowns?: unknown;
+  history?: unknown;
+  provisional?: boolean;
+  is_approval?: boolean;
+  performs_action?: boolean;
+  note?: string;
+}
+
+export interface ApprovalPacketView extends Envelope {
+  project: string;
+  packet: ApprovalPacket;
+}
+
+export interface AnalyticsOverview extends Envelope {
+  scope: { project_id?: number | null; local_only: boolean; telemetry_sent: boolean };
+  generated_at?: string;
+  sections: Record<string, unknown>;
+  data_sources?: unknown;
+  label_legend?: Record<string, string>;
+}
+
+export interface EvaluationResultRow {
+  id: string;
+  description?: string;
+  passed: boolean;
+  error?: string;
+  duration_ms?: number;
+}
+
+export interface EvaluationRunRow extends Record<string, unknown> {
+  id?: number;
+  code?: string;
+  suite?: string;
+  suite_version?: string;
+  status?: string;
+  total?: number;
+  passed?: number;
+  failed?: number;
+  score?: number;
+  policy_version?: string;
+  metrics?: Record<string, unknown>;
+  environment?: Record<string, unknown>;
+  created_by?: string;
+  created_at?: string;
+  finished_at?: string;
+  results?: EvaluationResultRow[];
+}
+
+export interface EvaluationRunsView extends Envelope {
+  count: number;
+  suite: string;
+  suite_version?: string;
+  runs: EvaluationRunRow[];
+}
+
+export interface GovernancePolicyView extends Envelope {
+  policy_version: string;
+  snapshot: Record<string, unknown>;
+  change_kinds: string[];
+  evaluation_required_kinds: string[];
+}
+
+export interface ChangeProposalRow extends Record<string, unknown> {
+  id?: number;
+  code?: string;
+  kind: string;
+  title: string;
+  rationale?: string;
+  current_version?: string;
+  proposed_version?: string;
+  diff?: Record<string, unknown>;
+  status: string;
+  proposed_by?: string;
+  created_at?: string;
+  approved_by?: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision_note?: string;
+  evaluation_run_id?: number | null;
+  evaluation_comparison?: Record<string, unknown> | null;
+  applied_at_runtime?: boolean;
+}
+
+export interface ChangeProposalsView extends Envelope {
+  count: number;
+  proposals: ChangeProposalRow[];
+}
+
+// ------------------------------------------------------- environment configuration
+
+export type EnvironmentInputType =
+  | "text"
+  | "number"
+  | "boolean"
+  | "select"
+  | "password"
+  | "url"
+  | "path"
+  | "list"
+  | "json"
+  | (string & {});
+
+export interface EnvironmentValidation {
+  type: string;
+  min?: number | null;
+  max?: number | null;
+  choices?: string[] | null;
+  pattern?: string | null;
+  rules: string[];
+}
+
+export interface EnvironmentSettingView {
+  env_name: string;
+  field: string;
+  group: string;
+  label: string;
+  description: string;
+  input_type: EnvironmentInputType;
+  secret: boolean;
+  required: boolean;
+  default: string | number | boolean | null;
+  validation: EnvironmentValidation;
+  restart_required: boolean;
+  configured: boolean;
+  secret_status?: "configured" | "missing";
+  source: "environment" | "dotenv" | "default" | "runtime" | "not_configured" | (string & {});
+  in_environment: boolean;
+  in_dotenv: boolean;
+  pending_restart: boolean;
+  status: "applied" | "saved_restart_required" | "validation_failed" | "not_configured" | (string & {});
+  status_label: string;
+  validation_errors: string[];
+  value?: string | number | boolean;
+}
+
+export interface EnvironmentGroupView {
+  id: string;
+  label: string;
+  description: string;
+  settings: EnvironmentSettingView[];
+}
+
+export interface EnvironmentRestartState {
+  required: boolean;
+  pending: string[];
+  message: string;
+}
+
+export interface EnvironmentConfigView extends Envelope {
+  config_file: string;
+  config_exists: boolean;
+  config_file_error: string;
+  groups: EnvironmentGroupView[];
+  restart: EnvironmentRestartState;
+  invalid: string[];
+  policy: string;
+  secrets_policy: string;
+}
+
+export interface EnvironmentSchemaView extends Envelope {
+  config_file: string;
+  config_exists: boolean;
+  groups: EnvironmentGroupView[];
+  count: number;
+}
+
+export interface EnvironmentValidateView extends Envelope {
+  valid: boolean;
+  env_name: string;
+  secret?: boolean;
+  normalized?: string | null;
+  errors: string[];
+  message: string;
+}
+
+export interface EnvironmentMutationView extends Envelope {
+  action: "update" | "clear" | (string & {});
+  saved: boolean;
+  cleared: boolean;
+  env_name: string;
+  setting: EnvironmentSettingView;
+  restart_required: boolean;
+  status_label: string;
+  message: string;
+}
+
+export interface EnvironmentRestartStatusView extends Envelope {
+  restart_required: boolean;
+  pending: string[];
+  invalid: string[];
+  message: string;
+  note: string;
 }

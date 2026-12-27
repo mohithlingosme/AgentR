@@ -28,7 +28,7 @@ from legalresearch.domain.enums import CostClass, RetrievalAccess, SourceKind
 from legalresearch.domain.normalise import clean_ws, is_valid_doi, normalise_doi
 from legalresearch.domain.timeutils import utc_now
 from legalresearch.providers import registry
-from legalresearch.providers.base import SearchFilters, SearchRequest
+from legalresearch.providers.base import SearchFilters, SearchRequest, SearchResponse
 from legalresearch.services import ingest
 from legalresearch.services.projects import audit
 
@@ -254,8 +254,18 @@ def run_discovery(session: Session, project_id: int, *,
             session.flush()
         request = job.spec.to_request()
         if response is None:
+            # A search that never answered is still a search that was run, and it has to be
+            # recorded: with no row here, an outage and "we looked, the corpus is empty" leave the
+            # same evidence behind, which is exactly how a dead provider becomes a fake research
+            # gap (LRAI-PRD-007: a missing result is not a gap). `total_available` stays NULL
+            # rather than 0, because the provider never said the corpus was empty.
             outcome = ProviderOutcome(job.adapter_id, job.spec.label, status="ERROR",
                                       detail=error or "the provider did not answer")
+            ingest.record_search(
+                session, project_id, job.adapter_id, request,
+                SearchResponse(provider=job.adapter_id, query_text=request.query,
+                               status="ERROR",
+                               error=error or "the provider did not answer"))
         else:
             result = ingest.ingest_response(session, project_id, response, request)
             ingest.record_search(

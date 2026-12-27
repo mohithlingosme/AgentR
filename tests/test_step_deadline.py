@@ -62,7 +62,7 @@ def test_a_request_gets_only_the_time_the_step_has_left(monkeypatch):
         status_code = 200
         headers: dict = {}
 
-    def fake_get(url, headers=None, timeout=None, allow_redirects=None):
+    def fake_get(url, headers=None, timeout=None, allow_redirects=None, stream=None):
         seen["timeout"] = timeout
         return _Response()
 

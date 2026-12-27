@@ -149,7 +149,7 @@ export function ApprovalCentre() {
               { key: "project", label: "project", render: (row) => <Link to={`/projects/${row.project}/overview`} className="underline decoration-rule">{row.project}</Link> },
               { key: "title", label: "what was asked", render: (row) => row.title },
               { key: "state", label: "decision", render: (row) => <StatePill state={row.state} /> },
-              { key: "by", label: "signed by", render: (row) => <code className="text-[11.5px]">{row.decided_by_user_id || "—"}</code> },
+              { key: "by", label: "signed by", render: (row) => <code className="text-[11.5px]">{row.decided_by_user_id || String(row.payload?.decided_by_name ?? "") || "—"}</code> },
               { key: "cost", label: "est. cost", align: "right", render: (row) => formatMoney(row.estimated_cost_inr) },
               { key: "at", label: "decided", align: "right", render: (row) => formatTime(row.decided_at) },
               { key: "note", label: "note", render: (row) => <span className="text-[12px] text-ink-soft">{row.decision_note || "—"}</span> },

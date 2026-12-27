@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -174,7 +175,8 @@ def claim(engine: Engine, owner: str, *, lease_seconds: int = 600) -> dict | Non
         queue_id = int(picked[0])
         cur.execute(
             "UPDATE run_queue SET state='CLAIMED', owner=?, lease_until=?, heartbeat_at=?, "
-            "attempt=attempt+1, updated_at=? WHERE id=? AND state='QUEUED'",
+            "attempt=attempt+1, fencing_token=fencing_token+1, updated_at=? "
+            "WHERE id=? AND state='QUEUED'",
             (owner, lease, stamp, stamp, queue_id))
         if cur.rowcount != 1:  # pragma: no cover - impossible under BEGIN IMMEDIATE
             cur.execute("ROLLBACK")
@@ -195,7 +197,8 @@ def claim(engine: Engine, owner: str, *, lease_seconds: int = 600) -> dict | Non
         restore()
 
 
-def heartbeat(engine: Engine, queue_id: int, owner: str, *, lease_seconds: int = 600) -> bool:
+def heartbeat(engine: Engine, queue_id: int, owner: str, *, lease_seconds: int = 600,
+              fencing_token: int | None = None) -> bool:
     now = utc_now()
     stamp = _stamp(now)
     lease = _stamp(now + timedelta(seconds=max(30, int(lease_seconds))))
@@ -203,10 +206,14 @@ def heartbeat(engine: Engine, queue_id: int, owner: str, *, lease_seconds: int =
     try:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        guard = f"WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}"
+        params: list = [stamp, lease, stamp, int(queue_id), owner]
+        if fencing_token is not None:
+            guard += " AND fencing_token=?"
+            params.append(int(fencing_token))
         cur.execute(
-            "UPDATE run_queue SET heartbeat_at=?, lease_until=?, updated_at=? "
-            f"WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
-            (stamp, lease, stamp, int(queue_id), owner))
+            f"UPDATE run_queue SET heartbeat_at=?, lease_until=?, updated_at=? {guard}",  # nosec B608 - SQL fragments are internal constants with bound parameters
+            tuple(params))
         ok = cur.rowcount == 1
         cur.execute("COMMIT")
         return ok
@@ -214,8 +221,63 @@ def heartbeat(engine: Engine, queue_id: int, owner: str, *, lease_seconds: int =
         restore()
 
 
+def holds_lease(engine: Engine, queue_id: int, owner: str, fencing_token: int) -> bool:
+    """True only while this exact claim still owns an active row."""
+    conn, restore = _connect(engine)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT 1 FROM run_queue WHERE id=? AND owner=? AND fencing_token=? "  # nosec B608 - SQL fragments are internal constants with bound parameters
+            f"AND state IN {_ACTIVE_SQL}",
+            (int(queue_id), owner, int(fencing_token)))
+        return cur.fetchone() is not None
+    finally:
+        restore()
+
+
+class LeaseKeeper:
+    """Renews a claimed row's lease until stopped; a lost lease sets ``lost``."""
+
+    def __init__(self, engine: Engine, queue_id: int, owner: str, fencing_token: int,
+                 *, lease_seconds: int = 600, interval_seconds: float | None = None):
+        self.engine = engine
+        self.queue_id = int(queue_id)
+        self.owner = owner
+        self.fencing_token = int(fencing_token)
+        self.lease_seconds = max(30, int(lease_seconds))
+        self.interval_seconds = max(
+            0.05, float(interval_seconds if interval_seconds is not None
+                        else self.lease_seconds / 3))
+        self.lost = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_seconds):
+            try:
+                ok = heartbeat(self.engine, self.queue_id, self.owner,
+                               lease_seconds=self.lease_seconds,
+                               fencing_token=self.fencing_token)
+            except Exception:  # noqa: BLE001 - a transient lock retries next tick
+                continue
+            if not ok:
+                self.lost.set()
+                return
+
+    def start(self) -> "LeaseKeeper":
+        self._thread = threading.Thread(target=self._run, name="queue-lease-keeper", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+
 def _transition(engine: Engine, queue_id: int, owner: str | None, *, sets: str,
-                params: tuple, kind: str, detail: dict, require_owner: bool = True) -> bool:
+                params: tuple, kind: str, detail: dict, require_owner: bool = True,
+                fencing_token: int | None = None) -> bool:
     now = _stamp(utc_now())
     conn, restore = _connect(engine)
     try:
@@ -227,13 +289,16 @@ def _transition(engine: Engine, queue_id: int, owner: str | None, *, sets: str,
             cur.execute("COMMIT")
             return False
         guard = " AND owner=?" if require_owner else ""
+        guard += f" AND state IN {_ACTIVE_SQL}"
+        extra_params: list = []
         if require_owner:
-            guard += f" AND state IN {_ACTIVE_SQL}"
-        else:
-            guard += f" AND state IN {_ACTIVE_SQL}"
+            extra_params.append(owner)
+        if fencing_token is not None:
+            guard += " AND fencing_token=?"
+            extra_params.append(int(fencing_token))
         cur.execute(
-            f"UPDATE run_queue SET {sets}, updated_at=? WHERE id=?{guard}",
-            (*params, now, int(queue_id), *([owner] if require_owner else [])))
+            f"UPDATE run_queue SET {sets}, updated_at=? WHERE id=?{guard}",  # nosec B608 - SQL fragments are internal constants with bound parameters
+            (*params, now, int(queue_id), *extra_params))
         if cur.rowcount != 1:
             cur.execute("COMMIT")
             return False
@@ -245,16 +310,18 @@ def _transition(engine: Engine, queue_id: int, owner: str | None, *, sets: str,
 
 
 def complete(engine: Engine, queue_id: int, owner: str, *, outcome: str,
-             detail: dict | None = None) -> bool:
+             detail: dict | None = None, fencing_token: int | None = None) -> bool:
     return _transition(
         engine, queue_id, owner,
         sets="state=?, outcome=?, owner='', lease_until=NULL, heartbeat_at=?",
         params=(DONE, (outcome or "")[:32], _stamp(utc_now())),
-        kind="DONE", detail={"outcome": outcome, **(detail or {})})
+        kind="DONE", detail={"outcome": outcome, **(detail or {})},
+        fencing_token=fencing_token)
 
 
 def fail(engine: Engine, queue_id: int, owner: str, *, error: str,
-         retryable: bool = True) -> bool:
+         retryable: bool = True, failure_class: str = "",
+         fencing_token: int | None = None) -> bool:
     now = utc_now()
     stamp = _stamp(now)
     conn, restore = _connect(engine)
@@ -269,44 +336,55 @@ def fail(engine: Engine, queue_id: int, owner: str, *, error: str,
             return False
         project_id, attempt, max_attempts = int(row[0]), int(row[1]), int(row[2])
         exhausted = (not retryable) or attempt >= max_attempts
+        guard = f"id=? AND owner=? AND state IN {_ACTIVE_SQL}"
+        guard_params: list = [int(queue_id), owner]
+        if fencing_token is not None:
+            guard += " AND fencing_token=?"
+            guard_params.append(int(fencing_token))
         if exhausted:
             cur.execute(
-                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "
-                f"updated_at=? WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
-                (FAILED, (error or "")[:4000], stamp, int(queue_id), owner))
+                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "  # nosec B608 - SQL fragments are internal constants with bound parameters
+                f"updated_at=? WHERE {guard}",
+                (FAILED, (error or "")[:4000], stamp, *guard_params))
             kind = FAILED
         else:
             backoff = min(2 ** max(1, attempt), 60)
             available = _stamp(now + timedelta(seconds=backoff))
             cur.execute(
-                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "
-                f"available_at=?, updated_at=? WHERE id=? AND owner=? AND state IN {_ACTIVE_SQL}",
-                (QUEUED, (error or "")[:4000], available, stamp, int(queue_id), owner))
+                "UPDATE run_queue SET state=?, owner='', lease_until=NULL, last_error=?, "  # nosec B608 - SQL fragments are internal constants with bound parameters
+                f"available_at=?, updated_at=? WHERE {guard}",
+                (QUEUED, (error or "")[:4000], available, stamp, *guard_params))
             kind = "REQUEUED"
         if cur.rowcount != 1:
             cur.execute("COMMIT")
             return False
-        _event(cur, int(queue_id), project_id, kind,
-               {"error": (error or "")[:300], "attempt": attempt}, stamp)
+        detail = {"error": (error or "")[:300], "attempt": attempt,
+                  "retryable": bool(retryable), "exhausted": bool(exhausted)}
+        if failure_class:
+            detail["failure_class"] = failure_class[:40]
+        _event(cur, int(queue_id), project_id, kind, detail, stamp)
         cur.execute("COMMIT")
         return True
     finally:
         restore()
 
 
-def release(engine: Engine, queue_id: int, owner: str) -> None:
+def release(engine: Engine, queue_id: int, owner: str, *,
+            fencing_token: int | None = None) -> None:
     """Return a claimed row to the queue without consuming an attempt."""
     _transition(engine, queue_id, owner,
                 sets="state=?, owner='', lease_until=NULL",
-                params=(QUEUED,), kind="RELEASED", detail={})
+                params=(QUEUED,), kind="RELEASED", detail={}, fencing_token=fencing_token)
 
 
-def park(engine: Engine, queue_id: int, owner: str, *, reason: str = "") -> bool:
+def park(engine: Engine, queue_id: int, owner: str, *, reason: str = "",
+         fencing_token: int | None = None) -> bool:
     """Park a claimed row on a human gate. The active key stays taken until a decision wakes it."""
     return _transition(engine, queue_id, owner,
                        sets="state=?, owner='', lease_until=NULL, outcome=?",
                        params=(WAITING_APPROVAL, reason[:32]),
-                       kind=WAITING_APPROVAL, detail={"reason": reason})
+                       kind=WAITING_APPROVAL, detail={"reason": reason},
+                       fencing_token=fencing_token)
 
 
 def wake(engine: Engine, queue_id: int) -> bool:
@@ -347,7 +425,7 @@ def cancel(engine: Engine, queue_id: int, *, reason: str = "") -> bool:
             cur.execute("COMMIT")
             return False
         cur.execute(
-            "UPDATE run_queue SET state=?, outcome=?, owner='', lease_until=NULL, updated_at=? "
+            "UPDATE run_queue SET state=?, outcome=?, owner='', lease_until=NULL, updated_at=? "  # nosec B608 - SQL fragments are internal constants with bound parameters
             f"WHERE id=? AND state IN {_ACTIVE_SQL}",
             (CANCELLED, "cancelled", now, int(queue_id)))
         if cur.rowcount != 1:
@@ -397,6 +475,6 @@ def reclaim_expired(engine: Engine, *, limit: int = 50) -> int:
         restore()
 
 
-__all__ = ["BUDGET_HALTED", "CANCELLED", "CLAIMED", "DONE", "FAILED", "QUEUED", "RUNNING",
-           "WAITING_APPROVAL", "cancel", "claim", "complete", "enqueue", "fail", "heartbeat",
-           "park", "reclaim_expired", "release", "wake", "worker_owner"]
+__all__ = ["BUDGET_HALTED", "CANCELLED", "CLAIMED", "DONE", "FAILED", "LeaseKeeper", "QUEUED",
+           "RUNNING", "WAITING_APPROVAL", "cancel", "claim", "complete", "enqueue", "fail",
+           "heartbeat", "holds_lease", "park", "reclaim_expired", "release", "wake", "worker_owner"]

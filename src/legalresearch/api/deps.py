@@ -19,8 +19,9 @@ Nothing here writes to disk, sends mail, or touches the network.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from enum import Enum
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from fastapi import Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 from legalresearch.config import Settings, get_settings
 from legalresearch.db import models
 from legalresearch.db.base import get_session_factory
+from legalresearch.domain import identity as actor_rules
 from legalresearch.services import projects as project_service
 
 #: Methods that change state, and therefore get an ``AuditLog`` row.
@@ -45,12 +47,7 @@ ACTOR_KINDS = (USER, AGENT, SYSTEM)
 #: "worker.2"), because an automated caller is identified by the *shape* of its name, not its
 #: length. Only unambiguous machine words are listed: "Ai" and "Servando" are real names, so a
 #: role word never matches unless the name *begins* with it, and titles are not included.
-_MACHINE_ACTOR_RE = re.compile(
-    r"^(agent|ai|bot|system|automation|automated|pipeline|workflow|scheduler|cron|chatgpt|"
-    r"legalresearch|backend|daemon|worker|script|tool|api|openai|anthropic|llm|gpt|claude)"
-    r"(?:[-_./:#][0-9a-z_-]+)*$|[sc]\d{1,2}[-_].*$",
-    re.IGNORECASE,
-)
+_MACHINE_ACTOR_RE = actor_rules.MACHINE_ACTOR_RE
 
 #: Substrings that make a JSON key credential-shaped. Matched case-insensitively.
 _SECRET_KEY_PARTS = (
@@ -100,6 +97,49 @@ def redact(value: Any) -> Any:
 # ---------------------------------------------------------------- error responses
 
 
+#: The id of the request being served, set once by the middleware.
+#:
+#: A refusal should always be traceable to the audit row and the log line, but most handlers call
+#: :func:`refuse` without threading the `Request` through — 133 of the 166 refusal sites. Requiring
+#: the argument at every one of them would be a large diff for no extra safety, so the id is carried
+#: in the context instead and read here as a fallback.
+_current_request_id: ContextVar[str] = ContextVar("lrp_request_id", default="")
+
+
+def begin_request(request_id: str) -> None:
+    """Record the id for the duration of this request."""
+    _current_request_id.set(str(request_id or ""))
+
+
+def current_request_id() -> str:
+    return _current_request_id.get()
+
+
+# ------------------------------------------------------------- rejected input
+
+
+class RejectedValue(ValueError):
+    """A caller named something outside a closed vocabulary — a status, a stage, a gate.
+
+    It subclasses :class:`ValueError` so the existing handler answers 400 for it wherever a service
+    raises one, and the route layer adds the part a service cannot know: **which field** and **what
+    was allowed**. A researcher who types ``IN_FORCE`` as ``in forvce`` gets the list back rather
+    than a sentence saying the request was bad, and a client can render the choices without parsing
+    prose.
+
+    Nothing about a rejected value is a policy refusal: the platform is not saying no to the action,
+    it is saying the request never identified one.
+    """
+
+    def __init__(self, field: str, value: Any, allowed: list[str], message: str = "") -> None:
+        self.field = str(field or "value")
+        self.value = str(value if value is not None else "")
+        self.allowed = [str(item) for item in allowed]
+        self.message = message or (
+            f"{self.field} must be one of: {', '.join(self.allowed)}. Got {self.value!r}.")
+        super().__init__(self.message)
+
+
 def error_state(
     code: str,
     message: str,
@@ -114,7 +154,9 @@ def error_state(
     ``code`` is stable and machine-readable, ``message`` is for the researcher. A stack
     trace never appears here; ``request_id`` ties the body to the audit row and the logs.
     """
-    rid = request_id or str(getattr(getattr(request, "state", None), "request_id", "") or "")
+    rid = (request_id
+           or str(getattr(getattr(request, "state", None), "request_id", "") or "")
+           or current_request_id())
     body: dict[str, Any] = {
         "error": {
             "code": str(code or "request_error"),
@@ -146,6 +188,64 @@ def refuse(
     return JSONResponse(
         status_code=int(status), content=error_state(code, message, kind=kind, request=request,
                                                      **extra))
+
+
+# --------------------------------------------------------------- write preconditions
+
+
+def if_match(request: Request | None) -> str:
+    """The precondition carried in the ``If-Match`` header, with its ETag quotes removed.
+
+    ``*`` means "whatever is there now", which is the same as naming nothing. Every route that
+    accepts a versioned write reads the header through this function so the two spellings —
+    ``If-Match: "PENDING"`` and ``{"expected_state": "PENDING"}`` — mean the same thing.
+    """
+    raw = str(request.headers.get("if-match") or "").strip() if request is not None else ""
+    if not raw:
+        return ""
+    text = raw.strip('"').strip()
+    return "" if text == "*" else text
+
+
+def version_precondition(
+    request: Request | None,
+    *candidates: Any,
+    enum_cls: type[Enum] | None = None,
+    allowed: Sequence[str] | None = None,
+    field: str = "expected_state",
+) -> str:
+    """The single canonical string a route compares a row against, or ``""`` for "no precondition".
+
+    One function so every versioned write treats its two spellings identically: the body field
+    (``expected_state``, ``expected_status``, ``expected_verdict``) wins, and ``If-Match`` is the
+    header form of the same claim. A blank or ``*`` names nothing, which is what a client that
+    never read the version sends.
+
+    The value is checked against the field's own vocabulary before it is returned. That is the
+    difference between the two refusals a stale write can be: a precondition that is misspelled
+    could never have matched anything, so it is a 400 that lists the members, while a
+    well-formed one that no longer holds is a 409 that says what the row became. Returning the
+    canonical member value keeps that comparison honest — a caller that sends ``not verified``
+    means ``NOT_VERIFIED`` and reads back as it.
+    """
+    text = ""
+    for value in candidates:
+        text = str(value or "").strip()
+        if text:
+            break
+    if not text:
+        text = if_match(request)
+    if not text:
+        return ""
+    if enum_cls is not None:
+        return str(coerce_or_400(text, enum_cls, field).value)
+    if allowed is not None:
+        members = [str(a) for a in allowed]
+        key = text.upper().replace(" ", "_").replace("-", "_")
+        if key not in {m.upper() for m in members}:
+            raise RejectedValue(field, text, members)
+        return key
+    return text.upper()
 
 
 # ------------------------------------------------------------------ session / config
@@ -237,42 +337,53 @@ def coerce_or_400(value: Any, enum_cls: type[Enum], label: str) -> Any:
         if text.lower() in (str(member.value).lower(), str(member.name).lower(),
                             re.sub(r"[^a-z0-9]", "", str(member.name).lower())):
             return member
-    allowed = ", ".join(str(m.value) for m in list(enum_cls)[:24])
-    raise HTTPException(
-        status_code=400,
-        detail=f"{label} must be one of: {allowed}. Got {text!r}.")
+    raise RejectedValue(label, text, [str(member.value) for member in enum_cls])
 
 
 # -------------------------------------------------------------------------- actors
+
+
+def _configured_operator_name(request: Request | None) -> str:
+    """The operator name pinned for this app instance, when one is configured."""
+    state = getattr(getattr(request, "app", None), "state", None)
+    settings = getattr(state, "settings", None)
+    if settings is None:
+        try:
+            settings = get_settings()
+        except Exception:
+            settings = None
+    return str(getattr(settings, "operator_name", "") or "")
 
 
 def actor_identity(actor: Any = None, request: Request | None = None) -> tuple[str, str]:
     """``(actor_name, actor_kind)`` for a write.
 
     The kind is **self-declared** — this is a single-workstation tool with no identity
-    provider — and the declaration is what lands in the audit trail. Two claims are refused
-    whatever the header says: an unnamed caller (recorded ``AGENT``) and a machine-shaped name
-    like ``agent-7`` or ``s07-discovery``, which stays ``AGENT`` even when the caller insists it
-    is a person. An anonymous or automated signer cannot be held to a verification decision.
+    provider — and the declaration is what lands in the audit trail. Three claims are refused
+    whatever the header says: an unnamed or control-character caller (recorded ``AGENT``), a
+    machine-shaped name like ``agent-7`` or ``s07-discovery``, which stays ``AGENT`` even when the
+    caller insists it is a person, and a kind that is not one of ``ACTOR_KINDS``. When an operator
+    name is configured (``LRP_OPERATOR_NAME``), only that person is treated as ``USER``; any other
+    name claiming to be human is an unauthenticated claim and stays ``AGENT``. An anonymous or
+    automated signer cannot be held to a verification decision.
     """
-    name = str(actor or "").strip()[:120]
+    name = str(actor or "")
     declared = ""
     if request is not None:
-        declared = str(request.headers.get("x-actor-kind") or "").strip().upper()
-    if not name:
-        return "", AGENT
-    machine_named = bool(_MACHINE_ACTOR_RE.match(name))
-    if declared in ACTOR_KINDS:
-        # A name that reads as a bot cannot be promoted to USER by a header. The kind is
-        # self-declared (no identity provider on a single workstation), but "agent-7" claiming to
-        # be a person is exactly the shape an automated signer takes, and verification, approval
-        # and deletion all rest on this classification.
-        if declared == USER and machine_named:
-            return name, AGENT
-        return name, declared
-    if machine_named:
-        return name, AGENT
-    return name, USER
+        declared = str(request.headers.get("x-actor-kind") or "")
+    return actor_rules.classify_actor(
+        name, declared, operator_name=_configured_operator_name(request))
+
+
+def actor_name_is_human(name: Any, request: Request | None = None) -> bool:
+    """True only when ``name`` is a canonical human name under the configured operator policy."""
+    return actor_rules.is_human_actor_name(
+        name, operator_name=_configured_operator_name(request))
+
+
+def same_actor(left: Any, right: Any) -> bool:
+    """Case- and whitespace-insensitive comparison of two canonical actor names."""
+    return actor_rules.same_actor_name(left, right)
 
 
 def human_signature(actor: Any = None, request: Request | None = None) -> tuple[str, str]:
@@ -334,6 +445,7 @@ def product_guarantees() -> list[str]:
 __all__ = [
     "AGENT",
     "MUTATING_METHODS",
+    "RejectedValue",
     "SYSTEM",
     "USER",
     "actor_identity",
@@ -342,6 +454,7 @@ __all__ = [
     "error_state",
     "get_project",
     "human_signature",
+    "if_match",
     "looks_secret",
     "network_state",
     "product_guarantees",

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -214,3 +215,130 @@ def test_a_force_killed_worker_lease_is_reclaimed_once(db, session):
     session.expire_all()
     assert session.get(RunQueue, row.id).state == "QUEUED"
     assert session.query(RunEvent).filter_by(run_queue_id=row.id, kind="RECLAIMED").count() == 1
+
+
+def test_fencing_token_rejects_a_stale_claim_for_every_transition(db, session):
+    row = _enqueue(session, key="fenced")
+    first = q.claim(db, "worker-a")
+    assert first is not None and first["fencing_token"] == 1
+    with db.begin() as conn:
+        conn.execute(text("UPDATE run_queue SET lease_until=:p WHERE id=:i"),
+                     {"p": (utc_now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                      "i": row.id})
+    assert q.reclaim_expired(db) == 1
+
+    second = q.claim(db, "worker-a")
+    assert second is not None
+    assert second["fencing_token"] == 2 and second["attempt"] == 2
+    stale_token, live_token = first["fencing_token"], second["fencing_token"]
+    assert q.holds_lease(db, row.id, "worker-a", stale_token) is False
+    assert q.holds_lease(db, row.id, "worker-a", live_token) is True
+
+    assert q.heartbeat(db, row.id, "worker-a", fencing_token=stale_token) is False
+    assert q.complete(db, row.id, "worker-a", outcome="stale", fencing_token=stale_token) is False
+    assert q.fail(db, row.id, "worker-a", error="stale", fencing_token=stale_token) is False
+    assert q.park(db, row.id, "worker-a", reason="stale", fencing_token=stale_token) is False
+    q.release(db, row.id, "worker-a", fencing_token=stale_token)
+
+    session.expire_all()
+    still_claimed = session.get(RunQueue, row.id)
+    assert still_claimed.state == "CLAIMED"
+    assert still_claimed.owner == "worker-a"
+    assert still_claimed.fencing_token == live_token
+    assert still_claimed.outcome in (None, "")
+
+    assert q.complete(db, row.id, "worker-a", outcome="ok", fencing_token=live_token) is True
+    session.expire_all()
+    assert session.get(RunQueue, row.id).state == "DONE"
+    assert q.complete(db, row.id, "worker-a", outcome="again", fencing_token=live_token) is False
+
+
+def test_lease_keeper_renews_and_detects_a_lost_lease(db, session):
+    row = _enqueue(session, key="keeper")
+    claimed = q.claim(db, "keeper-owner", lease_seconds=30)
+    assert claimed is not None
+    token = claimed["fencing_token"]
+
+    def heartbeat_stamp():
+        with db.connect() as conn:
+            return conn.execute(
+                text("SELECT heartbeat_at FROM run_queue WHERE id=:i"), {"i": row.id}).scalar()
+
+    initial = heartbeat_stamp()
+    keeper = q.LeaseKeeper(
+        db, row.id, "keeper-owner", token, lease_seconds=30, interval_seconds=0.05).start()
+    try:
+        deadline = time.time() + 3
+        renewed = False
+        while time.time() < deadline:
+            if heartbeat_stamp() != initial:
+                renewed = True
+                break
+            time.sleep(0.02)
+        assert renewed, "the keeper must heartbeat before the lease can expire"
+
+        # Another claim supersedes this one; the old keeper must notice it lost the row.
+        with db.begin() as conn:
+            conn.execute(text(
+                "UPDATE run_queue SET fencing_token=fencing_token+1 WHERE id=:i"), {"i": row.id})
+        assert keeper.lost.wait(3), "a superseded keeper must mark its lease lost"
+        assert q.holds_lease(db, row.id, "keeper-owner", token) is False
+    finally:
+        keeper.stop()
+
+
+def test_fail_event_records_retryable_classification_and_exhaustion(db, session):
+    row = _enqueue(session, key="classified")
+    claimed = q.claim(db, "w")
+    assert q.fail(db, claimed["id"], "w", error="ValueError: bad payload", retryable=False,
+                  failure_class="invalid_input", fencing_token=claimed["fencing_token"]) is True
+    session.expire_all()
+    assert session.get(RunQueue, row.id).state == "FAILED"
+    event = session.query(RunEvent).filter_by(run_queue_id=row.id, kind="FAILED").one()
+    assert event.detail_json["retryable"] is False
+    assert event.detail_json["exhausted"] is True
+    assert event.detail_json["failure_class"] == "invalid_input"
+    assert event.detail_json["attempt"] == 1
+
+
+def test_fail_event_marks_a_retryable_requeue_as_not_exhausted(db, session):
+    row = _enqueue(session, key="retryable")
+    claimed = q.claim(db, "w")
+    assert q.fail(db, claimed["id"], "w", error="TimeoutError: slow", retryable=True,
+                  failure_class="transient", fencing_token=claimed["fencing_token"]) is True
+    session.expire_all()
+    assert session.get(RunQueue, row.id).state == "QUEUED"
+    event = session.query(RunEvent).filter_by(run_queue_id=row.id, kind="REQUEUED").one()
+    assert event.detail_json["retryable"] is True
+    assert event.detail_json["exhausted"] is False
+    assert event.detail_json["failure_class"] == "transient"
+
+
+def test_a_stale_owner_cannot_complete_after_reclaim(db, session):
+    row = _enqueue(session, key="stale-complete")
+    claimed = q.claim(db, "owner-a")
+    with db.begin() as conn:
+        conn.execute(text("UPDATE run_queue SET lease_until=:p WHERE id=:i"),
+                     {"p": (utc_now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                      "i": row.id})
+    assert q.reclaim_expired(db) == 1
+    assert q.complete(db, row.id, "owner-a", outcome="late",
+                      fencing_token=claimed["fencing_token"]) is False
+    assert q.heartbeat(db, row.id, "owner-a", fencing_token=claimed["fencing_token"]) is False
+    session.expire_all()
+    refreshed = session.get(RunQueue, row.id)
+    assert refreshed.state == "QUEUED" and refreshed.owner == ""
+
+
+def test_completing_before_reclaim_wins_and_leaves_nothing_to_reclaim(db, session):
+    row = _enqueue(session, key="complete-wins")
+    claimed = q.claim(db, "owner-b")
+    with db.begin() as conn:
+        conn.execute(text("UPDATE run_queue SET lease_until=:p WHERE id=:i"),
+                     {"p": (utc_now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                      "i": row.id})
+    assert q.complete(db, row.id, "owner-b", outcome="ok",
+                      fencing_token=claimed["fencing_token"]) is True
+    assert q.reclaim_expired(db) == 0
+    session.expire_all()
+    assert session.get(RunQueue, row.id).state == "DONE"

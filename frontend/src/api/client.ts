@@ -40,7 +40,19 @@ export class ApiError extends Error {
   }
 }
 
-export type ActorKind = "user" | "machine" | "system";
+/**
+ * The three kinds the backend records. The names are the server's, not the interface's: a value
+ * outside this set is not stored, it is reclassified — an explicit "machine" choice used to arrive
+ * as `AGENT` only by accident of the fallback. `deps.ACTOR_KINDS` is the authority.
+ */
+export type ActorKind = "USER" | "AGENT" | "SYSTEM";
+
+const ACTOR_LABELS: Record<ActorKind, string> = { USER: "human", AGENT: "agent", SYSTEM: "system" };
+
+/** What the kind is called in prose. The uppercase value belongs in the header; the button says "human". */
+export function actorKindLabel(kind: ActorKind): string {
+  return ACTOR_LABELS[kind] ?? String(kind).toLowerCase();
+}
 
 interface ActorState {
   name: string;
@@ -59,13 +71,20 @@ function readStoredActor(): ActorState {
       const parsed = JSON.parse(raw) as Partial<ActorState>;
       const name = String(parsed.name ?? "").trim();
       if (name) {
-        return { name, kind: (parsed.kind === "machine" || parsed.kind === "system") ? parsed.kind : "user" };
+        return { name, kind: normaliseKind(parsed.kind) };
       }
     }
   } catch {
     /* a corrupt preference is not worth an error banner */
   }
-  return { name: "", kind: "user" };
+  return { name: "", kind: "USER" };
+}
+
+/** Accepts the current spelling and the older lowercase one saved before the vocabulary was aligned. */
+function normaliseKind(value: unknown): ActorKind {
+  const text = String(value ?? "").trim().toUpperCase();
+  if (text === "MACHINE") return "AGENT";
+  return text === "AGENT" || text === "SYSTEM" ? text : "USER";
 }
 
 /** Who the backend will hold responsible for this click. Human-only gates refuse an empty name. */
@@ -73,7 +92,7 @@ export function getActor(): ActorState {
   return actor;
 }
 
-export function setActor(name: string, kind: ActorKind = "user"): ActorState {
+export function setActor(name: string, kind: ActorKind = "USER"): ActorState {
   actor = { name: name.trim(), kind };
   try {
     localStorage.setItem(ACTOR_STORAGE_KEY, JSON.stringify(actor));
@@ -237,12 +256,32 @@ export const api = {
     stats: () => get("/stats"),
     settings: () => get("/settings"),
     providers: () => get("/providers"),
+    /** Read-only snapshot of providers, budgets, config status and backups. Spends nothing. */
+    capabilities: () => get("/system/capabilities"),
     /** Asks the local runtime which models it holds. Sends no prompt, no credential. */
     model: () => get("/system/model"),
+    /** Destination, data categories, terms and approval version shown before an external transfer. */
+    dataTransfer: (project?: string) => get("/system/data-transfer", project ? { project } : undefined),
     schema: () => get("/schema"),
+  },
+  environment: {
+    /** Grouped settings: non-secret values and secret status only. */
+    overview: () => get("/environment-config"),
+    schema: () => get("/environment-config/schema"),
+    restartStatus: () => get("/environment-config/restart-status"),
+    validate: (envName: string, value: unknown) =>
+      post(`/environment-config/settings/${encodeURIComponent(envName)}/validate`, { value }),
+    /** human-only: validates and writes one allowlisted variable to .env */
+    update: (envName: string, value: unknown) =>
+      put(`/environment-config/settings/${encodeURIComponent(envName)}`, { value }),
+    /** human-only: confirm must equal envName */
+    clear: (envName: string, confirm: string) =>
+      del(`/environment-config/settings/${encodeURIComponent(envName)}`, { confirm }),
   },
   ops: {
     diagnostics: () => get("/ops/diagnostics"),
+    previewDiagnostics: () => get("/ops/diagnostics/preview"),
+    /** export requires preview_sha256 from previewDiagnostics */
     exportDiagnostics: (body?: Record<string, unknown>) =>
       post("/ops/diagnostics/export", body ?? {}),
     logs: (q?: Query) => get("/ops/logs", q),
@@ -271,6 +310,20 @@ export const api = {
     /** The saved researcher profile, reused by topic discovery and venue matching. */
     read: () => get("/profile"),
     save: (body: Record<string, unknown>) => put("/profile", body),
+    /** Shipped default priorities, read without touching the database. */
+    defaults: () => get("/profile/defaults"),
+    /** Writes the shipped defaults as a new version; identity fields and history are kept. */
+    reset: (body: Record<string, unknown>) => post("/profile/reset", body),
+    history: (limit?: number) => get("/profile/history", { limit }),
+    /** restores an earlier snapshot as a new version; history is additive, nothing is deleted */
+    revert: (body: Record<string, unknown>) => post("/profile/revert", body),
+    /** proposes preference changes from recorded feedback; only a named human can apply one */
+    deriveSuggestions: (body?: Record<string, unknown>) =>
+      post("/profile/suggestions/derive", body ?? {}),
+    suggestions: (q?: Query) => get("/profile/suggestions", q),
+    /** human-only */
+    decideSuggestion: (fingerprint: string, body: Record<string, unknown>) =>
+      post(`/profile/suggestions/${encodeURIComponent(fingerprint)}/decision`, body),
   },
   projects: {
     list: (q?: Query) => get("/projects", q),
@@ -318,6 +371,9 @@ export const api = {
     update: (qid: string, body: Record<string, unknown>) => patch(`/questions/${qid}`, body),
     remove: (qid: string, body: Record<string, unknown>) => del(`/questions/${qid}`, body),
     gaps: (ident: string, q?: Query) => get(`/projects/${ident}/gaps`, q),
+    /** records the closest study against a gap; any actor may observe, no actor may settle it here */
+    recordCompetingWork: (ident: string, gapId: number | string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/gaps/${gapId}/competing-work`, body),
     /** human-only */
     reviewGap: (ident: string, gapId: number | string, body: Record<string, unknown>) =>
       post(`/projects/${ident}/gaps/${gapId}/review`, body),
@@ -499,6 +555,131 @@ export const api = {
     /** human-declared expenditure only; the platform never writes a cost it did not observe */
     recordManual: (ident: string, body: Record<string, unknown>) => post(`/projects/${ident}/costs/manual`, body),
     setBudget: (ident: string, body: Record<string, unknown>) => post(`/projects/${ident}/costs/budget`, body),
+  },
+  intelligence: {
+    /** explicit researcher feedback; never changes a score or the profile by itself */
+    feedback: (ident: string, q?: Query) => get(`/projects/${ident}/feedback`, q),
+    recordFeedback: (ident: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/feedback`, body),
+    /** local-only agent performance analytics */
+    analytics: (q?: Query) => get("/analytics/overview", q),
+    otel: (q?: Query) => get("/analytics/otel", q),
+    evaluationRuns: (q?: Query) => get("/evaluation/runs", q),
+    evaluationRun: (ident: string) => get(`/evaluation/runs/${encodeURIComponent(ident)}`),
+    runEvaluation: (body?: Record<string, unknown>) => post("/evaluation/runs", body ?? {}),
+    policy: () => get("/governance/policy"),
+    proposals: (q?: Query) => get("/governance/proposals", q),
+    propose: (body: Record<string, unknown>) => post("/governance/proposals", body),
+    /** human-only */
+    decideProposal: (ident: number | string, body: Record<string, unknown>) =>
+      post(`/governance/proposals/${ident}/decision`, body),
+    readiness: (ident: string, q?: Query) => get(`/projects/${ident}/readiness`, q),
+    assessReadiness: (ident: string, body?: Record<string, unknown>) =>
+      post(`/projects/${ident}/readiness/assess`, body ?? {}),
+    readinessHistory: (ident: string, q?: Query) => get(`/projects/${ident}/readiness/history`, q),
+    /** human-only */
+    approveReadiness: (ident: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/readiness/approve`, body),
+    packet: (ident: string, q?: Query) => get(`/projects/${ident}/approvals/packet`, q),
+    approvalPacket: (approvalId: number | string) => get(`/approvals/${approvalId}/packet`),
+    evidenceReview: (ident: string) => get(`/projects/${ident}/evidence-review`),
+    /** human-only */
+    recordEvidenceReview: (ident: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/evidence-review`, body),
+  },
+
+  /** The growth spine: profile versions, opportunities, ROQE, SARRE, ARCS, as-of law, packages, portfolio. */
+  growth: {
+    profileVersions: (q?: Query) => get("/profiles/versions", q),
+    profileVersion: (version: number | string) => get(`/profiles/versions/${version}`),
+    profileDiff: (version: number | string) => get(`/profiles/versions/${version}/diff`),
+    profileVerify: () => get("/profiles/versions/verify"),
+    opportunities: (q?: Query) => get("/opportunities", q),
+    opportunity: (id: number | string) => get(`/opportunities/${id}`),
+    discover: (body: Record<string, unknown>) => post("/opportunities/discover", body),
+    externalOpportunity: (body: Record<string, unknown>) => post("/opportunities/external", body),
+    intakeOpportunity: (body: Record<string, unknown>) => post("/opportunities/intake", body),
+    discoveryRuns: (q?: Query) => get("/opportunities/discovery-runs", q),
+    candidates: (q?: Query) => get("/opportunities/candidates", q),
+    candidate: (id: string) => get(`/opportunities/candidates/${id}`),
+    attachCandidate: (opportunityId: number | string, body: Record<string, unknown>) =>
+      post(`/opportunities/${opportunityId}/candidates`, body),
+    decideCandidate: (id: string, body: Record<string, unknown>) =>
+      post(`/opportunities/candidates/${id}/decision`, body),
+    commitCandidate: (id: string, body: Record<string, unknown>) =>
+      post(`/opportunities/candidates/${id}/commit`, body),
+    rubric: () => get("/qualification/rubric"),
+    candidateQualification: (id: string) => get(`/qualification/candidates/${id}`),
+    assessCandidate: (id: string, body: Record<string, unknown>) =>
+      post(`/qualification/candidates/${id}/assess`, body),
+    reviewAssessment: (id: number | string, body: Record<string, unknown>) =>
+      post(`/qualification/assessments/${id}/review`, body),
+    rank: (q?: Query) => get("/qualification/rank", q),
+    waterfall: () => get("/source-access/waterfall"),
+    accessCases: (q?: Query) => get("/source-access/cases", q),
+    createAccessCase: (body: Record<string, unknown>) => post("/source-access/cases", body),
+    accessCase: (id: number | string) => get(`/source-access/cases/${id}`),
+    recordRights: (id: number | string, body: Record<string, unknown>) =>
+      post(`/source-access/cases/${id}/rights`, body),
+    enforceAccess: (id: number | string, body: Record<string, unknown>) =>
+      post(`/source-access/cases/${id}/enforce`, body),
+    recordAttempt: (id: number | string, body: Record<string, unknown>) =>
+      post(`/source-access/cases/${id}/attempts`, body),
+    researchTools: () => get("/research-tools"),
+    toolMethodCheck: (id: string, body: Record<string, unknown>) =>
+      post(`/research-tools/${id}/method-check`, body),
+    toolRuns: (q?: Query) => get("/research-tools/runs", q),
+    toolRun: (id: string, body: Record<string, unknown>) => post(`/research-tools/${id}/runs`, body),
+    capabilitySnapshot: (body?: Record<string, unknown>) =>
+      post("/research-tools/capability-snapshot", body ?? {}),
+    controlOverview: (ident: string) => get(`/research-control/projects/${ident}/overview`),
+    charter: (ident: string) => get(`/research-control/projects/${ident}/charter`),
+    updateCharter: (ident: string, body: Record<string, unknown>) =>
+      post(`/research-control/projects/${ident}/charter`, body),
+    approveCharter: (versionId: number | string, body: Record<string, unknown>) =>
+      post(`/research-control/charter-versions/${versionId}/approve`, body),
+    iterations: (ident: string) => get(`/research-control/projects/${ident}/iterations`),
+    startIteration: (ident: string, body: Record<string, unknown>) =>
+      post(`/research-control/projects/${ident}/iterations`, body),
+    completeIteration: (id: number | string, body: Record<string, unknown>) =>
+      post(`/research-control/iterations/${id}/complete`, body),
+    changeRequests: (ident: string) => get(`/research-control/projects/${ident}/change-requests`),
+    decideChangeRequest: (id: number | string, body: Record<string, unknown>) =>
+      post(`/research-control/change-requests/${id}/decide`, body),
+    staleOutputs: (ident: string, q?: Query) =>
+      get(`/research-control/projects/${ident}/stale-outputs`, q),
+    clearStaleOutput: (markId: number | string, body: Record<string, unknown>) =>
+      post(`/research-control/stale-outputs/${markId}/clear`, body),
+    snapshots: (q?: Query) => get("/legal/as-of/snapshots", q),
+    createSnapshot: (body: Record<string, unknown>) => post("/legal/as-of/snapshots", body),
+    snapshot: (id: number | string) => get(`/legal/as-of/snapshots/${id}`),
+    contraryReports: (ident: string) => get(`/legal/projects/${ident}/contrary-reports`),
+    createContraryReport: (ident: string, body: Record<string, unknown>) =>
+      post(`/legal/projects/${ident}/contrary-reports`, body),
+    footnoteMaps: (ident: string) => get(`/manuscript/projects/${ident}/footnote-maps`),
+    createFootnoteMap: (ident: string, body: Record<string, unknown>) =>
+      post(`/manuscript/projects/${ident}/footnote-maps`, body),
+    adaptations: (ident: string) => get(`/manuscript/projects/${ident}/adaptations`),
+    createAdaptation: (ident: string, body: Record<string, unknown>) =>
+      post(`/manuscript/projects/${ident}/adaptations`, body),
+    assessReadiness: (body: Record<string, unknown>) => post("/manuscript/readiness", body),
+    packages: (ident: string) => get(`/manuscript/projects/${ident}/packages`),
+    assemblePackage: (ident: string, body: Record<string, unknown>) =>
+      post(`/manuscript/projects/${ident}/packages`, body),
+    package: (id: number | string) => get(`/manuscript/packages/${id}`),
+    approvePackage: (id: number | string, body: Record<string, unknown>) =>
+      post(`/manuscript/packages/${id}/approve`, body),
+    publicationSpec: () => get("/publication/spec"),
+    cfp: (ident: string) => get(`/projects/${ident}/cfp`),
+    portfolio: () => get("/portfolio"),
+    portfolioItems: (q?: Query) => get("/portfolio/items", q),
+    addPortfolioItem: (body: Record<string, unknown>) => post("/portfolio/items", body),
+    verifyPortfolioItem: (id: number | string, body: Record<string, unknown>) =>
+      post(`/portfolio/items/${id}/verify`, body),
+    valueEstimates: (q?: Query) => get("/portfolio/value-estimates", q),
+    addValueEstimate: (body: Record<string, unknown>) => post("/portfolio/value-estimates", body),
+    valueSummary: () => get("/portfolio/value-summary"),
+    monitoring: (portfolioId: number | string) => get(`/portfolio/${portfolioId}/monitoring`),
   },
 };
 

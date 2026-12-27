@@ -200,7 +200,15 @@ export function ProjectSettingsTab({ ident, project, onChanged }: TabProps) {
               detail.reload();
               onChanged();
             }}
-            run={() => api.projects.setStage(ident, { stage, actor: actor.name || "workspace" })}
+            run={() =>
+              api.projects.setStage(ident, {
+                stage,
+                actor: actor.name || "workspace",
+                // Name the stage this panel actually read, so a pipeline step that moved the project
+                // while the form sat open answers 409 instead of quietly overwriting it.
+                expected_stage: String(row?.stage_version ?? row?.current_stage ?? ""),
+              })
+            }
           />
           <span className="text-[11.5px] text-ink-faint">currently {String(row?.current_stage || "not started")} · {formatNumber(stages.data?.stages.length ?? 0)} stages defined</span>
         </div>

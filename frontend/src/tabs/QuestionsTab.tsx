@@ -124,7 +124,7 @@ function Editor({
           label="delete"
           confirm={row.code}
           onDone={onSaved}
-          run={() => api.questions.remove(String(row.id), { actor })}
+          run={() => api.questions.remove(String(row.id), { actor, confirm_code: row.code })}
         />
       </div>
       {!actor && <p className="text-[11.5px] text-oxblood">set an operator name in the header before editing.</p>}

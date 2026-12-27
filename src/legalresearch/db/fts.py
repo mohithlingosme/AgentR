@@ -147,7 +147,7 @@ def _row_id(engine: Engine, table: str, key_col: str, value: int) -> int | None:
         return None
     with engine.connect() as conn:
         return conn.execute(
-            text(f"SELECT rowid FROM {table} WHERE {key_col}=:v LIMIT 1"), {"v": value}
+            text(f"SELECT rowid FROM {table} WHERE {key_col}=:v LIMIT 1"), {"v": value}  # nosec B608 - table and key_col are internal constants
         ).scalar()
 
 
@@ -206,7 +206,7 @@ def rebuild_all(engine: Engine) -> dict:
     counts = {"sources": 0, "claims": 0, "chunks": 0}
     with engine.connect() as conn:
         for table in ("fts_sources", "fts_claims", "fts_chunks"):
-            conn.execute(text(f"DELETE FROM {table}"))
+            conn.execute(text(f"DELETE FROM {table}"))  # nosec B608 - table is from the internal FTS table tuple
         conn.commit()
     from sqlalchemy.orm import Session
 

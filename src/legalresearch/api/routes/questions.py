@@ -1,8 +1,10 @@
 """Research questions and research gaps.
 
 Questions are the spine of the ledger: a claim records the ``question_code`` it answers and
-the ledger export carries it. Gaps are read-only here — they are findings produced by the
-synthesis steps, so they are listed and annotated, never invented through the API.
+the ledger export carries it. Gaps are findings produced by the synthesis steps, so they are
+listed, annotated, and — through ``competing-work`` — given the closest study the researcher
+says survives them. A gap is never invented, closed or re-scored over HTTP; the fields that
+decide a gap are human-only (see ``review_gap``).
 """
 from __future__ import annotations
 
@@ -50,6 +52,21 @@ class QuestionPatch(BaseModel):
     status: str | None = None
     answer_summary: str | None = None
     answer_state: str | None = None
+    actor: str = "researcher"
+
+
+class CompetingWorkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    citation: str = Field(min_length=3, max_length=500,
+                          description="the study that comes closest to answering this gap")
+    relation: str = Field(default="answers-same-question", max_length=48,
+                          description="how it comes closest")
+    why: str = Field(default="", max_length=1000,
+                     description="what it still leaves missing, if anything")
+    locator: str = Field(default="", max_length=512, description="section/page you read")
+    source_code: str = Field(default="", max_length=32,
+                             description="library source code, when it is one of ours")
     actor: str = "researcher"
 
 
@@ -259,6 +276,16 @@ def review_gap(
     note = str(body.get("note") or "").strip()
     if not note:
         return deps.refuse(400, "note_required", "a review needs a note explaining the decision")
+    if (status or "unresolved" in body) and actor_kind != "USER":
+        # Closing a gap is the originality judgement, not an annotation. `client.ts` already labels
+        # this call human-only and `GapsTab.tsx` sends it behind a humanOnly button, but the fields
+        # themselves were written for any actor kind — so an automated caller could set
+        # `unresolved: false` and turn "the provider did not answer" into a decided gap
+        # (LRAI-PRD-007 TASK-05). A machine may still record an observation, which is what the
+        # appended note is for.
+        return deps.refuse(403, "human_actor_required",
+                           f"{actor_kind} may annotate a gap but not decide it: status and "
+                           "unresolved need a named human reviewer")
     before = {"status": str(row.status), "requires_human_review": bool(row.requires_human_review)}
     if status:
         row.status = status
@@ -275,6 +302,63 @@ def review_gap(
     return {"status": "recorded", "gap": gap_row(row),
             "note": "the review is an opinion attached to the finding; the finding's evidence "
                     "and confidence are unchanged"}
+
+
+@router.post("/projects/{ident}/gaps/{gap_id}/competing-work",
+             summary="Record the closest work against a gap")
+def add_competing_work(
+    gap_id: int,
+    body: CompetingWorkBody,
+    request: Request,
+    project: models.ResearchProject = Depends(deps.get_project),
+    session: Session = Depends(deps.db_session),
+) -> dict:
+    """LRAI-PRD-007 TASK-03/04: the closest-work comparison has to be *on record*, not remembered.
+
+    The engine can measure overlap against the corpus it holds, but the charter's gap definition
+    also asks the researcher to name the study that came closest and say what it still leaves
+    missing. Until now that could only be typed into the Streamlit gap tab, so a project driven
+    over HTTP could never satisfy the closest-work leg and its novelty claim was capped forever
+    below ``SUPPORTED`` — an honest cap, but one nobody could lift on purpose.
+
+    Any actor kind may record an observation, stamped with who made it: this is a statement about
+    the literature, in the same class as a contrary-authority report. What it cannot do is settle
+    the gap — ``status`` and ``unresolved`` remain human-only (DISC-021).
+    """
+    row = session.get(models.ResearchGap, gap_id)
+    if row is None or row.project_id != project.id:
+        raise deps.HTTPException(status_code=404, detail=f"gap {gap_id} not found in {project.code}")
+    actor, actor_kind = deps.actor_identity(body.actor, request)
+    citation = " ".join(body.citation.split())[:500]
+    listed = [str(c.get("citation") if isinstance(c, dict) else c).strip().lower()
+              for c in (row.competing_work or [])]
+    if citation.lower() in listed:
+        return deps.refuse(409, "already_recorded",
+                           f"{citation[:80]} is already listed against this gap",
+                           note="edit the gap through the UI to restate it rather than duplicating the entry")
+    entry = {
+        "citation": citation,
+        "relation": body.relation.strip()[:48] or "answers-same-question",
+        "why": body.why.strip()[:1000],
+        "locator": body.locator.strip()[:512],
+        "source_code": body.source_code.strip()[:32],
+        "recorded_by": actor,
+        "actor_kind": actor_kind,
+    }
+    before = {"competing_work_entries": len(row.competing_work or [])}
+    row.competing_work = list(row.competing_work or []) + [entry]
+    session.flush()
+    project_service.audit(session, project.id, "api.gap_competing_work_recorded", "research_gap",
+                          row.id, before=before,
+                          after={"competing_work_entries": len(row.competing_work),
+                                 "citation": citation[:200], "actor_kind": actor_kind},
+                          actor=actor, actor_kind=actor_kind)
+    return {
+        "status": "recorded", "gap": gap_row(row), "entry": entry,
+        "note": "the gap now carries a named closest study; re-run POST /originality/assess to see "
+                "whether that lifts the novelty class, and remember this records an observation — "
+                "it does not close the gap",
+    }
 
 
 @router.get("/projects/{ident}/stages", summary="The 16 stage identifiers")

@@ -21,7 +21,8 @@ class FakeSettings:
     def __init__(self, *, offline_mode=False, allow_paid_apis=True,
                  max_single_paid_call_inr=1000.0, spend_warning_threshold=0.8,
                  currency="INR", default_project_budget_inr=200.0,
-                 default_paid_api_budget_inr=0.0):
+                 default_paid_api_budget_inr=0.0, max_run_spend_inr=0.0,
+                 global_spend_ceiling_inr=0.0):
         self.offline_mode = offline_mode
         self.allow_paid_apis = allow_paid_apis
         self.max_single_paid_call_inr = max_single_paid_call_inr
@@ -29,6 +30,8 @@ class FakeSettings:
         self.currency = currency
         self.default_project_budget_inr = default_project_budget_inr
         self.default_paid_api_budget_inr = default_paid_api_budget_inr
+        self.max_run_spend_inr = max_run_spend_inr
+        self.global_spend_ceiling_inr = global_spend_ceiling_inr
 
 
 @pytest.fixture

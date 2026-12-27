@@ -592,12 +592,17 @@ def test_manuscript_text_is_not_pushed_to_a_hosted_endpoint(tmp_path, stub):
 # ======================================== a hosted model, and how its cost is declared
 
 class _OpenAIReply:
-    status_code = 200
+    """A transport-shaped stand-in for a hosted reply: the body arrives as bytes, as it does live."""
 
-    def json(self) -> dict:
-        return {"choices": [{"message": {"content": "READY"}}],
+    status_code = 200
+    headers = {"Content-Type": "application/json"}
+    _payload = {"choices": [{"message": {"content": "READY"}}],
                 "usage": {"prompt_tokens": 5, "completion_tokens": 1},
                 "model": "free-model"}
+    content = json.dumps(_payload).encode("utf-8")
+
+    def json(self) -> dict:
+        return dict(self._payload)
 
 
 def _hosted_settings(settings: Settings, *, free_tier: bool) -> Settings:
@@ -652,6 +657,50 @@ def test_a_hosted_endpoint_not_declared_free_stays_paid_gated(env, project, monk
     assert result.status == "BLOCKED"
     assert "paid APIs are disabled" in result.fallback_reason
     assert posted == []
+
+
+def test_an_approved_paid_hosted_call_books_estimate_and_actual(
+        env, project, monkeypatch):
+    """A human-approved paid completion consumes its approval and reconciles estimate vs actual."""
+    from legalresearch.cost.ledger import CostController
+    from legalresearch.domain.enums import ApprovalGate
+    from legalresearch.services import projects
+
+    _, settings, _ = env
+    hosted = _hosted_settings(settings, free_tier=False).model_copy(update={
+        "allow_paid_apis": True, "max_single_paid_call_inr": 1000.0})
+    monkeypatch.setattr("legalresearch.cost.ledger.get_settings", lambda: hosted)
+    monkeypatch.setattr("requests.post", lambda url, **kwargs: _OpenAIReply())
+    with session_scope() as db:
+        row = db.query(models.ResearchProject).filter_by(code=project).first()
+        row.paid_api_approved = True
+        row.paid_api_budget_inr = 100.0
+        approval = projects.request_approval(
+            db, row.id, ApprovalGate.PAID_API_SPEND,
+            subject_type="provider", subject_id="openai_compatible",
+            estimated_cost_inr=50.0)
+        projects.decide_approval(db, approval.id, approve=True, decided_by="Prof. Rao")
+        db.flush()
+
+        result = LLMGateway(db, row.id, hosted).complete(
+            "Reply with READY", purpose="test", agent="hosted", attended=True)
+        assert result.status == "OK" and result.text == "READY"
+        db.refresh(approval)
+        assert approval.consumed_at is not None
+
+        entries = db.query(models.CostEntry).filter_by(project_id=row.id).all()
+        by_direction = {entry.direction: entry for entry in entries}
+        assert "ESTIMATE" in by_direction and "SPEND" in by_direction
+        estimate = by_direction["ESTIMATE"]
+        spend = by_direction["SPEND"]
+        assert estimate.settled is True
+        assert spend.amount_inr == pytest.approx(0.0036)  # 6 reported tokens * rate
+        assert spend.approval_id == approval.id
+        assert "actual 0.0036" in estimate.notes
+        assert "variance +0.0012" in estimate.notes
+        summary = CostController(db, row.id).summary()
+        assert summary.spent_inr == pytest.approx(0.0036)
+        assert summary.estimated_inr == 0.0
 
 
 def test_a_free_tier_does_not_unlock_manuscript_text(env, project):
@@ -955,6 +1004,30 @@ def test_the_health_check_script_names_the_missing_model(stub):
                           timeout=180)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert f"ollama pull {MODEL}" in proc.stdout
+
+
+def test_the_hosted_health_check_refuses_an_endpoint_inside_the_network():
+    """LRAI-SEC-001: a configured URL is unvalidated input, and the checker says so before it asks.
+
+    ``https://169.254.169.254`` is the cloud metadata service, which a hostname-free literal reaches
+    without any DNS to argue with. The script has to report the policy refusal, not a connection
+    failure, and it must do it without sending a prompt.
+    """
+    env_vars = {**os.environ,
+                "LRP_LLM_BACKEND": "openai_compatible",
+                "LRP_OPENAI_COMPATIBLE_BASE_URL": "https://169.254.169.254/v1",
+                "LRP_OPENAI_COMPATIBLE_API_KEY": "a-key-the-script-must-not-print",
+                "LRP_OPENAI_COMPATIBLE_MODEL": "someone-elses-model",
+                "LRP_OPENAI_COMPATIBLE_FREE_TIER": "true",
+                "LRP_OFFLINE_MODE": "false",
+                "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "check_web_ai.py")],
+                          cwd=str(PROJECT_ROOT), env=env_vars, capture_output=True, text=True,
+                          timeout=180)
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "outside the outbound policy" in proc.stdout
+    assert "private/loopback" in proc.stdout
+    assert "a-key-the-script-must-not-print" not in proc.stdout
 
 
 # ---------------------------------------------------- what the workbench is allowed to claim

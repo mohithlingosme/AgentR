@@ -6,8 +6,9 @@
  * because a UI that quietly flips a paid-API switch would defeat the guarantee the switch exists for.
  */
 import { api } from "@/api/client";
-import type { ProvidersView, SchedulerState, SchemaView, SettingsView } from "@/api/types";
+import type { CapabilitiesView, DataTransferView, ProvidersView, SchedulerState, SchemaView, SettingsView } from "@/api/types";
 import { ResearcherProfilePanel } from "@/components/ResearcherProfile";
+import { ResearchIntelligenceConsole } from "@/components/ResearchIntelligenceConsole";
 import { useApi } from "@/hooks/useApi";
 import {
   Assurance,
@@ -15,6 +16,7 @@ import {
   DataTable,
   ErrorState,
   KeyValue,
+  LinkButton,
   Loading,
   Panel,
   Pill,
@@ -41,6 +43,11 @@ const COST_TONE: Record<string, "ok" | "warn" | "bad" | "neutral" | "machine"> =
   OPTIONAL_PAID: "warn",
   PAID: "bad",
 };
+
+/** Money is shown as recorded, including zero; a zero ceiling is never hidden or rounded up. */
+function inr(value: number | null | undefined): string {
+  return `₹${Number(value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
 
 function SwitchTable({ section }: { section: Dict }) {
   const entries = Object.entries(section).sort(([a], [b]) => a.localeCompare(b));
@@ -69,12 +76,16 @@ export function PlatformSettings() {
   const providers = useApi<ProvidersView | null>(() => api.system.providers(), []);
   const schema = useApi<SchemaView | null>(() => api.system.schema(), []);
   const scheduler = useApi<SchedulerState | null>(() => api.jobs.scheduler(), []);
+  const capabilities = useApi<CapabilitiesView | null>(() => api.system.capabilities(), []);
+  const transfer = useApi<DataTransferView | null>(() => api.system.dataTransfer(), []);
 
   const reload = () => {
     settings.reload();
     providers.reload();
     schema.reload();
     scheduler.reload();
+    capabilities.reload();
+    transfer.reload();
   };
 
   const flat = settings.data;
@@ -86,15 +97,178 @@ export function PlatformSettings() {
           <p className="eyebrow">Configuration</p>
           <h1 className="page-title mt-1.5">Platform settings</h1>
           <p className="page-lede mt-2 max-w-[70ch]">
-            Read from the running process. The researcher profile is the one thing that is yours to
-            edit here; the switches are set by the operator in the environment. Secrets are never
-            printed — the settings endpoint returns presence flags, not values.
+            A read-only view of the running process. Edit allowlisted settings and credentials on the
+            dedicated Environment configuration page; this overview never prints secrets — it shows
+            presence flags, not values. Saved changes there require a restart to apply.
           </p>
         </div>
-        <Button onClick={reload}>refresh</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <LinkButton to="/platform/environment" tone="primary">environment configuration</LinkButton>
+          <Button onClick={reload}>refresh</Button>
+        </div>
       </header>
 
+      <Panel
+        title="External transfer disclosure"
+        subtitle="Shown before any model call could leave this machine: where text would go, which data categories need approval, the purpose, known retention and training terms, and the approval version bound to this destination."
+        actions={
+          <Pill tone={transfer.data?.destination.external ? "warn" : "ok"}>
+            {transfer.data?.destination.external ? "external endpoint" : "local only"}
+          </Pill>
+        }
+      >
+        {transfer.error && <ErrorState error={transfer.error} retry={transfer.reload} />}
+        {transfer.loading && !transfer.data && <Loading label="reading the transfer disclosure…" />}
+        {transfer.data && (
+          <div className="space-y-3">
+            <KeyValue
+              entries={[
+                ["destination", transfer.data.destination.destination_id || "none configured"],
+                ["backend / model", `${transfer.data.destination.backend}${transfer.data.destination.model ? ` · ${transfer.data.destination.model}` : ""}`],
+                ["local by default", transfer.data.local_by_default ? "yes" : "no"],
+                ["purpose", transfer.data.purpose],
+                ["retention", transfer.data.terms.retention],
+                ["training", transfer.data.terms.training],
+                ["restricted documents", formatNumber(transfer.data.restricted_document_count)],
+              ]}
+            />
+            <DataTable
+              rows={transfer.data.data_categories}
+              rowKey={(row) => row.id}
+              columns={[
+                { key: "category", label: "data category", render: (row) => <code>{row.id}</code> },
+                { key: "gate", label: "approval gate", render: (row) => <code>{row.approval_gate}</code> },
+                { key: "switch", label: "global switch", render: (row) => <Pill tone={row.global_switch_enabled ? "warn" : "ok"}>{row.global_switch_enabled ? "on" : "off"}</Pill> },
+                {
+                  key: "approval",
+                  label: "approval",
+                  render: (row) => (
+                    <span>
+                      {row.approval.state}
+                      {row.approval.approval_version ? ` · ${row.approval.approval_version}` : " · no approval record"}
+                    </span>
+                  ),
+                },
+              ]}
+              dense
+            />
+            <p className="mt-2 text-[12px] text-ink-faint">{transfer.data.approval_rule} Nothing is sent by reading this panel.</p>
+          </div>
+        )}
+      </Panel>
+
       <ResearcherProfilePanel />
+
+      <Panel
+        title="Capability and budget snapshot"
+        subtitle="One read-only answer to what this machine can reach and what it may spend. Querying it sends no provider request, writes nothing and returns no credential values."
+        actions={<Pill tone="neutral">read-only</Pill>}
+      >
+        {capabilities.error && <ErrorState error={capabilities.error} retry={capabilities.reload} />}
+        {capabilities.loading && !capabilities.data && <Loading label="reading the capability snapshot…" />}
+        {capabilities.data && (
+          <div className="space-y-3">
+            <KeyValue
+              entries={[
+                [
+                  "providers",
+                  `${formatNumber(capabilities.data.providers.enabled.length)} of ${formatNumber(capabilities.data.providers.count)} enabled`,
+                ],
+                [
+                  "paid path",
+                  <Pill key="paid" tone={capabilities.data.network.allow_paid_apis ? "bad" : "ok"}>
+                    {capabilities.data.network.allow_paid_apis ? "paid APIs allowed" : "paid APIs blocked"}
+                  </Pill>,
+                ],
+                [
+                  "offline mode",
+                  <Pill key="offline" tone={capabilities.data.network.offline_mode ? "ok" : "warn"}>
+                    {capabilities.data.network.offline_mode ? "on" : "off"}
+                  </Pill>,
+                ],
+                [
+                  "environment configuration",
+                  capabilities.data.environment.status === "ok"
+                    ? `${capabilities.data.environment.setting_count ?? 0} allowlisted settings in ${capabilities.data.environment.group_count ?? 0} groups; values and secrets never included`
+                    : `${capabilities.data.environment.status}: ${capabilities.data.environment.message ?? ""}`,
+                ],
+                [
+                  "pending restart settings",
+                  capabilities.data.environment.pending?.length
+                    ? capabilities.data.environment.pending.join(", ")
+                    : "none",
+                ],
+                [
+                  "backups on disk",
+                  `${formatNumber(capabilities.data.backups.count)} — ${capabilities.data.backups.healthy ? "latest bundle matches the backup format" : "no verified-format backup on disk"}`,
+                ],
+              ]}
+            />
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="surface p-3">
+                <p className="label-caps">budget ceilings (defaults)</p>
+                <KeyValue
+                  entries={[
+                    ["project budget", inr(capabilities.data.budget.defaults.project_budget_inr)],
+                    ["paid API budget", inr(capabilities.data.budget.defaults.paid_api_budget_inr)],
+                    ["max single paid call", inr(capabilities.data.budget.defaults.max_single_paid_call_inr)],
+                    [
+                      "approval for any paid call",
+                      String(capabilities.data.budget.defaults.require_approval_for_any_paid_call),
+                    ],
+                  ]}
+                />
+              </div>
+              <div className="surface p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="label-caps">project budgets</p>
+                  <Pill tone={(capabilities.data.budget.zero_budget_projects ?? 0) > 0 ? "warn" : "neutral"}>
+                    {formatNumber(capabilities.data.budget.zero_budget_projects ?? 0)} zero-budget
+                  </Pill>
+                </div>
+                {capabilities.data.budget.projects.length === 0 ? (
+                  <p className="mt-2 text-[12px] text-ink-faint">
+                    No projects yet. The default ceilings above still apply, and a zero ceiling is
+                    shown as {inr(0)} rather than treated as unlimited.
+                  </p>
+                ) : (
+                  <div className="mt-2">
+                    <DataTable
+                      rows={capabilities.data.budget.projects}
+                      rowKey={(row) => `${row.project_id}`}
+                      columns={[
+                        { key: "code", label: "project", render: (row) => <code>{row.code}</code> },
+                        { key: "budget", label: "project budget", align: "right", render: (row) => inr(row.budget_max_inr) },
+                        { key: "spent", label: "spent", align: "right", render: (row) => inr(row.spent_inr) },
+                        { key: "paid", label: "paid API budget", align: "right", render: (row) => inr(row.paid_api_budget_inr) },
+                        {
+                          key: "state",
+                          label: "ceiling",
+                          render: (row) =>
+                            row.zero_budget ? <Pill tone="warn">zero budget</Pill> : <Pill tone="ok">recorded</Pill>,
+                        },
+                      ]}
+                      dense
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+            <p className="text-[12px] text-ink-soft">{capabilities.data.budget.note}</p>
+            <Assurance
+              items={[
+                capabilities.data.note,
+                capabilities.data.providers.assertion,
+                capabilities.data.environment.note,
+                capabilities.data.backups.note,
+              ]}
+            />
+          </div>
+        )}
+      </Panel>
+
+      <ResearchIntelligenceConsole />
 
       {settings.error && <ErrorState error={settings.error} retry={settings.reload} />}
       {settings.loading && !settings.data && <Loading />}
@@ -111,8 +285,9 @@ export function PlatformSettings() {
         <Panel title="Network" subtitle="What the platform may reach, and whether it may pay for the privilege.">
           <SwitchTable section={(flat?.network ?? {}) as Dict} />
           <p className="mt-2 text-[12px] text-amber">
-            Turning a switch here would be the point: none of these values is editable from the browser,
-            because each one is an environment variable the operator sets deliberately.
+            These values are shown read-only on this overview. Supported variables can be changed by a
+            named human operator on the Environment configuration page; each save is validated first and
+            reported as requiring a restart.
           </p>
         </Panel>
         <Panel title="Uploads and text sent to a model" subtitle="Local documents are not handed to a remote model unless the operator allows it.">

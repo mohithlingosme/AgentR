@@ -175,6 +175,79 @@ def test_watch_job_updates_and_records_failure(db, monkeypatch):
         assert "network down" in row.last_error
 
 
+def test_a_recheck_archives_the_version_it_replaces(db, monkeypatch):
+    """LRAI-OPP-011: a changed page archives the version it replaces instead of losing it."""
+    body = {"html": PAGE.format(deadline="15 March 2027")}
+    monkeypatch.setattr(service, "_fetch", lambda gateway, url: body["html"])
+    with session_scope() as session:
+        project = session.query(models.ResearchProject).filter_by(code="CFP-TEST").one()
+        service.discover(session, project, db, urls=["https://example.org/cfp/ai"],
+                         actor="Meera Krishnan", actor_kind="USER")
+        session.commit()
+        code = session.query(models.CFPOpportunity).one().code
+        assert service.history(session, project.id, code) == [], (
+            "a call seen for the first time has nothing superseded yet")
+
+        body["html"] = PAGE.format(deadline="30 April 2027")
+        service.discover(session, project, db, urls=["https://example.org/cfp/ai"],
+                         actor="scheduler", actor_kind="SCHEDULER")
+        session.commit()
+        versions = service.history(session, project.id, code)
+        assert len(versions) == 1
+        assert versions[0]["reason"] == "deadline changed"
+        assert versions[0]["snapshot"]["deadline"] == "2027-03-15T00:00:00", (
+            "the superseded deadline has to stay readable after the live row moved on")
+        assert versions[0]["snapshot"]["code"] == code
+        assert versions[0]["snapshot"]["match"], (
+            "the archived version keeps the fit that was scored from its own wording")
+        assert versions[0]["actor_kind"] == "SCHEDULER", (
+            "the archive names the check that superseded the version, not the one that wrote it")
+        moved = [c for c in versions[0]["changes"] if c["field"] == "deadline"]
+        assert [(c["from"], c["to"]) for c in moved] == [
+            ("2027-03-15T00:00:00", "2027-04-30T00:00:00")]
+        assert not {c["field"] for c in versions[0]["changes"]} & {
+            "last_checked_at", "fetched_at", "change_note"}, (
+            "bookkeeping about the check is not a finding about the call")
+        row = session.query(models.CFPOpportunity).one()
+        assert row.deadline == datetime(2027, 4, 30)
+        assert row.previous_deadline == datetime(2027, 3, 15)
+        assert session.query(models.CFPOpportunity).count() == 1
+
+        service.discover(session, project, db, urls=["https://example.org/cfp/ai"])
+        session.commit()
+        assert len(service.history(session, project.id, code)) == 1, (
+            "a check that found the same page adds no version")
+
+
+def test_history_route_shows_superseded_versions_and_the_current_one(db, monkeypatch):
+    body = {"html": PAGE.format(deadline="15 March 2027")}
+    monkeypatch.setattr(service, "_fetch", lambda gateway, url: body["html"])
+    app = create_app(settings=db)
+
+    def _session(request: Request):
+        with session_scope() as session:
+            request.state.db_session = session
+            yield session
+
+    app.dependency_overrides[deps.db_session] = _session
+    with session_scope() as session:
+        project = session.query(models.ResearchProject).filter_by(code="CFP-TEST").one()
+        service.discover(session, project, db, urls=["https://example.org/cfp/ai"])
+        session.commit()
+        code = session.query(models.CFPOpportunity).one().code
+        body["html"] = PAGE.format(deadline="20 June 2027")
+        service.discover(session, project, db, urls=["https://example.org/cfp/ai"])
+        session.commit()
+    with TestClient(app) as client:
+        r = client.get(f"{API_PREFIX}/projects/CFP-TEST/cfp/{code}/history")
+        assert r.status_code == 200, r.text
+        payload = r.json()
+        assert payload["current"]["deadline"].startswith("2027-06")
+        assert [v["snapshot"]["deadline"][:7] for v in payload["versions"]] == ["2027-03"]
+        assert [v["reason"] for v in payload["versions"]] == ["deadline changed"]
+        assert client.get(f"{API_PREFIX}/projects/CFP-TEST/cfp/CFP-NOSUCH/history").status_code == 404
+
+
 def test_fit_score_arithmetic_and_no_legitimacy_boost(db):
     with session_scope() as session:
         project = session.query(models.ResearchProject).filter_by(code="CFP-TEST").one()

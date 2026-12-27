@@ -150,7 +150,8 @@ def render_cost_preview(session, project) -> None:
             decision, err = common.attempt(
                 "precheck", ctrl.precheck, provider,
                 cost_class=info["cost_class"], estimated_inr=info["amount"],
-                purpose="dashboard pre-run preview", create_approval=False, default=None,
+                purpose="dashboard pre-run preview", create_approval=False,
+                dry_run=True, default=None,
             )
             preview_rows.append({
                 "provider": provider,
@@ -183,7 +184,8 @@ def render_cost_preview(session, project) -> None:
         decision, err = common.attempt(
             "precheck", ctrl.precheck, probe_provider.strip() or "unknown",
             cost_class=probe_class, estimated_inr=float(probe_amount),
-            purpose="dashboard interactive precheck", create_approval=False, default=None,
+            purpose="dashboard interactive precheck", create_approval=False,
+            dry_run=True, default=None,
         )
         if err:
             st.error(f"precheck failed: {err}")

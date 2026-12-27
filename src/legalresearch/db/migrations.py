@@ -44,7 +44,7 @@ class Migration:
     apply: Callable[[Engine], str]
 
     def checksum(self) -> str:
-        return hashlib.sha1(f"{self.name}|{self.summary}".encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha1(f"{self.name}|{self.summary}".encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
 
 
 def assert_additive(sql: str) -> None:
@@ -213,7 +213,7 @@ def applied(engine: Engine | None = None) -> list[dict]:
         return []
     with engine.connect() as conn:
         rows = conn.execute(text(
-            f"SELECT version, name, applied_at, summary, checksum FROM \"{SCHEMA_VERSION_TABLE}\" "
+            f"SELECT version, name, applied_at, summary, checksum FROM \"{SCHEMA_VERSION_TABLE}\" "  # nosec B608 - SCHEMA_VERSION_TABLE is a module constant
             "ORDER BY version")).mappings().all()
     return [dict(r) for r in rows]
 
@@ -366,6 +366,62 @@ def _verification_and_scope(engine: Engine) -> str:
     return f"citation_verifications ensured, {added} column(s) added"
 
 
+def _queue_fencing(engine: Engine) -> str:
+    insp = inspect(engine)
+    if not insp.has_table("run_queue"):
+        return "run_queue absent; baseline will create it with fencing_token"
+    have = {c["name"] for c in insp.get_columns("run_queue")}
+    if "fencing_token" in have:
+        return "fencing_token already present"
+    run_sql(engine, [
+        'ALTER TABLE "run_queue" ADD COLUMN "fencing_token" INTEGER NOT NULL DEFAULT 0',
+    ])
+    return "added fencing_token to run_queue"
+
+
+def _novelty_classification(engine: Engine) -> str:
+    """Add the charter's outcome columns to stored originality reports (LRAI-PRD-007 TASK-04).
+
+    Rows written before this step stay `UNCERTAIN` with an empty basis: an older report claimed
+    nothing about the five outcome words, so inventing one for it after the fact would put a
+    judgement in a researcher's file that nobody made at the time.
+    """
+    insp = inspect(engine)
+    if not insp.has_table("originality_reports"):
+        return "originality_reports absent; baseline will create it with the novelty columns"
+    have = {c["name"] for c in insp.get_columns("originality_reports")}
+    statements = []
+    if "novelty_class" not in have:
+        statements.append('ALTER TABLE "originality_reports" ADD COLUMN "novelty_class" '
+                          "VARCHAR(64) NOT NULL DEFAULT 'UNCERTAIN'")
+    if "novelty_basis" not in have:
+        statements.append('ALTER TABLE "originality_reports" ADD COLUMN "novelty_basis" '
+                          "JSON NOT NULL DEFAULT '{}'")
+    if not statements:
+        return "already present"
+    run_sql(engine, statements)
+    return f"{len(statements)} column(s) added"
+
+
+def _growth_tables(*names: str):
+    """Create named tables from ``models_growth`` when absent. Additive, never touches rows."""
+
+    def _apply(engine: Engine) -> str:
+        # Importing the model modules is what puts their tables in Base.metadata.
+        from legalresearch.db import models  # noqa: F401
+        from legalresearch.db.base import Base
+
+        created = []
+        for name in names:
+            table = Base.metadata.tables[name]
+            if not inspect(engine).has_table(table.name):
+                table.create(bind=engine)
+                created.append(table.name)
+        return ", ".join(created) or "already present"
+
+    return _apply
+
+
 STEPS: list[Migration] = [
     Migration(1, "baseline_schema",
               "create every table the models declare, plus the FTS mirrors", _baseline),
@@ -384,6 +440,50 @@ STEPS: list[Migration] = [
     Migration(6, "verification_and_scope",
               "add citation verification rows and nullable scope/consumption columns",
               _verification_and_scope),
+    Migration(7, "queue_fencing",
+              "add a monotonic fencing token to each queue row so stale workers cannot settle it",
+              _queue_fencing),
+    Migration(8, "profile_versioning",
+              "add immutable research_profile_versions snapshots",
+              _growth_tables("research_profile_versions")),
+    Migration(9, "opportunity_registry",
+              "add the Opportunity Register, candidates, intake records and discovery runs",
+              _growth_tables(
+                  "discovery_runs", "opportunities", "opportunity_sources",
+                  "opportunity_dedup_keys", "research_candidates", "intake_records",
+                  "opportunity_pipeline_events")),
+    Migration(10, "source_access_rights",
+              "add SARRE source access cases, six-dimension rights profiles and access attempts",
+              _growth_tables(
+                  "source_access_cases", "source_rights_profiles", "access_attempts",
+                  "search_runs", "provider_capability_snapshots")),
+    Migration(11, "qualification_roqe",
+              "add ROQE assessments, criterion scores, gate evidence and human decisions",
+              _growth_tables(
+                  "qualification_assessments", "qualification_criterion_scores",
+                  "qualification_evidence", "qualification_decisions")),
+    Migration(12, "research_control",
+              "add tool connections, external tool runs, charters, iterations and change requests",
+              _growth_tables(
+                  "research_tool_connections", "external_tool_runs", "research_charter_versions",
+                  "research_iterations", "research_change_requests", "stale_output_marks")),
+    Migration(13, "legal_snapshots",
+              "add legal as-of snapshots, authoritative text versions and contrary-authority reports",
+              _growth_tables(
+                  "legal_snapshots", "authoritative_text_versions",
+                  "contrary_authority_reports")),
+    Migration(14, "manuscript_publication",
+              "add manuscript adaptations, reviewer responses, footnote maps and packages",
+              _growth_tables(
+                  "manuscript_adaptations", "reviewer_responses", "footnote_maps",
+                  "submission_packages")),
+    Migration(15, "portfolio_value",
+              "add verified portfolios, portfolio items and typed value estimates",
+              _growth_tables("portfolios", "portfolio_items", "value_estimates")),
+    Migration(16, "novelty_classification",
+              "add the novelty outcome columns to originality reports so a gap claim is graded "
+              "separately from corpus proximity",
+              _novelty_classification),
 ]
 
 
@@ -464,7 +564,7 @@ def migrate(engine: Engine | None = None, *, apply: bool = True) -> dict:
         result = step.apply(engine)
         with engine.begin() as conn:
             conn.execute(text(
-                f'INSERT INTO "{SCHEMA_VERSION_TABLE}" (version, name, applied_at, summary, '
+                f'INSERT INTO "{SCHEMA_VERSION_TABLE}" (version, name, applied_at, summary, '  # nosec B608 - SCHEMA_VERSION_TABLE is a module constant
                 "checksum) VALUES (:v, :n, :at, :s, :c)"),
                 {"v": step.version, "n": step.name, "at": utc_now(),
                  "s": f"{step.summary} — {result}"[:1000], "c": step.checksum()})

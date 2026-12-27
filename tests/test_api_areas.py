@@ -599,6 +599,34 @@ def test_upload_validation_rejects_an_unsupported_name(client, project):
     assert json.dumps(hits, default=str), "a search over the uploaded text must be reportable"
 
 
+def test_upload_size_limit_and_duplicate_upload(env, project, monkeypatch):
+    client, settings = env
+    monkeypatch.setattr(settings, "upload_max_mb", 1)
+    oversized = b"a" * (1024 * 1024 + 4096)
+    r = client.post(f"{API_PREFIX}/library/uploads",
+                    files={"file": ("big.txt", oversized, "text/plain")},
+                    data={"project": project})
+    assert r.status_code == 413, r.text
+    assert err_code(r) == "upload_too_large", err_code(r)
+    docs = get(client, f"/projects/{project}/documents").json()
+    items = docs.get("documents") if isinstance(docs, dict) else docs
+    assert items == [], "an oversized upload must never create a document row"
+
+    body = b"Identical bytes must be stored once, however often they are uploaded."
+    first = client.post(f"{API_PREFIX}/library/uploads",
+                        files={"file": ("once.txt", body, "text/plain")},
+                        data={"project": project})
+    assert first.status_code in (200, 201), first.text
+    second = client.post(f"{API_PREFIX}/library/uploads",
+                         files={"file": ("twice.txt", body, "text/plain")},
+                         data={"project": project})
+    assert second.status_code in (200, 201), second.text
+    assert first.json()["document"]["id"] == second.json()["document"]["id"]
+    docs = get(client, f"/projects/{project}/documents").json()
+    items = docs.get("documents") if isinstance(docs, dict) else docs
+    assert len(items) == 1, "duplicate bytes must not create a second document"
+
+
 def test_ris_import_and_screening(client, project):
     ris = (
         "TY  - JOUR\nAU  - Rao, A\nTI  - Agentic Lending and the IT Act\n"
@@ -866,6 +894,62 @@ def test_journals_discover_offline_and_submission_refused(client, project):
         "no endpoint may mark a submission as actually sent"
 
 
+def test_journal_assessments_route_returns_the_archived_readings(client, project):
+    """LRAI-JRN-003 over HTTP: the readings behind the live rank, oldest first."""
+    from legalresearch.journals import discovery as disc
+
+    created = client.post(f"{API_PREFIX}/projects/{project}/journals", json={
+        "title": "Journal of Digital Regulation", "url": "https://example.org/jdr",
+        "subjects": ["technology law"], "jurisdiction_focus": ["India"],
+        "indexing_claims": [], "actor": "Meera Krishnan"})
+    assert created.status_code in (200, 201), created.text
+    journal_id = created.json()["journal"]["id"]
+
+    with session_scope() as db:
+        row = db.get(models.Journal, journal_id)
+        disc.match_to_manuscript(db, row.project_id, "liability for autonomous lending agents",
+                                 subjects=["technology law"], jurisdictions=["India"])
+        db.commit()
+
+    r = get(client, f"/projects/{project}/journals/{journal_id}/assessments")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["count"] == len(body["assessments"]) >= 1, body
+    assert body["assessments"][0]["scorer_version"] == body["scorer_version_now"]
+    assert body["assessments"][0]["stage"] == "scored"
+    assert sum(body["weights_now"].values()) == pytest.approx(1.0)
+    assert body["journal"]["id"] == journal_id
+    assert "reading order" in body["note"]
+    assert get(client, f"/projects/{project}/journals/499999/assessments").status_code == 404
+
+
+def test_shortlist_route_reports_how_weight_dependent_the_ranking_is(client, project):
+    """LRAI-JRN-003 over HTTP: the shortlist admits how much of it rests on the eight weights."""
+    for title, subjects in (("Alpha Law Review", ["technology law"]),
+                            ("Beta Legal Studies", ["criminal law"])):
+        created = client.post(f"{API_PREFIX}/projects/{project}/journals", json={
+            "title": title, "url": f"https://example.org/{title.split()[0].lower()}",
+            "subjects": subjects, "jurisdiction_focus": ["India"],
+            "indexing_claims": [], "actor": "Meera Krishnan"})
+        assert created.status_code in (200, 201), created.text
+
+    r = get(client, f"/projects/{project}/journals/shortlist", params={"assign_ranks": "false"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    sens = body["weight_sensitivity"]
+    assert sens["tests"] == 2 * len(sens["weights"]), (
+        "every fit weight is nudged in both directions, not a chosen few")
+    assert sens["delta"] > 0 and sens["delta"] < 0.1, (
+        "the question is whether a *small* weight change matters")
+    assert sens["verdict"] in ("stable", "order-sensitive", "leader-sensitive", "not tested")
+    assert len(sens["baseline_order"]) == len(body["shortlist"])
+    assert all({"factor", "direction", "order_changed", "leader_changed",
+                "weight_before", "weight_after"} <= set(row) for row in sens["results"])
+    assert all(row["weight_after"] >= 0 for row in sens["results"])
+    assert abs(sum(sens["weights"].values()) - 1.0) < 1e-9
+    assert "endorsement" in sens["note"]
+
+
 # --------------------------------------------------------------------------- costs
 
 
@@ -905,6 +989,38 @@ def test_costs_start_at_zero_and_paid_work_is_refused(client, project):
     })
     assert unsigned.status_code == 403, unsigned.text
     assert err_code(unsigned) == "human_actor_required"
+
+
+def test_budget_default_conflict_and_pricing_probe_are_disclosed(client, project):
+    costs = get(client, f"/projects/{project}/costs").json()
+    policy = costs["budget_default_policy"]
+    assert policy["status"] == "pending_owner_decision"
+    assert policy["reference"] == "DEC-006 / DISC-011"
+    assert policy["compiled_default_project_budget_inr"] == 200.0
+    assert policy["env_example_default_project_budget_inr"] == 500.0
+    assert "nothing widens a budget automatically" in policy["note"]
+    controls = costs["paid_api_controls"]
+    assert controls["max_run_spend_inr"] == 0.0
+    assert controls["global_spend_ceiling_inr"] == 0.0
+
+    summary = get(client, "/costs/summary").json()
+    assert summary["max_run_spend_inr"] == 0.0
+    assert summary["global_spend_ceiling_inr"] == 0.0
+    assert summary["budget_default_policy"]["status"] == "pending_owner_decision"
+
+    pre = get(client, f"/projects/{project}/costs/precheck",
+              params={"provider": "consensus", "cost_class": "FREE", "estimated_inr": 0,
+                      "pricing_known": "false", "run_id": 9})
+    assert pre.status_code == 200, pre.text
+    body = pre.json()
+    assert body["asked"]["pricing_known"] is False
+    assert body["asked"]["run_id"] == 9
+    assert body["decision"]["pricing_known"] is False
+    assert body["decision"]["allowed"] is False
+    assert body["approval_consumed"] is False
+    assert body["budget_default_policy"]["reference"] == "DEC-006 / DISC-011"
+    assert body["budget"]["remaining_inr"] == pytest.approx(200.0)
+    assert body["paid_api_controls"]["max_run_spend_inr"] == 0.0
 
 
 def test_free_manual_cost_is_booked_and_history_follows(client, project):
@@ -1016,9 +1132,260 @@ def test_profile_round_trip_feeds_topic_discovery(client, project):
         "profile interests must be labelled as the researcher's own statements")
 
 
+def test_the_profile_records_the_jurisdiction_split_languages_and_objectives(client):
+    """§5.1's profile fields, as stated by the researcher, and nothing invented for the gaps."""
+    saved = client.put(f"{API_PREFIX}/profile", json={
+        "primary_jurisdictions": ["India", "India ", "EU"],
+        "comparator_jurisdictions": ["Singapore", "EU"],
+        "languages": ["English", "Hindi", "German"],
+        "skills": ["doctrinal analysis", "comparative method"],
+        "hardware_constraints": ["laptop, 16 GB RAM"],
+        "database_access": ["Manupatra", "SCC Online", "HeinOnline"],
+        "model_constraints": ["local models only"],
+        "objectives": {
+            "scholarship": {"priority": 9, "note": "a monograph chapter on agentic liability"},
+            "income": 4,
+            "policy_impact": {"priority": 0, "note": ""},
+        },
+        "actor": "Meera Krishnan",
+    })
+    assert saved.status_code == 200, saved.text
+    profile = saved.json()["profile"]
+    assert profile["primary_jurisdictions"] == ["India", "EU"], "whitespace and dupes collapse"
+    assert profile["comparator_jurisdictions"] == ["Singapore", "EU"]
+    # A jurisdiction stated on both sides is one jurisdiction: the flat list the planners read is
+    # the union, not a concatenation.
+    assert profile["jurisdictions"] == ["India", "EU", "Singapore"]
+    assert profile["languages"] == ["English", "Hindi", "German"]
+    assert profile["database_access"] == ["Manupatra", "SCC Online", "HeinOnline"]
+    assert profile["model_constraints"] == ["local models only"]
+    assert profile["objectives"]["scholarship"] == {
+        "priority": 9.0, "note": "a monograph chapter on agentic liability"}
+    # A bare number is a priority; an unranked objective with no note is "not stated", so it is
+    # absent rather than zero — the profile must not read a blank as a refusal.
+    assert profile["objectives"]["income"] == {"priority": 4.0, "note": ""}
+    assert "policy_impact" not in profile["objectives"]
+    assert "recognition" not in profile["objectives"]
+    changed = set(saved.json()["history"][-1]["changed_fields"])
+    assert {"primary_jurisdictions", "comparator_jurisdictions", "jurisdictions", "languages",
+            "skills", "hardware_constraints", "database_access", "model_constraints",
+            "objectives"} <= changed, changed
+
+    reread = get(client, "/profile").json()["profile"]
+    assert reread["comparator_jurisdictions"] == ["Singapore", "EU"]
+    assert reread["objectives"] == profile["objectives"]
+
+    from legalresearch.services import profile as profile_service
+    with session_scope() as db:
+        intel = profile_service.research_intelligence(db)
+    assert intel["primary_jurisdictions"] == ["India", "EU"]
+    assert intel["objectives"]["scholarship"]["priority"] == 9.0
+    assert intel["skills"] == ["doctrinal analysis", "comparative method"]
+
+
+def test_an_objective_the_service_does_not_know_is_refused_by_name(client):
+    """A purpose that is dropped silently is worse than an error: it looks saved until it is needed."""
+    for objectives in (
+        {"scholarship": 5, "fame": 3},
+        {"scholarship": {"priority": 11}},
+        {"scholarship": {"priority": 5, "api_key": "nope"}},
+        {"income": "high"},
+    ):
+        bad = client.put(f"{API_PREFIX}/profile", json={"objectives": objectives})
+        assert bad.status_code == 422, (objectives, bad.text)
+
+
+def test_profile_completeness_lists_gaps_without_gating_anything(client):
+    from legalresearch.services.profile import COMPLETENESS_GROUPS
+
+    fresh = get(client, "/profile").json()["completeness"]
+    keys = [entry.split(":")[0] for entry in fresh["missing"]]
+    assert "capacity" in keys and "objectives" in keys and "languages" in keys, fresh
+    assert set(keys) | {e.split(":")[0] for e in fresh["filled"]} == {
+        g[0] for g in COMPLETENESS_GROUPS}
+    assert fresh["note"], "a gap list has to say that a gap is not a defect"
+
+    client.put(f"{API_PREFIX}/profile", json={
+        "weekly_hours": 10, "budget_inr": 500,
+        "primary_jurisdictions": ["India"], "comparator_jurisdictions": ["Singapore"],
+        "languages": ["English"], "methodologies": ["doctrinal"],
+        "objectives": {"scholarship": 8}, "skills": ["comparative method"],
+        "database_access": ["Manupatra"], "hardware_constraints": ["16 GB laptop"],
+        "interests": ["AI liability"], "legal_subjects": ["tort"], "disciplines": ["law"],
+    })
+    filled = [entry.split(":")[0] for entry in
+              get(client, "/profile").json()["completeness"]["filled"]]
+    assert set(filled) == {g[0] for g in COMPLETENESS_GROUPS}, filled
+
+
+def test_reverting_a_profile_restores_the_split_fields(client):
+    """Revert walks the same field list as save, so a newer field cannot be quietly left behind."""
+    first = client.put(f"{API_PREFIX}/profile", json={
+        "primary_jurisdictions": ["India"], "comparator_jurisdictions": ["Singapore"],
+        "languages": ["English", "Hindi"], "objectives": {"scholarship": 9},
+        "database_access": ["Manupatra"], "actor": "Meera Krishnan",
+    }).json()
+    assert first["version"] == 1, first
+    second = client.put(f"{API_PREFIX}/profile", json={
+        "primary_jurisdictions": ["UK"], "comparator_jurisdictions": [],
+        "languages": ["English"], "objectives": {"income": 7}, "database_access": [],
+        "actor": "Meera Krishnan",
+    }).json()
+    assert second["version"] == 2, second
+
+    back = client.post(f"{API_PREFIX}/profile/revert",
+                       json={"version": 1, "actor": "Meera Krishnan"})
+    assert back.status_code == 200, back.text
+    body = back.json()
+    assert body["status"] == "reverted" and body["version"] == 3, body
+    restored = body["profile"]
+    assert restored["primary_jurisdictions"] == ["India"]
+    assert restored["comparator_jurisdictions"] == ["Singapore"]
+    assert restored["jurisdictions"] == ["India", "Singapore"]
+    assert restored["languages"] == ["English", "Hindi"]
+    assert restored["objectives"] == {"scholarship": {"priority": 9.0, "note": ""}}
+    assert restored["database_access"] == ["Manupatra"]
+
+
 def test_profile_write_refuses_unknown_fields(client):
     bad = client.put(f"{API_PREFIX}/profile", json={"api_key": "paste-here"})
     assert bad.status_code == 422, bad.text
+
+
+def test_profile_ships_default_research_areas_and_round_trips_custom_ones(client):
+    first = get(client, "/profile").json()["profile"]
+    areas = first["research_areas"]
+    assert [a["key"] for a in areas] == [
+        "corporate_commercial", "automobile_mobility", "ai_technology", "financial_regulatory"]
+    assert all(0.0 <= a["weight"] <= 10.0 for a in areas)
+    assert all(a["sub_interests"] for a in areas)
+    assert first["avoid_areas"] == []
+
+    saved = client.put(f"{API_PREFIX}/profile", json={
+        "research_areas": [
+            {"key": "ai_technology", "name": "Artificial intelligence and technology law",
+             "weight": 9.5,
+             "sub_interests": ["algorithmic liability", "data protection", "Data Protection"]},
+            {"name": "Environmental law", "weight": 4, "sub_interests": ["climate litigation"]},
+            {"name": "Environmental law", "weight": 1, "sub_interests": ["duplicate dropped"]},
+        ],
+        "avoid_areas": ["criminal law", "criminal law", "tax"],
+        "actor": "Meera Krishnan",
+    })
+    assert saved.status_code == 200, saved.text
+    profile = saved.json()["profile"]
+    assert [a["name"] for a in profile["research_areas"]] == [
+        "Artificial intelligence and technology law", "Environmental law"]
+    assert profile["research_areas"][0]["weight"] == 9.5
+    assert profile["research_areas"][0]["sub_interests"] == [
+        "algorithmic liability", "data protection"]
+    assert profile["research_areas"][1]["key"] == "environmental_law"
+    assert profile["research_areas"][1]["weight"] == 4.0
+    assert profile["avoid_areas"] == ["criminal law", "tax"]
+    reread = get(client, "/profile").json()["profile"]
+    assert reread["research_areas"] == profile["research_areas"]
+    assert reread["avoid_areas"] == ["criminal law", "tax"]
+
+
+def test_profile_refuses_out_of_range_area_weight_and_unknown_area_fields(client):
+    for area in (
+        {"name": "Tax law", "weight": 11, "sub_interests": []},
+        {"name": "Tax law", "weight": -1, "sub_interests": []},
+        {"name": "Tax law", "weight": 5, "api_key": "nope"},
+    ):
+        bad = client.put(f"{API_PREFIX}/profile", json={"research_areas": [area]})
+        assert bad.status_code == 422, (area, bad.text)
+
+
+def test_profile_research_areas_are_bounded_and_weights_clamped(client):
+    from legalresearch.services import profile as profile_service
+    with session_scope() as db:
+        saved = profile_service.save(db, {
+            "research_areas": [
+                {"name": "Tax law", "weight": 99, "sub_interests": ["x", "X", "y"]},
+                {"name": "Tax law", "weight": 2},
+                {"name": "", "weight": 5},
+                "Energy law",
+            ] + [{"name": f"Area {i}", "weight": -5} for i in range(20)],
+            "avoid_areas": ["a", "A", "b"] + [f"avoid {i}" for i in range(30)],
+        }, actor="Meera Krishnan")
+    areas = saved["profile"]["research_areas"]
+    assert len(areas) == 12
+    assert areas[0]["key"] == "tax_law"
+    assert areas[0]["weight"] == 10.0
+    assert areas[0]["sub_interests"] == ["x", "y"]
+    assert [a["name"] for a in areas].count("Tax law") == 1
+    assert "Energy law" in [a["name"] for a in areas]
+    assert next(a for a in areas if a["name"] == "Area 0")["weight"] == 0.0
+    assert saved["profile"]["avoid_areas"][:2] == ["a", "b"]
+    assert len(saved["profile"]["avoid_areas"]) == 20
+
+
+def test_weighted_profile_areas_seed_topics_and_avoided_areas_deprioritise(client, project):
+    saved = client.put(f"{API_PREFIX}/profile", json={
+        "research_areas": [
+            {"key": "mobility", "name": "Automobile and mobility law", "weight": 10,
+             "sub_interests": ["autonomous vehicles"]},
+            {"key": "insurance", "name": "Insurance law", "weight": 2,
+             "sub_interests": ["motor insurance"]},
+        ],
+        "avoid_areas": [],
+        "interests": [],
+        "legal_subjects": [],
+        "actor": "Meera Krishnan",
+    })
+    assert saved.status_code == 200, saved.text
+    generated = client.post(f"{API_PREFIX}/projects/{project}/topics/generate",
+                            json={"persist": True, "actor": "Meera Krishnan"})
+    assert generated.status_code == 200, generated.text
+    body = generated.json()
+    assert "profile_fit" in body["rubric_weights"]
+    assert abs(sum(body["rubric_weights"].values()) - 1.0) < 1e-9
+
+    high = next(c for c in body["candidates"]
+                if "autonomous vehicles" in c["working_title"].lower())
+    low = next(c for c in body["candidates"] if "motor insurance" in c["working_title"].lower())
+    assert high["origin"] == low["origin"] == "researcher_profile"
+    assert high["scores"]["profile_fit"]["value"] == 5.0
+    assert low["scores"]["profile_fit"]["value"] == 1.0
+    assert "automobile and mobility law" in high["scores"]["profile_fit"]["inputs"].lower()
+    assert "weight 10/10" in high["scores"]["profile_fit"]["inputs"]
+    assert high["composite"] > low["composite"]
+    for cand in body["candidates"]:
+        assert set(cand["scores"]) == set(body["rubric_weights"])
+
+    avoided = client.put(f"{API_PREFIX}/profile", json={
+        "avoid_areas": ["autonomous vehicles"], "actor": "Meera Krishnan"})
+    assert avoided.status_code == 200, avoided.text
+    assert avoided.json()["profile"]["research_areas"][0]["key"] == "mobility", (
+        "omitting research_areas from a later write must preserve the saved areas")
+    regenerated = client.post(f"{API_PREFIX}/projects/{project}/topics/generate",
+                              json={"persist": True, "actor": "Meera Krishnan"})
+    assert regenerated.status_code == 200, regenerated.text
+    candidates = regenerated.json()["candidates"]
+    penalised = next(c for c in candidates
+                     if "autonomous vehicles" in c["working_title"].lower())
+    assert penalised["scores"]["profile_fit"]["value"] == 0.0
+    assert "deprioritise" in penalised["scores"]["profile_fit"]["inputs"]
+    still_present = next(c for c in candidates if "motor insurance" in c["working_title"].lower())
+    assert still_present["scores"]["profile_fit"]["value"] == 1.0
+
+
+def test_clearing_research_areas_makes_profile_fit_neutral(client, project):
+    cleared = client.put(f"{API_PREFIX}/profile", json={
+        "research_areas": [], "avoid_areas": [], "interests": [], "legal_subjects": [],
+        "actor": "Meera Krishnan",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["profile"]["research_areas"] == []
+    generated = client.post(f"{API_PREFIX}/projects/{project}/topics/generate",
+                            json={"persist": False, "actor": "Meera Krishnan"})
+    assert generated.status_code == 200, generated.text
+    body = generated.json()
+    assert body["signals"]["profile_areas"] == []
+    for cand in body["candidates"]:
+        assert cand["scores"]["profile_fit"]["value"] == 2.5
+        assert "neutral" in cand["scores"]["profile_fit"]["inputs"].lower()
 
 
 def test_flow_runs_overview_reports_the_run_row_and_never_mutates_it(client, project):

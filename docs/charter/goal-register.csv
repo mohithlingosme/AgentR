@@ -1,0 +1,165 @@
+goal_id,title,priority,wp,domain,tasks,status,requirements
+LRAI-AUD-001,Establish the authoritative repository baseline,P0,WP-00,AUD,6,UNKNOWN -- audit required,"REQ-052, REQ-058, REQ-061, REQ-062"
+LRAI-AUD-002,Create the feature disposition register,P0,WP-00,AUD,5,UNKNOWN -- audit required,"REQ-052, REQ-058"
+LRAI-AUD-003,"Reconcile version, rubric and product-document contradictions",P0,WP-00,AUD,5,UNKNOWN -- audit required,"REQ-009, REQ-010, REQ-013, REQ-025, REQ-052"
+LRAI-AUD-004,"Verify complete user journeys, not isolated screens",P0,WP-00,AUD,5,UNKNOWN -- audit required,"REQ-061, REQ-062"
+LRAI-AUD-005,Establish a current test and quality baseline,P0,WP-00,AUD,5,UNKNOWN -- audit required,"REQ-060, REQ-061, REQ-058"
+LRAI-AUD-006,Create the canonical requirements traceability register,P1,WP-00,AUD,5,UNKNOWN -- audit required,REQ-001 through REQ-062
+LRAI-PRD-001,Deliver a law-first autonomous research workbench,P0,WP-00,PRD,5,UNKNOWN -- audit required,"REQ-001, REQ-004, REQ-027, REQ-038"
+LRAI-PRD-002,Preserve local-first single-user operation,P0,WP-00,PRD,5,UNKNOWN -- audit required,"NFR-01, REQ-055"
+LRAI-PRD-003,Make evidence precede material assertions,P0,WP-00,PRD,5,UNKNOWN -- audit required,"REQ-038, REQ-039"
+LRAI-PRD-004,Preserve human accountability for consequential decisions,P0,WP-00,PRD,5,UNKNOWN -- audit required,"REQ-030, REQ-039, REQ-046, REQ-057"
+LRAI-PRD-005,Bound autonomy with least privilege and explicit stop rules,P0,WP-00,PRD,5,UNKNOWN -- audit required,"REQ-030, REQ-055, NFR-07"
+LRAI-PRD-007,Prevent unsupported novelty and originality claims,P0,WP-00,PRD,5,UNKNOWN -- audit required,"REQ-006, REQ-007, REQ-008, REQ-037"
+LRAI-UX-005,Project workspace information architecture reconciliation,P1,WP-00,UX,6,UNKNOWN -- audit required,REQ-062
+LRAI-ENG-001,Preserve and rationalise the modular monolith,P0,WP-00,ENG,6,UNKNOWN -- audit required,"REQ-049, REQ-053"
+LRAI-ENG-002,Canonical API contracts and server-side domain enforcement,P0,WP-00,ENG,6,UNKNOWN -- audit required,"REQ-039, REQ-049, REQ-057, REQ-062"
+LRAI-DB-001,Canonical research domain model and entity reconciliation,P0,WP-00,DB,6,UNKNOWN -- audit required,"REQ-001, REQ-002, REQ-003, REQ-017, REQ-027, REQ-038, REQ-047"
+LRAI-DB-002,"Additive migration, versioning and data preservation",P0,WP-00,DB,6,UNKNOWN -- audit required,REQ-058
+LRAI-DB-004,"Append-only decision, provenance and audit event history",P0,WP-00,DB,6,UNKNOWN -- audit required,"REQ-012, REQ-039, REQ-056, REQ-057, REQ-059"
+LRAI-TST-001,Establish reproducible live baseline and test evidence,P0,WP-00,TST,6,UNKNOWN -- audit required,"REQ-061, REQ-062"
+LRAI-TST-004,"API contract, permission and error-response tests",P0,WP-00,TST,6,UNKNOWN -- audit required,"REQ-039, REQ-050, REQ-057, REQ-062"
+LRAI-TST-005,Database migration and data-preservation tests,P0,WP-00,TST,6,UNKNOWN -- audit required,REQ-058
+LRAI-PRD-006,Make research runs reproducible,P1,WP-01,PRD,5,UNKNOWN -- audit required,"REQ-006, REQ-059, NFR-11"
+LRAI-UX-004,Unified Approvals Centre,P1,WP-01,UX,6,UNKNOWN -- audit required,"REQ-030, REQ-039, REQ-046, REQ-057"
+LRAI-CFG-001,Versioned Research Intelligence Profile settings,P1,WP-01,CFG,6,UNKNOWN -- audit required,REQ-003
+LRAI-CFG-002,Typed Environment Configuration Manager,P1,WP-01,CFG,6,UNKNOWN -- audit required,"REQ-049, REQ-051"
+LRAI-CFG-003,Secret handling and configuration confidentiality,P0,WP-01,CFG,6,UNKNOWN -- audit required,"REQ-050, REQ-051"
+LRAI-CFG-004,Local and hosted model configuration and governance,P1,WP-01,CFG,6,UNKNOWN -- audit required,REQ-055
+LRAI-CFG-005,"Budget, usage limits and paid-spend governance",P0,WP-01,CFG,6,UNKNOWN -- audit required,"REQ-053, REQ-057"
+LRAI-CFG-006,"Storage, retention, backup and local data-path settings",P1,WP-01,CFG,6,UNKNOWN -- audit required,"REQ-018, REQ-058"
+LRAI-ENG-003,Single audited outbound provider gateway,P0,WP-01,ENG,6,UNKNOWN -- audit required,"REQ-053, REQ-054, REQ-055"
+LRAI-ENG-004,"Durable queue execution, lease and idempotency controls",P0,WP-01,ENG,6,UNKNOWN -- audit required,REQ-056
+LRAI-ENG-005,Transactional human approval and successor handoff,P0,WP-01,ENG,6,UNKNOWN -- audit required,"REQ-039, REQ-046, REQ-057"
+LRAI-SEC-001,"SSRF, DNS rebinding and redirect protection",P0,WP-01,SEC,6,UNKNOWN -- audit required,REQ-054
+LRAI-SEC-002,Retrieved-content prompt-injection isolation,P0,WP-01,SEC,6,UNKNOWN -- audit required,REQ-055
+LRAI-SEC-003,Confidentiality and secret/data-transfer controls,P0,WP-01,SEC,6,UNKNOWN -- audit required,"REQ-050, REQ-055"
+LRAI-SEC-004,"Upload, archive and document-processing safety",P0,WP-01,SEC,6,UNKNOWN -- audit required,"REQ-018, REQ-054, REQ-055"
+LRAI-SEC-005,Agent least privilege and tool authorization,P0,WP-01,SEC,6,UNKNOWN -- audit required,"REQ-055, REQ-057"
+LRAI-SEC-006,Human actor and approval authority enforcement,P0,WP-01,SEC,6,UNKNOWN -- audit required,"REQ-039, REQ-046, REQ-057"
+LRAI-OPS-002,Redacted diagnostics and support evidence,P0,WP-01,OPS,6,UNKNOWN -- audit required,"REQ-050, REQ-058, REQ-061"
+LRAI-OPS-003,"Verified backup, restore and recovery",P0,WP-01,OPS,6,UNKNOWN -- audit required,REQ-058
+LRAI-TST-002,Deterministic domain and state-transition tests,P0,WP-01,TST,6,UNKNOWN -- audit required,"REQ-009, REQ-017, REQ-030, REQ-032, REQ-056, REQ-057"
+LRAI-TST-006,"Concurrency, crash-recovery and idempotency tests",P0,WP-01,TST,6,UNKNOWN -- audit required,"REQ-056, REQ-057, NFR-02"
+LRAI-TST-007,"Security, privacy and source-rights test programme",P0,WP-01,TST,6,UNKNOWN -- audit required,"REQ-017, REQ-020, REQ-054, REQ-055"
+LRAI-OPP-001,Create a versioned Research Intelligence Profile,P1,WP-02,OPP,6,UNKNOWN -- audit required,REQ-003
+LRAI-OPP-002,Build autonomous legal research opportunity discovery,P1,WP-02,OPP,6,UNKNOWN -- audit required,"REQ-001, REQ-002"
+LRAI-OPP-003,Complete external opportunity discovery,P1,WP-02,OPP,6,UNKNOWN -- audit required,"REQ-001, REQ-026"
+LRAI-OPP-004,Improve user-initiated research intake,P1,WP-02,OPP,6,UNKNOWN -- audit required,REQ-001
+LRAI-OPP-005,Create one canonical Opportunity Register,P1,WP-02,OPP,5,UNKNOWN -- audit required,"REQ-002, REQ-004"
+LRAI-OPP-006,"Implement conservative normalisation, deduplication and ageing",P1,WP-02,OPP,5,UNKNOWN -- audit required,REQ-002
+LRAI-OPP-007,Record reproducible discovery searches and coverage,P1,WP-02,OPP,5,UNKNOWN -- audit required,"REQ-006, REQ-059"
+LRAI-OPP-008,Generate precise candidate questions and contribution hypotheses,P1,WP-02,OPP,5,UNKNOWN -- audit required,REQ-005
+LRAI-OPP-009,Perform bounded preliminary feasibility,P1,WP-02,OPP,5,UNKNOWN -- audit required,REQ-005
+LRAI-OPP-010,Deliver profile-first one-click discovery,P1,WP-02,OPP,6,UNKNOWN -- audit required,"REQ-001, REQ-003, REQ-015, REQ-062"
+LRAI-UX-002,Opportunity Centre,P1,WP-02,UX,6,UNKNOWN -- audit required,"REQ-001, REQ-002, REQ-004, REQ-026"
+LRAI-ENG-006,Agent role registry and bounded execution contracts,P1,WP-02,ENG,6,UNKNOWN -- audit required,"REQ-011, REQ-012, REQ-039, REQ-055"
+LRAI-ENG-007,Application service and route ownership map,P1,WP-02,ENG,6,UNKNOWN -- audit required,"REQ-049, REQ-053, REQ-062"
+LRAI-TST-003,Service and module integration tests,P1,WP-02,TST,6,UNKNOWN -- audit required,"REQ-001, REQ-017, REQ-027, REQ-038, REQ-045, REQ-047"
+LRAI-SARRE-001,Create source- and version-specific rights profiles,P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-017, REQ-018"
+LRAI-SARRE-002,"Distinguish work identity, source manifestation and access state",P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-018, REQ-019"
+LRAI-SARRE-003,Implement the lawful source-access waterfall,P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-020, REQ-022"
+LRAI-SARRE-004,Create source-access cases and critical evidence blockers,P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-021, REQ-022"
+LRAI-SARRE-005,"Enforce rights before extraction, indexing and text mining",P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-017, REQ-019"
+LRAI-SARRE-006,Control transfer of research material to external models,P1,WP-03,SARRE,5,UNKNOWN -- audit required,REQ-055
+LRAI-SARRE-007,"Apply rights-aware retention, deletion, backup and export",P2,WP-03,SARRE,5,UNKNOWN -- audit required,"REQ-017, REQ-018"
+LRAI-SARRE-008,Support user-authorised upload and manual access workflows,P2,WP-03,SARRE,5,UNKNOWN -- audit required,REQ-022
+LRAI-EVD-001,Create canonical source and provenance records,P1,WP-03,EVD,5,UNKNOWN -- audit required,"REQ-018, REQ-059"
+LRAI-EVD-006,"Build safe, provenance-preserving extraction and indexing",P1,WP-03,EVD,5,UNKNOWN -- audit required,"REQ-018, REQ-019"
+LRAI-UX-006,Literature Library experience,P1,WP-03,UX,6,UNKNOWN -- audit required,"REQ-018, REQ-019, REQ-038"
+LRAI-UX-007,Source Access Centre,P2,WP-03,UX,6,UNKNOWN -- audit required,"REQ-017, REQ-018, REQ-020, REQ-021, REQ-022"
+LRAI-INT-001,Central Research Tool Integration Registry,P1,WP-03,INT,6,UNKNOWN -- audit required,"REQ-052, REQ-053, REQ-059, REQ-061"
+LRAI-INT-002,"Integration status, entitlement and health model",P1,WP-03,INT,6,UNKNOWN -- audit required,"REQ-052, REQ-061"
+LRAI-INT-003,Scholarly metadata and discovery adapters,P1,WP-03,INT,6,UNKNOWN -- audit required,"REQ-006, REQ-007, REQ-018, REQ-059"
+LRAI-INT-004,Zotero authorised local integration,P1,WP-03,INT,6,UNKNOWN -- audit required,"REQ-022, REQ-059"
+LRAI-INT-005,"Sider, Consensus, Elicit, Scite and discovery-tool verification",P2,WP-03,INT,6,UNKNOWN -- audit required,"REQ-052, REQ-059, REQ-061"
+LRAI-INT-006,Commercial legal research database access modes,P2,WP-03,INT,6,UNKNOWN -- audit required,"REQ-017, REQ-020, REQ-022"
+LRAI-DB-003,"Search index, source locators and index invalidation",P1,WP-03,DB,6,UNKNOWN -- audit required,"REQ-018, REQ-038, REQ-059"
+LRAI-SEC-007,"Retention, deletion and derived-data lifecycle",P1,WP-03,SEC,6,UNKNOWN -- audit required,"REQ-017, REQ-018, REQ-021"
+LRAI-TST-008,Provider adapter contract and opt-in live tests,P1,WP-03,TST,6,UNKNOWN -- audit required,"REQ-052, REQ-053, REQ-061"
+LRAI-ROQE-001,Create immutable ROQE assessment snapshots,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-009, REQ-012, REQ-016"
+LRAI-ROQE-002,Enforce G1 researchability and G2 original contribution,P2,WP-04,ROQE,5,UNKNOWN -- audit required,REQ-009
+LRAI-ROQE-003,Build evidence-backed prior-art and gap assessment,P2,WP-04,ROQE,6,UNKNOWN -- audit required,"REQ-006, REQ-007, REQ-008"
+LRAI-ROQE-004,Enforce G4 evidence pathway,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-009, REQ-017, REQ-021"
+LRAI-ROQE-005,Validate G5 methodological suitability,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-009, REQ-033, REQ-034"
+LRAI-ROQE-006,Enforce G6 lawful access and rights,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-017, REQ-020, REQ-021"
+LRAI-ROQE-007,Assess G7 ethics/integrity and G8 execution feasibility,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-009, REQ-034"
+LRAI-ROQE-008,Implement versioned deterministic merit scoring,P2,WP-04,ROQE,6,UNKNOWN -- audit required,"REQ-010, REQ-011, REQ-012"
+LRAI-ROQE-009,Implement separate ECI and ranking sensitivity analysis,P2,WP-04,ROQE,5,UNKNOWN -- audit required,"REQ-013, REQ-014"
+LRAI-ROQE-010,Calibrate ROQE and enforce no-pass behaviour,P2,WP-04,ROQE,6,UNKNOWN -- audit required,"REQ-015, REQ-016, REQ-060"
+LRAI-UX-003,Qualification Centre,P2,WP-04,UX,6,UNKNOWN -- audit required,"REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016"
+LRAI-TST-009,ROQE expert-reviewed calibration benchmark,P2,WP-04,TST,6,UNKNOWN -- audit required,"REQ-009 to REQ-016, REQ-060"
+LRAI-ARCS-001,"Create an approved, versioned Research Charter",P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-027
+LRAI-ARCS-002,Implement ResearchIteration and outcome records,P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-028
+LRAI-ARCS-003,Govern minor within-charter refinements,P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-029
+LRAI-ARCS-004,Require approval for material research changes,P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-030
+LRAI-ARCS-005,Track stale outputs and dependency impact,P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-031
+LRAI-ARCS-006,Implement evidence sufficiency and stopping rules,P2,WP-05,ARCS,5,UNKNOWN -- audit required,REQ-032
+LRAI-ARCS-007,Separate research lifecycle and execution queue states,P2,WP-05,ARCS,5,UNKNOWN -- audit required,"REQ-028, REQ-032, REQ-056"
+LRAI-ARCS-008,Integrate adaptive control with durable workflow handlers,P2,WP-05,ARCS,5,UNKNOWN -- audit required,"REQ-027, REQ-028, REQ-032"
+LRAI-UX-008,Legal Authority Explorer and Research Cycle Console,P2,WP-05,UX,6,UNKNOWN -- audit required,"REQ-028, REQ-030, REQ-031, REQ-035, REQ-036, REQ-037"
+LRAI-INT-007,Official legal-source provider coverage,P2,WP-05,INT,6,UNKNOWN -- audit required,"REQ-035, REQ-036, REQ-037, REQ-059"
+LRAI-TST-010,Legal authority and citation-quality benchmark,P2,WP-05,TST,6,UNKNOWN -- audit required,"REQ-035, REQ-036, REQ-037, REQ-038, REQ-060"
+LRAI-MTH-001,Create method registry and question-to-method mapping,P2,WP-06,MTH,5,UNKNOWN -- audit required,REQ-033
+LRAI-MTH-002,Support composable methodology plans,P2,WP-06,MTH,5,UNKNOWN -- audit required,REQ-033
+LRAI-MTH-003,Operationalise doctrinal legal research,P2,WP-06,MTH,5,UNKNOWN -- audit required,"REQ-035, REQ-036, REQ-037"
+LRAI-MTH-004,Operationalise comparative legal research,P2,WP-06,MTH,5,UNKNOWN -- audit required,REQ-033
+LRAI-MTH-005,Govern empirical and socio-legal research,P2,WP-06,MTH,5,UNKNOWN -- audit required,REQ-034
+LRAI-MTH-006,"Support historical, theoretical and quantitative designs",P2,WP-06,MTH,5,UNKNOWN -- audit required,"REQ-033, REQ-034"
+LRAI-LEG-001,Enforce legal source hierarchy and authority classification,P2,WP-06,LEG,5,UNKNOWN -- audit required,"REQ-035, REQ-036"
+LRAI-LEG-002,Implement date-aware statutory and regulatory snapshots,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-035
+LRAI-LEG-003,Track provision-level amendments and commencement,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-035
+LRAI-LEG-004,Create structured case records and judgment locators,P2,WP-06,LEG,5,UNKNOWN -- audit required,"REQ-036, REQ-038"
+LRAI-LEG-005,Track case treatment and subsequent history,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-036
+LRAI-LEG-006,Represent court hierarchy and disputed interpretations,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-036
+LRAI-LEG-007,Generate mandatory contrary-authority reports,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-037
+LRAI-LEG-008,Build jurisdiction-aware legal-source acquisition and coverage reporting,P2,WP-06,LEG,5,UNKNOWN -- audit required,"REQ-035, REQ-052, REQ-053"
+LRAI-LEG-009,Maintain human verification of legal authorities and propositions,P2,WP-06,LEG,5,UNKNOWN -- audit required,REQ-039
+LRAI-EVD-002,Represent atomic claims and evidence relationships,P1,WP-06,EVD,5,UNKNOWN -- audit required,REQ-038
+LRAI-EVD-003,Preserve exact source locators through the pipeline,P1,WP-06,EVD,5,UNKNOWN -- audit required,REQ-038
+LRAI-EVD-004,"Model corroboration, contradiction and source independence",P1,WP-06,EVD,5,UNKNOWN -- audit required,"REQ-007, REQ-037"
+LRAI-EVD-005,Persist citation identifier verification separately from human review,P1,WP-06,EVD,5,UNKNOWN -- audit required,"REQ-039, REQ-052"
+LRAI-EVD-007,Maintain claim-to-section-to-output traceability,P1,WP-06,EVD,5,UNKNOWN -- audit required,"REQ-038, REQ-031"
+LRAI-UX-001,Research Command Centre and autonomous start,P1,WP-06,UX,6,UNKNOWN -- audit required,"REQ-001, REQ-003, REQ-015, REQ-062"
+LRAI-TST-013,"Browser, responsive and accessibility verification",P1,WP-06,TST,6,UNKNOWN -- audit required,"REQ-062, NFR-08, NFR-09"
+LRAI-JRN-001,Implement three-stage journal intelligence,P2,WP-07,JRN,5,UNKNOWN -- audit required,"REQ-023, REQ-040"
+LRAI-JRN-002,Separate venue credibility from manuscript suitability,P2,WP-07,JRN,5,UNKNOWN -- audit required,"REQ-024, REQ-025"
+LRAI-JRN-003,Validate and reuse the existing eight-factor fit scorer,P2,WP-07,JRN,5,UNKNOWN -- audit required,REQ-025
+LRAI-JRN-004,Capture versioned venue requirements and AI policies,P2,WP-07,JRN,5,UNKNOWN -- audit required,"REQ-023, REQ-041"
+LRAI-JRN-005,Complete CFP management UI and lifecycle,P2,WP-07,JRN,5,UNKNOWN -- audit required,REQ-026
+LRAI-JRN-006,Generate venue-specific derivatives from a frozen master,P2,WP-07,JRN,5,UNKNOWN -- audit required,"REQ-040, REQ-041"
+LRAI-JRN-007,Govern fees and external publication actions,P2,WP-07,JRN,5,UNKNOWN -- audit required,REQ-046
+LRAI-MAN-001,Maintain an immutable journal-neutral master manuscript,P2,WP-07,MAN,5,UNKNOWN -- audit required,REQ-040
+LRAI-MAN-002,Build evidence-constrained section drafting,P2,WP-07,MAN,5,UNKNOWN -- audit required,"REQ-038, REQ-043"
+LRAI-MAN-003,"Preserve citation, pinpoint and native Word footnote semantics",P2,WP-07,MAN,5,UNKNOWN -- audit required,REQ-042
+LRAI-MAN-004,Implement the ten-pass manuscript review matrix,P2,WP-07,MAN,5,UNKNOWN -- audit required,"REQ-043, REQ-044"
+LRAI-MAN-005,Enforce manuscript readiness and final human approval,P2,WP-07,MAN,5,UNKNOWN -- audit required,"REQ-044, REQ-046"
+LRAI-MAN-006,Build reviewer-comment import and revision-response workflows,P2,WP-07,MAN,5,UNKNOWN -- audit required,REQ-043
+LRAI-MAN-007,Complete the 16-artifact publication package manifest,P2,WP-07,MAN,5,UNKNOWN -- audit required,REQ-045
+LRAI-MAN-008,Resolve export formats and PDF distribution licensing,P2,WP-07,MAN,5,UNKNOWN -- audit required,"REQ-042, REQ-045"
+LRAI-MAN-009,"Protect manuscript confidentiality, authorship and AI disclosure",P2,WP-07,MAN,5,UNKNOWN -- audit required,"REQ-046, REQ-055"
+LRAI-UX-009,Manuscript Studio experience,P2,WP-07,UX,6,UNKNOWN -- audit required,"REQ-038, REQ-039, REQ-040, REQ-041, REQ-042, REQ-043, REQ-044"
+LRAI-SEC-008,"Copyright, quotation and derivative-output controls",P1,WP-07,SEC,6,UNKNOWN -- audit required,"REQ-017, REQ-045"
+LRAI-TST-011,"Manuscript rendering, footnote and package QA",P2,WP-07,TST,6,UNKNOWN -- audit required,"REQ-040, REQ-041, REQ-042, REQ-045"
+LRAI-OPP-011,Add opt-in opportunity monitoring and reassessment,P2,WP-08,OPP,5,UNKNOWN -- audit required,REQ-059
+LRAI-POR-001,Create a verified research and professional portfolio,P2,WP-08,POR,5,UNKNOWN -- audit required,REQ-047
+LRAI-POR-002,"Track DOI, publication metadata and version of record",P2,WP-08,POR,5,UNKNOWN -- audit required,REQ-047
+LRAI-POR-003,Record citation and impact metrics with provenance,P2,WP-08,POR,5,UNKNOWN -- audit required,REQ-047
+LRAI-POR-004,"Separate actual, confirmed, pending, estimated and hypothetical value",P2,WP-08,POR,5,UNKNOWN -- audit required,REQ-048
+LRAI-POR-005,"Track grants, fellowships, consultancy and research roles",P2,WP-08,POR,5,UNKNOWN -- audit required,"REQ-047, REQ-048"
+LRAI-UX-010,"Publication, CFP and portfolio experience",P2,WP-08,UX,6,UNKNOWN -- audit required,"REQ-023, REQ-024, REQ-025, REQ-026, REQ-045, REQ-047, REQ-048"
+LRAI-DB-005,Rights-aware project import/export and portability,P1,WP-08,DB,6,UNKNOWN -- audit required,"REQ-018, REQ-045, REQ-058"
+LRAI-PRD-008,Define honest product and manuscript readiness,P0,WP-09,PRD,5,UNKNOWN -- audit required,"REQ-044, REQ-062"
+LRAI-OPS-001,Operations Command Centre and health observability,P1,WP-09,OPS,6,UNKNOWN -- audit required,"REQ-056, REQ-058, REQ-061, REQ-062"
+LRAI-OPS-004,"Windows installer, launcher and application packaging",P1,WP-09,OPS,6,UNKNOWN -- audit required,REQ-058
+LRAI-OPS-005,"Performance, resource and cost observability",P1,WP-09,OPS,6,UNKNOWN -- audit required,"NFR-02, NFR-06, NFR-07"
+LRAI-OPS-006,Global kill switches and graceful shutdown,P1,WP-09,OPS,6,UNKNOWN -- audit required,"REQ-055, REQ-056, REQ-057"
+LRAI-OPS-007,"Runbooks, operator documentation and reproducible diagnostics",P1,WP-09,OPS,6,UNKNOWN -- audit required,"REQ-061, REQ-062"
+LRAI-TST-012,Real-source end-to-end research scenarios,P2,WP-09,TST,6,UNKNOWN -- audit required,"REQ-001 to REQ-022, REQ-027 to REQ-045, REQ-061"
+LRAI-TST-014,Continuous integration and regression protection,P0,WP-09,TST,6,UNKNOWN -- audit required,"REQ-060, REQ-061, REQ-062"
+LRAI-REL-001,Five final product release acceptance gates,P0,WP-09,REL,6,UNKNOWN -- audit required,"REQ-060, REQ-061, REQ-062"
+LRAI-REL-002,Permanent end-to-end release journeys,P0,WP-09,REL,6,UNKNOWN -- audit required,"REQ-001, REQ-015, REQ-020, REQ-027, REQ-030, REQ-061"
+LRAI-REL-003,"Installation, upgrade, rollback and recovery acceptance",P1,WP-09,REL,6,UNKNOWN -- audit required,REQ-058
+LRAI-REL-004,Non-functional objectives and supported operating envelope,P1,WP-09,REL,6,UNKNOWN -- audit required,NFR-01 to NFR-12
+LRAI-REL-005,"Complete user, developer and operator documentation",P1,WP-09,REL,6,UNKNOWN -- audit required,"REQ-061, REQ-062"
+LRAI-REL-006,Final readiness verdict and release evidence dossier,P0,WP-09,REL,6,UNKNOWN -- audit required,"REQ-060, REQ-061, REQ-062"

@@ -160,7 +160,12 @@ def manuscript_document(session: Session, project_id: int,
     out += [f"_{stat['entries']} bibliographic entries; {stat['unverified']} not yet verified "
             "by a person; "
             f"{stat['with_gaps']} carry bracketed placeholders where metadata is missing._"]
-    return "\n".join(out), plan, stat
+    text = "\n".join(out)
+    from legalresearch.source_access import lifecycle as rights_lifecycle
+
+    rights_lifecycle.assert_text_action(
+        session, project_id, text, "export_document", context="manuscript export")
+    return text, plan, stat
 
 
 def export_bundle(session: Session, project_id: int, out_dir: str | Path, *,

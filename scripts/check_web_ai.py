@@ -36,6 +36,10 @@ for _stream in (sys.stdout, sys.stderr):
 
 from legalresearch.config import Settings  # noqa: E402
 from legalresearch.llm.gateway import LLMGateway  # noqa: E402
+from legalresearch.providers.http import (  # noqa: E402
+    UnsafeURLError,
+    validate_outbound_url,
+)
 
 OK, FAIL, INFO = "[ ok ]", "[FAIL]", "      "
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
@@ -94,6 +98,14 @@ def main() -> int:
             "no-cost key, or verify a paid endpoint inside the app")
 
     gateway = LLMGateway(None, None, cfg)
+
+    try:
+        # A public-looking name can answer with a LAN or metadata address, and the gateway refuses
+        # that call. Asking here means the report says "the endpoint is outside the policy" instead of
+        # describing a prompt the operator never sent as a network failure.
+        validate_outbound_url(cfg.openai_compatible_base_url)
+    except UnsafeURLError as exc:
+        return _refuse(rep, f"{cfg.openai_compatible_base_url} is outside the outbound policy: {exc}")
 
     def finish(code: int) -> int:
         if cfg.openai_compatible_api_key and cfg.openai_compatible_api_key in rep.text():

@@ -135,13 +135,33 @@ def build_fields(session: Session, project: models.ResearchProject,
         question_basis,
         reason="no research question has been recorded or promoted from a topic candidate")
 
+    # The researcher's own purposes, stated in the profile and quoted here as what they said rather
+    # than as what the corpus supports. A project objective and a career objective are different
+    # claims, so they are listed apart instead of merged into one undifferentiated set.
+    from legalresearch.services.profile import OBJECTIVE_KINDS
+
+    profile_objectives = signals.get("profile_objectives") or {}
+    objective_bits = list(objective_lines)
+    objective_basis = (question_basis[:6]
+                       + (["thesis_statement"] if _text(project.thesis_statement) else []))
+    for kind, label in OBJECTIVE_KINDS:
+        stated = profile_objectives.get(kind)
+        if not isinstance(stated, dict):
+            continue
+        note = " ".join(str(stated.get("note") or "").split())[:200]
+        priority = float(stated.get("priority") or 0.0)
+        objective_bits.append(
+            f"Researcher's stated purpose — {label} (priority {priority:g}/10)"
+            + (f": {note}" if note else ""))
+        objective_basis.append(f"profile:objective:{kind}")
+
     fields["objectives"] = _field(
-        _bullets(objective_lines
+        _bullets(objective_bits
                  + (["Establish which recorded instrument governs each proposition relied on"]
                     if signals["authority_count"] else [])
                  + (["Test the working hypothesis against the collected corpus"]
                     if _text(project.thesis_statement) else [])),
-        question_basis[:6] + (["thesis_statement"] if _text(project.thesis_statement) else []),
+        objective_basis,
         reason="objectives follow from the research questions; none are recorded yet")
 
     fields["hypothesis"] = _field(
@@ -150,23 +170,77 @@ def build_fields(session: Session, project: models.ResearchProject,
         ["project.thesis_statement", f"thesis_state={project.thesis_state}"],
         reason="no thesis statement on file; a protocol should not invent one")
 
+    # The profile's own split, read before the scope so the same statements feed both the exclusions
+    # and the jurisdiction list. The flat `jurisdictions` field is the union the write path computes,
+    # so it is only quoted when the researcher never filled the split.
+    profile_primary = list(signals.get("profile_primary_jurisdictions") or [])
+    profile_comparators = list(signals.get("profile_comparator_jurisdictions") or [])
+
     scope_bits = [f"Primary jurisdiction: {project.jurisdiction}"]
     if signals["comparators"]:
         scope_bits.append(f"Comparators: {', '.join(signals['comparators'])}")
+    if profile_primary:
+        scope_bits.append("Researcher's stated primary jurisdictions: "
+                          + ", ".join(profile_primary))
+    if profile_comparators:
+        scope_bits.append("Researcher's stated comparator jurisdictions: "
+                          + ", ".join(profile_comparators))
+    if not (profile_primary or profile_comparators) and signals.get("profile_jurisdictions"):
+        scope_bits.append("Researcher profile jurisdictions on record: "
+                          + ", ".join(signals["profile_jurisdictions"]))
     if project.cut_off_date:
         scope_bits.append(f"Material collected up to {project.cut_off_date.isoformat()}")
     scope_bits.append("Excluded: any source whose full text this platform could not reach, and any "
                       "conclusion that rests on a claim still marked unverified")
-    fields["scope_and_exclusions"] = _field(_bullets(scope_bits),
-                                            ["project.jurisdiction", "project.comparator_jurisdictions",
-                                             "project.cut_off_date"])
+    scope_basis = ["project.jurisdiction", "project.comparator_jurisdictions",
+                   "project.cut_off_date"]
+    if profile_primary:
+        scope_basis.append("profile:primary_jurisdictions")
+    if profile_comparators:
+        scope_basis.append("profile:comparator_jurisdictions")
+    if signals.get("profile_jurisdictions"):
+        scope_basis.append("profile:jurisdictions")
+    fields["scope_and_exclusions"] = _field(_bullets(scope_bits), scope_basis)
 
-    fields["jurisdictions_and_comparators"] = _field(
-        _bullets([f"{project.jurisdiction} (primary)"]
-                 + [f"{c} (comparator)" for c in signals["comparators"]]),
-        ["project.jurisdiction"] + [f"comparator:{c}" for c in signals["comparators"]])
+    juris_lines = [f"{project.jurisdiction} (primary)"] + [
+        f"{c} (comparator)" for c in signals["comparators"]]
+    juris_basis = ["project.jurisdiction"] + [f"comparator:{c}" for c in signals["comparators"]]
+    if profile_primary:
+        juris_lines.append("Researcher's stated primary jurisdictions (starting scope, not a "
+                           "restriction): " + ", ".join(profile_primary))
+        juris_basis.append("profile:primary_jurisdictions")
+    if profile_comparators:
+        juris_lines.append("Researcher's stated comparator jurisdictions: "
+                           + ", ".join(profile_comparators))
+        juris_basis.append("profile:comparator_jurisdictions")
+    if not (profile_primary or profile_comparators) and signals.get("profile_jurisdictions"):
+        juris_lines.append("Researcher profile jurisdictions (starting scope, not a restriction): "
+                           + ", ".join(signals["profile_jurisdictions"]))
+        juris_basis.append("profile:jurisdictions")
+    fields["jurisdictions_and_comparators"] = _field(_bullets(juris_lines), juris_basis)
 
     method_bits = []
+    if signals.get("profile_methodologies"):
+        method_bits.append("Researcher's stated methodologies: "
+                           + ", ".join(signals["profile_methodologies"]))
+    profile_languages = list(signals.get("profile_languages") or [])
+    profile_skills = list(signals.get("profile_skills") or [])
+    if profile_languages:
+        # Named against the screen rather than left as a biography line: the default screen drops
+        # non-English records, so a stated language changes what a plan may honestly propose.
+        method_bits.append("Languages the researcher reads sources in: "
+                           + ", ".join(profile_languages)
+                           + " (the default screen excludes non-English records; widen it for a "
+                             "project that needs another language)")
+    if profile_skills:
+        method_bits.append("Skills the researcher says they can apply: "
+                           + ", ".join(profile_skills))
+    if signals.get("profile_technology_interests"):
+        method_bits.append("Technology interests recorded in the profile: "
+                           + ", ".join(signals["profile_technology_interests"][:6]))
+    if signals.get("profile_financial_interests"):
+        method_bits.append("Financial/regulatory interests recorded in the profile: "
+                           + ", ".join(signals["profile_financial_interests"][:6]))
     if signals["source_count"]:
         method_bits.append(f"Doctrinal and qualitative analysis over {signals['source_count']} "
                            f"collected records ({signals['by_kind'].get('SCHOLARLY_PUBLICATION', 0)} "
@@ -186,9 +260,16 @@ def build_fields(session: Session, project: models.ResearchProject,
     if signals["comparators"]:
         method_bits.append("Functionalist comparison: same problem, different instrument, in "
                            + " and ".join(signals["comparators"]))
+    method_basis = [f"library:{project.code}"] + [t for t in themes[:4]]
+    if signals.get("profile_methodologies"):
+        method_basis.append("profile:methodologies")
+    if profile_languages:
+        method_basis.append("profile:languages")
+    if profile_skills:
+        method_basis.append("profile:skills")
     fields["methodology"] = _field(
         _bullets(method_bits),
-        [f"library:{project.code}"] + [t for t in themes[:4]],
+        method_basis,
         reason="no records yet, so no method can be described beyond what a researcher would add")
 
     provider_lines = [f"- {p.get('label', p.get('id', '?'))}: "
@@ -256,9 +337,47 @@ def build_fields(session: Session, project: models.ResearchProject,
             tally[st.stage.value] = tally.get(st.stage.value, 0) + 1
         stage_lines = [f"{i}. {stage} ({n} step(s))"
                        for i, (stage, n) in enumerate(tally.items(), start=1)]
+    feasibility_lines: list[str] = []
+    timeline_basis = [f"workflow:{project.current_stage or ''}"]
+    hours = float(signals.get("profile_weekly_hours") or 0.0)
+    profile_budget = float(signals.get("profile_budget_inr") or 0.0)
+    if hours > 0:
+        feasibility_lines.append(
+            f"Feasibility input (researcher profile): {hours:g} hours/week stated as available; "
+            "the stage plan above is not automatically compressed or stretched to fit it")
+        timeline_basis.append("profile:weekly_hours")
+    if profile_budget > 0:
+        feasibility_lines.append(
+            f"Feasibility input (researcher profile): budget ceiling INR {profile_budget:g} per "
+            f"paper; project envelope {project.currency} {project.budget_max_inr:g}. Venue "
+            "matching treats the lower of the two as the effective ceiling")
+        timeline_basis.append("profile:budget_inr")
+    profile_database = list(signals.get("profile_database_access") or [])
+    profile_hardware = list(signals.get("profile_hardware_constraints") or [])
+    profile_models = list(signals.get("profile_model_constraints") or [])
+    if profile_database:
+        feasibility_lines.append(
+            "Feasibility input (researcher profile): database access on record — "
+            + ", ".join(profile_database) + ". A source plan that depends on a subscription not "
+            "listed here is a gap to resolve, not something to assume")
+        timeline_basis.append("profile:database_access")
+    if profile_hardware:
+        feasibility_lines.append(
+            "Feasibility input (researcher profile): equipment stated as available — "
+            + ", ".join(profile_hardware) + ". Corpus-scale computation is bounded by this, not by "
+            "what a method section could claim")
+        timeline_basis.append("profile:hardware_constraints")
+    if profile_models:
+        feasibility_lines.append(
+            "Feasibility input (researcher profile): model constraints the researcher set — "
+            + ", ".join(profile_models) + ". Confidential text leaves the machine only through an "
+            "approved upload gate")
+        timeline_basis.append("profile:model_constraints")
+    if feasibility_lines:
+        stage_lines = stage_lines + feasibility_lines
     fields["timeline_and_stages"] = _field(
         _bullets(stage_lines or ["no workflow definition could be read"]),
-        [f"workflow:{project.current_stage or ''}"],
+        timeline_basis,
         reason="" if stage_lines else "the workflow definition is unreadable")
 
     risk_lines = _bullets([

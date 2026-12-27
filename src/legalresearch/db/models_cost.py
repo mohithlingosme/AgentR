@@ -104,6 +104,7 @@ class CostEntry(Base, TimestampMixin):
         ForeignKey("api_usage.id", ondelete="SET NULL")
     )
     task_id: Mapped[int | None] = mapped_column(ForeignKey("research_tasks.id", ondelete="SET NULL"))
+    run_queue_id: Mapped[int | None] = mapped_column(Integer, index=True)
     settled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     supersedes_entry_id: Mapped[int | None] = mapped_column(
         ForeignKey("cost_ledger.id", ondelete="SET NULL")

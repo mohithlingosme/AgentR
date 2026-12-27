@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LexResearch AI — Investor Product Pack</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 15mm; }
+  :root {
+    --ink: #14212e;
+    --ink-soft: #40505f;
+    --paper: #ffffff;
+    --parchment: #f6f2ea;
+    --rule: #d8d0c2;
+    --brass: #8a6a2f;
+    --teal: #1f6f6a;
+    --stop: #a13d2d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: var(--paper);
+    font: 10.5pt/1.55 "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, .display { font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; }
+  h1 { font-size: 30pt; line-height: 1.1; margin: 0 0 6mm; letter-spacing: -0.4pt; }
+  h2 { font-size: 17pt; margin: 0 0 3mm; letter-spacing: -0.2pt; }
+  h3 { font-size: 11.5pt; margin: 5mm 0 1.5mm; color: var(--brass); letter-spacing: 0.2pt; }
+  p { margin: 0 0 3mm; }
+  .eyebrow {
+    font: 8pt/1.3 "Segoe UI", sans-serif; text-transform: uppercase;
+    letter-spacing: 1.6pt; color: var(--brass); margin-bottom: 2mm;
+  }
+  .lede { font-size: 12pt; color: var(--ink-soft); }
+  section { page-break-before: always; }
+  .cover { page-break-before: avoid; min-height: 245mm; display: flex; flex-direction: column; }
+  .rule { height: 2px; background: var(--ink); margin: 6mm 0; }
+  .rule.thin { height: 1px; background: var(--rule); }
+  .badge {
+    display: inline-block; font-size: 8pt; letter-spacing: 1pt; text-transform: uppercase;
+    border: 1px solid var(--rule); border-radius: 3px; padding: 1.5mm 2.5mm; color: var(--ink-soft);
+    background: var(--parchment);
+  }
+  .badge.teal { border-color: #b9d6d3; background: #eef6f5; color: var(--teal); }
+  .badge.stop { border-color: #e2c4bd; background: #fbeeeb; color: var(--stop); }
+  .grid2 { display: flex; gap: 7mm; }
+  .grid2 > * { flex: 1; }
+  .cards { display: flex; gap: 4mm; margin: 4mm 0; }
+  .card {
+    flex: 1; border: 1px solid var(--rule); border-radius: 4px; padding: 3.5mm 4mm;
+    background: var(--parchment);
+  }
+  .card .n { font: 16pt/1.1 Georgia, serif; color: var(--ink); }
+  .card .l { font-size: 8.5pt; color: var(--ink-soft); letter-spacing: 0.3pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 3mm 0; }
+  th { text-align: left; font-size: 8pt; text-transform: uppercase; letter-spacing: 1pt;
+       color: var(--brass); border-bottom: 1.5px solid var(--ink); padding: 1.5mm 2mm; }
+  td { border-bottom: 1px solid var(--rule); padding: 1.8mm 2mm; vertical-align: top; }
+  td.no { color: var(--stop); }
+  td.yes { color: var(--teal); }
+  figure { margin: 4mm 0 0; page-break-inside: avoid; }
+  figure img {
+    width: 100%; border: 1px solid #cfc7b8; border-radius: 4px;
+    box-shadow: 0 1.5mm 4mm rgba(20,33,46,0.13);
+  }
+  figcaption { font-size: 8.5pt; color: var(--ink-soft); margin-top: 1.5mm; }
+  ul { margin: 0 0 3mm; padding-left: 5mm; }
+  li { margin-bottom: 1.4mm; }
+  .flow { display: flex; flex-wrap: wrap; gap: 2mm; margin: 3mm 0 4mm; }
+  .phase {
+    flex: 1 1 20%; border: 1px solid var(--rule); border-left: 3px solid var(--brass);
+    border-radius: 3px; padding: 2.5mm 3mm; background: #fff;
+  }
+  .phase b { display: block; font-size: 9.5pt; }
+  .phase span { font-size: 8pt; color: var(--ink-soft); }
+  .stack { border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; margin: 3mm 0; }
+  .layer { padding: 2.5mm 4mm; border-bottom: 1px solid var(--rule); background: #fff; }
+  .layer:nth-child(odd) { background: var(--parchment); }
+  .layer b { font-size: 10pt; }
+  .layer span { display: block; font-size: 8.5pt; color: var(--ink-soft); }
+  .foot { margin-top: auto; padding-top: 6mm; font-size: 8.5pt; color: var(--ink-soft); }
+  .mono { font-family: Consolas, "Courier New", monospace; font-size: 9pt; }
+  .pull {
+    border-left: 3px solid var(--brass); padding: 2mm 0 2mm 4mm; margin: 4mm 0;
+    font-family: Georgia, serif; font-size: 11.5pt; color: var(--ink);
+  }
+  .twocol { column-count: 2; column-gap: 8mm; }
+  .tag { font-size: 8pt; color: var(--ink-soft); }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ COVER -->
+<section class="cover">
+  <div class="eyebrow">Investor product pack &middot; 24 December 2026</div>
+  <h1>LexResearch AI</h1>
+  <p class="lede">A local-first legal research and publication platform for Indian scholarship.
+  It finds the literature, keeps every claim tied to the evidence behind it, drafts and checks the
+  manuscript, shortlists venues, counts every rupee spent &mdash; and structurally cannot submit a
+  paper, pay a fee, verify a fact as a machine, or issue an originality certificate.</p>
+  <div class="rule"></div>
+  <div class="cards">
+    <div class="card"><div class="n">47</div><div class="l">workflow steps across 16 research stages</div></div>
+    <div class="card"><div class="n">7</div><div class="l">human gates a machine cannot answer</div></div>
+    <div class="card"><div class="n">21</div><div class="l">free / local source adapters</div></div>
+    <div class="card"><div class="n">12</div><div class="l">AI agent roles, least-privilege</div></div>
+  </div>
+  <p>Version 1.3.0 &middot; Python 3.11 + React 19 &middot; Windows 11 desktop &amp; single-origin web app
+  &middot; one SQLite file, no cloud dependency</p>
+  <div class="rule thin"></div>
+  <h3>What this pack is, and what it is not</h3>
+  <p>Every number and screen here was measured or captured on 24 December 2026 from the code in this
+  repository, running against a copy of a real working database. The screenshots are the product, not
+  mockups.</p>
+  <p><b>This pack contains no market size, revenue projection, customer count or funding ask.</b>
+  Those figures do not exist yet and would be invented. What is claimed here is the state of the
+  software, the guarantees it enforces, and what remains open &mdash; including the honest shortfall
+  against its own engineering charter, set out in <b>section 09</b>.</p>
+  <div class="foot">
+    Prepared from the repository's own release evidence: <span class="mono">docs/release/</span>
+    (21 documents), <span class="mono">docs/charter/</span> (164 goal cards, traceability) and live
+    measurements from <span class="mono">create_app().openapi()</span>, the ORM metadata, the
+    workflow registry and the offline test suites.
+  </div>
+</section>
+
+<!-- ============================================================ 1. PROBLEM -->
+<section>
+  <div class="eyebrow">01 &middot; The problem</div>
+  <h2>Legal scholarship is an evidence problem wearing a writing problem</h2>
+  <p>A researcher producing one publishable paper on a live regulatory question &mdash; say, liability
+  for autonomous AI agents in India's digital lending sector &mdash; must run a literature search, screen
+  and de-duplicate records, pull statutes and case law, check whether each authority is still in force,
+  find the gap the literature cannot carry, build an argument where every proposition traces to a
+  quotable source, keep the manuscript versioned, choose a venue on verifiable grounds, and assemble a
+  submission package. That is weeks of undifferentiated clerical work around a few days of actual
+  thinking.</p>
+  <p>General-purpose AI assistants compress the clerical part and make the evidence part worse. They
+  generate plausible citations that do not exist, they cannot tell a repealed provision from a live one,
+  they have no record of what a human decided versus what a model guessed, and their output is
+  indistinguishable from their hallucination. For legal work, that is not a rough edge; it is the end of
+  the product's usefulness.</p>
+  <div class="pull">LexResearch AI takes the opposite bet: the model is allowed to draft, summarise and
+  flag &mdash; and is not allowed to decide. Every claim carries the source, the locator and the verification
+  state that a named human gave it.</div>
+  <h3>Who uses it</h3>
+  <ul>
+    <li><b>Academic lawyers and doctoral researchers</b> who need an auditable path from a reading list
+    to a submission-ready manuscript.</li>
+    <li><b>Small research teams and policy units</b> that cannot put confidential drafts or unpublished
+    text through a third-party cloud service.</li>
+    <li><b>Practitioners publishing on regulatory change</b>, where "as of when" and "which jurisdiction"
+    decide whether an argument is defensible.</li>
+  </ul>
+  <h3>Why it is built this way</h3>
+  <div class="cards">
+    <div class="card"><b>Local by default</b><div class="l">One SQLite file on the researcher's machine. Unpublished manuscript text does not leave it without an explicit act.</div></div>
+    <div class="card"><b>Free sources only</b><div class="l">Every one of the 21 adapters is cost-classed FREE, FREE_KEY_REQUIRED or LOCAL. There is no paid-by-default path.</div></div>
+    <div class="card"><b>Human decisions stay human</b><div class="l">14 named gate types; 7 sit inside the automated run. A machine-shaped actor is refused with 403.</div></div>
+  </div>
+</section>
+
+<!-- ============================================================ 2. ONE SCREEN -->
+<section>
+  <div class="eyebrow">02 &middot; The product, first screen</div>
+  <h2>The workbench tells you what it cannot do before it tells you what it did</h2>
+  <p>The header is the product's contract with the operator, rendered from live backend state rather than
+  written into a page: backend up, database readable, local model <i>not tested</i>, providers
+  <span class="mono">0/21 on</span>, offline <b>on</b>, paid APIs <b>blocked</b>, gates waiting
+  <span class="mono">5</span>, API key <i>not needed</i>. Nothing in that strip is a marketing claim; each
+  chip is read from the running configuration.</p>
+  <figure>
+    <img src="screenshots/01-dashboard.png" alt="LexResearch AI research dashboard">
+    <figcaption><b>Dashboard / command centre.</b> "Every figure on this page is read from the SQLite
+    database on this machine &mdash; provenance and budget are the backend's numbers, not the page's." The
+    single primary action is <i>Start a research paper</i>: describe the paper once and the backend opens a
+    durable run that stops at the first decision that belongs to a person.</figcaption>
+  </figure>
+  <div class="rule thin"></div>
+  <h3>What an operator sees as value</h3>
+  <ul>
+    <li><b>One button, not a wizard.</b> 47 pipeline steps run in phases; the flow suspends at a human
+    gate and resumes when that gate is decided.</li>
+    <li><b>Money is visible and capped.</b> Spend is counted in INR against a per-project ceiling
+    (&#8377;0 of &#8377;400 across two projects in this state) and paid calls are refused while the paid
+    switch is off.</li>
+    <li><b>Nothing is silently substituted.</b> If the configured local model is unusable, the step records
+    that instead of quietly calling a different model &mdash; and says so on the face of the output.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 3. JOURNEY -->
+<section>
+  <div class="eyebrow">03 &middot; The journey</div>
+  <h2>Topic to submission package, in seven phases</h2>
+  <div class="flow">
+    <div class="phase"><b>1 &middot; Choose the topic</b><span>candidate topics scored from recorded signals; a human promotes one</span></div>
+    <div class="phase"><b>2 &middot; Approve the protocol</b><span>the fifteen-field research plan, versioned, accepted with human provenance</span></div>
+    <div class="phase"><b>3 &middot; Approve the target</b><span>free-register venue candidates listed; a person chooses</span></div>
+    <div class="phase"><b>4 &middot; Research</b><span>collect, screen, check, synthesise &mdash; 30 steps, stopping at each gate</span></div>
+    <div class="phase"><b>5 &middot; Review the evidence</b><span>claims, support, locators and gaps put in front of a named human</span></div>
+    <div class="phase"><b>6 &middot; Draft &amp; review</b><span>manuscript assembly, integrity checks, simulated peer review stored as machine-derived</span></div>
+    <div class="phase"><b>7 &middot; Publication package</b><span>16-artifact bundle, venue adaptations, footnote maps &mdash; submission stays outside the product</span></div>
+  </div>
+  <figure>
+    <img src="screenshots/20-project-overview.png" alt="Project overview with stage strip and guided flow">
+    <figcaption><b>A real project, mid-flight.</b> Stage 15 of 16 (journal discovery); 432 recorded sources;
+    5 gates waiting with the note "nothing here can be approved by a machine"; readiness shown as
+    <i>0% &mdash; a platform signal, not a journal's verdict</i>. The eighteen workspace tabs along the middle
+    are the whole research lifecycle for one paper.</figcaption>
+  </figure>
+  <div class="rule thin"></div>
+  <p class="tag">Under the strip: 16 stages &rarr; 47 steps, each with a handler, a checkpoint and a
+  retry contract; the durable run lives in <span class="mono">flow_runs</span> and survives a restart of
+  the application.</p>
+</section>
+
+<!-- ============================================================ 4. INTAKE -->
+<section>
+  <div class="eyebrow">04 &middot; Getting material in, honestly</div>
+  <h2>Three intake engines, one identifier rule</h2>
+  <figure>
+    <img src="screenshots/04-opportunities.png" alt="Opportunity centre with three intake engines">
+    <figcaption><b>Opportunity centre.</b> Engine A discovers against the latest immutable researcher-profile
+    version; Engine B registers externally found calls only when they carry an identifier; Engine C is the
+    researcher's own topic. "A candidate is not a project: it needs an assessment and a named human's
+    commit."</figcaption>
+  </figure>
+  <figure>
+    <img src="screenshots/07-library.png" alt="Literature library with de-duplication and external tool register">
+    <figcaption><b>Literature library.</b> Records arrive with a DOI, ISBN, URL or OpenAlex id or they do not
+    arrive; de-duplication merges on identifier, never on title, and agreement between two tools is never
+    treated as corroboration. The external tool register prints declared status, not wishful status &mdash;
+    Sider Scholar is <span class="mono">UNAVAILABLE_NOT_VERIFIED</span> and says so.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 5. EVIDENCE -->
+<section>
+  <div class="eyebrow">05 &middot; Evidence and venue choice</div>
+  <h2>Two screens where the product's discipline is visible</h2>
+  <figure>
+    <img src="screenshots/22-tab-ledger.png" alt="Evidence ledger counters">
+    <figcaption><b>Evidence ledger.</b> Four counters that cannot be faked: claims on record, verified by a
+    human, citation-quotable (support with a locator a reader could follow), and with no support &mdash;
+    listed as evidence gaps. Only the human-verified rows may be stated as settled.</figcaption>
+  </figure>
+  <div class="rule thin"></div>
+  <figure>
+    <img src="screenshots/24-tab-journals.png" alt="Journal discovery tab counters">
+    <figcaption><b>Journal discovery.</b> 40 candidate venues, 1 flagged questionable, 8 shortlisted &mdash;
+    captioned "a reading order, not a choice of venue". Legitimacy verdicts
+    (<span class="mono">VERIFIED_LEGITIMATE</span> / <span class="mono">REJECTED</span>) can only be recorded
+    by a person, and no acceptance probability or impact-factor score is generated anywhere in the API.</figcaption>
+  </figure>
+  <p class="tag">Fit scoring is eight visible weights (scope fit 0.25, topic-contribution fit 0.20,
+  method/type fit 0.15, audience, jurisdiction and recent comparables 0.10 each, compliance and preferences
+  0.05 each), summing to 1. Each write to a venue's live score is now archived in an append-only
+  <span class="mono">venue_assessments</span> table, stamped with the weighting version that produced it, so a
+  ranking made under an older weighting can be told apart from a new one. The shortlist answer also carries a
+  weight-sensitivity block: the same readings re-ranked with each of the eight weights nudged by 0.05, so a
+  ranking that only holds at the exact numbers reports that about itself instead of posing as a measurement.</p>
+</section>
+
+<!-- ============================================================ 6. GUARDRAILS -->
+<section>
+  <div class="eyebrow">06 &middot; The commercial argument</div>
+  <h2>Guardrails are the feature, not the fine print</h2>
+  <figure>
+    <img src="screenshots/13-approvals.png" alt="Approval centre gate catalogue">
+    <figcaption><b>Approval centre.</b> The gate catalogue with the column that matters: for each approval,
+    what it does <i>and what it does not do</i>. Approving the originality conclusion "does not issue an
+    originality certificate; none exists in this API". Approving the manuscript "does not submit, upload or
+    email it anywhere". <span class="mono">SUBMIT_PAPER</span> answers 409 even when approved, and
+    <span class="mono">MAKE_PAYMENT</span> makes no payment.</figcaption>
+  </figure>
+  <div class="rule thin"></div>
+  <h3>Enforced in code, not in policy</h3>
+  <table>
+    <tr><th>Refusal</th><th>Where it bites</th></tr>
+    <tr><td>Machine cannot open a gate</td><td>A machine-shaped actor is refused <span class="mono">403</span>; a gate may only ever be set <span class="mono">PENDING</span> by an agent run.</td></tr>
+    <tr><td>Machine cannot verify a claim</td><td><span class="mono">verification_status = VERIFIED</span> written from inside an agent scope raises a privilege violation, rolls the transaction back and leaves an <span class="mono">agent.scope_denied</span> audit row.</td></tr>
+    <tr><td>Agents get no shell, files or network</td><td>An AST inventory test proves no agent module imports a shell, filesystem, socket or HTTP client, and none is handed a <span class="mono">tools</span> argument. A runtime allowlist refuses undeclared tables, cross-project rows and deletes.</td></tr>
+    <tr><td>No outbound surprise</td><td>All provider traffic goes through one gateway with an SSRF/url guard, robots handling, pacing and cache; offline mode and the paid-API switch are read from configuration, and secrets are write-only in the settings UI.</td></tr>
+    <tr><td>No invented rights</td><td>Source access cases and rights profiles gate what may be retrieved and quoted; an attempt that the recorded rights do not permit is refused and logged.</td></tr>
+  </table>
+  <figure>
+    <img src="screenshots/16-environment.png" alt="Environment configuration page">
+    <figcaption><b>Environment configuration.</b> 104 recognised settings edited through a typed,
+    allowlisted form instead of a hand-edited file. Secret values are write-only, never returned to the
+    browser, logs or audit records, and every saved change is reported as restart-required rather than
+    quietly assumed live.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 7. ARCHITECTURE -->
+<section>
+  <div class="eyebrow">07 &middot; How it is built</div>
+  <h2>A modular monolith that a small team can actually operate</h2>
+  <div class="stack">
+    <div class="layer"><b>React 19 workbench</b><span>Vite build served on the same origin; 8 sidebar groups, 18 project tabs; every figure re-read from the API, no fixture data.</span></div>
+    <div class="layer"><b>FastAPI under <span class="mono">/api/v1</span></b><span>308 operations over 272 paths, one prefix, generated OpenAPI at <span class="mono">/api/v1/docs</span>; route deps stamp the project and the named actor.</span></div>
+    <div class="layer"><b>Service + domain layer</b><span>planning, discovery, evidence, qualification (ROQE), source access (SARRE), research control, legal snapshots, manuscript, publication, portfolio, cost.</span></div>
+    <div class="layer"><b>Orchestration</b><span>47 steps / 16 stages with checkpoints, fencing tokens on the durable queue, cancellation as a cooperative checkpoint that is never swallowed as an error.</span></div>
+    <div class="layer"><b>Agent roster (12 roles)</b><span>one gateway to Ollama or any OpenAI-compatible endpoint; deterministic fallback when no model answers; least-privilege guard on every write.</span></div>
+    <div class="layer"><b>Providers (21 adapters)</b><span>free / free-with-key / local only, behind cache, pacing, robots and egress guard; 19 enabled under default offline settings with zero keys and zero spend.</span></div>
+    <div class="layer"><b>SQLite (WAL, foreign keys on, FTS5)</b><span>87 declared ORM tables, 102 physical after <span class="mono">init</span>; additive migration ledger at version 16 of 16.</span></div>
+  </div>
+  <h3>Why this shape matters commercially</h3>
+  <ul>
+    <li><b>Deployable as one file.</b> <span class="mono">dist_app\LexResearchAI.exe</span> carries Python, the
+    backend and the built client; the target machine needs no virtual environment. A desktop icon and a
+    native WebView2 window are installed by one script.</li>
+    <li><b>No per-seat cloud dependency</b> to licence, and no data egress to negotiate with a customer's
+    compliance team &mdash; the whole system is provably runnable with paid APIs blocked.</li>
+    <li><b>Portable stack.</b> Python + React + SQLite; the Windows packaging is the current target, not an
+    architectural lock.</li>
+    <li><b>Schema honesty.</b> Migrations are additive-only and verified: a destructive statement in
+    migration SQL is rejected by the same function the release tests call.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 8. PROOF -->
+<section>
+  <div class="eyebrow">08 &middot; Engineering evidence</div>
+  <h2>What was measured today, not what was promised</h2>
+  <div class="cards">
+    <div class="card"><div class="n">1,500</div><div class="l">backend tests passing in the full offline run-set (58 modules, exit 0, 24 Dec)</div></div>
+    <div class="card"><div class="n">750</div><div class="l">tests in the critical CI run-set (31 modules, exit 0, 24 Dec)</div></div>
+    <div class="card"><div class="n">44</div><div class="l">frontend tests across 13 files (Vitest)</div></div>
+    <div class="card"><div class="n">164</div><div class="l">charter goal cards individually evidenced</div></div>
+  </div>
+  <h3>Verification assets in the repository</h3>
+  <table>
+    <tr><th>Artifact</th><th>What it proves</th></tr>
+    <tr><td><span class="mono">docs/release/</span> &mdash; 21 documents</td><td>Audit and disposition, architecture map, page/UX inventory, schema and migration report, OpenAPI report, agent registry, integration register, workflow/approval stop rules, ROQE benchmark, rights report, legal methodology, manuscript package manifest, security threat model, test report, real-source E2E, known limitations, release notes, CI, acceptance gates, final readiness dossier. Verdict: <span class="mono">READY_WITH_DOCUMENTED_EXTERNAL_LIMITATIONS</span>.</td></tr>
+    <tr><td><span class="mono">docs/charter/</span></td><td>Machine-readable goal register, per-card status with dated evidence, generated traceability matrix and the live API operation inventory (regenerated from the running app, not hand-kept).</td></tr>
+    <tr><td><span class="mono">tests/test_truthful_claims.py</span></td><td>Pins the README's own numbers to the code: table count, step/stage count, adapter count, gate count, operation/path count, tab count. A stale claim fails CI.</td></tr>
+    <tr><td><span class="mono">tests/test_agent_privilege.py</span></td><td>Static inventory plus runtime attacks: undeclared table, cross-project row, delete, self-verification, gate decision &mdash; each refused, rolled back and audited; the API answers 403.</td></tr>
+    <tr><td><span class="mono">tests/test_growth_spine.py</span></td><td>Six permanent end-to-end journeys, including one that builds real PDF bytes from public-domain constitutional text, uploads, extracts, searches and carries the record through to a reviewed package.</td></tr>
+    <tr><td>18 route screenshots + this pack</td><td>Captured from the running workbench, so the documented UI and the shipped UI are the same thing.</td></tr>
+  </table>
+  <div class="pull">The unusual part of this codebase is not the test count. It is that the documentation is
+  under test: a claim in the README that stops matching the code is a build failure.</div>
+</section>
+
+<!-- ============================================================ 9. STATUS -->
+<section>
+  <div class="eyebrow">09 &middot; Honest status</div>
+  <h2>What is finished, what is partial, what is open</h2>
+  <p>The product is built and demonstrable. It is <b>not</b> finished against its own charter, and the
+  register says so card by card. Measured 24 December 2026 across 164 goal cards:</p>
+  <table>
+    <tr><th>Charter status</th><th>Cards</th><th>What that means for a reader</th></tr>
+    <tr><td class="yes">verified-working</td><td>1</td><td>Re-verified end to end against live behaviour on its audit date.</td></tr>
+    <tr><td class="yes">working-with-limitations</td><td>88</td><td>The capability exists and is enforced; the limitation is recorded on the card (usually an external dependency or a human-only boundary).</td></tr>
+    <tr><td>partially-implemented</td><td>71</td><td>Some tasks on the card are met and some are not. This is the main body of remaining engineering.</td></tr>
+    <tr><td class="no">not-implemented</td><td>3</td><td>Nothing to show yet.</td></tr>
+    <tr><td>configuration-dependent</td><td>1</td><td>Behaviour depends on operator configuration that is not exercised by default.</td></tr>
+  </table>
+  <h3>Known limitations, from the release dossier</h3>
+  <div class="twocol">
+    <ul>
+      <li>Commercial research tools are not API-integrated (Manupatra, SCC, Westlaw, LexisNexis,
+      HeinOnline are user-mediated; Sider Scholar unverified). Import/export is the fallback.</li>
+      <li>PyMuPDF is AGPL and not shipped by default: PDF export is refused until a human makes the
+      licence decision. DOCX and Markdown export are unaffected.</li>
+      <li>No live-network end-to-end run against third-party providers in the release pass; adapters are
+      verified offline and by contract tests.</li>
+      <li>Paid APIs and real spend were not exercised; the money paths are enforced, not proven against a
+      bill.</li>
+      <li>Single-user trust model: loopback and one local database, no multi-tenant RBAC or SSO.</li>
+      <li>SQLite single-writer: right-sized for one researcher or a small team, not a high-concurrency
+      service.</li>
+      <li>The standalone executable is unsigned, so SmartScreen prompts; a signed installer is an open
+      release task.</li>
+      <li>Windows-centric packaging; the stack is portable but other operating systems are untested here.</li>
+      <li>The legacy Streamlit dashboard is retained as an optional, deprecated extra pending parity
+      sign-off.</li>
+    </ul>
+  </div>
+  <h3>What "final development" would still require</h3>
+  <ul>
+    <li>Closing the 71 partially-implemented cards, the 3 not-implemented cards and the recorded defects
+    still listed in <span class="mono">docs/AUTOMATION_AUDIT.md</span> &mdash; the largest open cluster is the
+    rights gate for unlinked documents, upload licence/provenance declaration, and retraction statuses.</li>
+    <li>Multi-user tenancy, authentication and role separation if the product is sold as a service rather
+    than installed as software.</li>
+    <li>A signed installer and a macOS/Linux verification pass for a wider buyer base.</li>
+    <li>Live provider acceptance runs with an operator's own keys, to convert contract-tested adapters
+    into field-tested ones.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 10. CLOSE -->
+<section>
+  <div class="eyebrow">10 &middot; Seeing it</div>
+  <h2>One command, then the screens above</h2>
+  <p class="mono">powershell -ExecutionPolicy Bypass -File .\install_and_launch.ps1</p>
+  <p>That creates the virtual environment, installs dependencies, copies <span class="mono">.env.example</span>
+  to <span class="mono">.env</span>, builds the schema, seeds nothing, builds the React client and opens
+  <span class="mono">http://127.0.0.1:8030</span> &mdash; one origin also serving <span class="mono">/api/v1</span>
+  and the generated OpenAPI document. <span class="mono">scripts\install_desktop_shortcut.ps1</span> adds the
+  Desktop and Start Menu entry; <span class="mono">dist_app\LexResearchAI.exe</span> is the same product as a
+  single file.</p>
+  <div class="rule thin"></div>
+  <h3>Three things worth testing in a demo</h3>
+  <ul>
+    <li><b>Try to make it decide.</b> Open a gate as an actor named <span class="mono">bot</span> and watch the
+    403; then run an agent and try to raise a claim to <span class="mono">VERIFIED</span> and read the
+    <span class="mono">agent.scope_denied</span> audit row.</li>
+    <li><b>Try to make it submit.</b> <span class="mono">POST /journals/submissions/{code}/submit</span> answers
+    409 even after approval. The product's boundary is a route that refuses.</li>
+    <li><b>Try to make it spend.</b> With paid APIs blocked, every chargeable path returns a refusal that
+    names the switch, and the cost controller's estimate &rarr; commit &rarr; spend ledger stays at &#8377;0.</li>
+  </ul>
+  <div class="pull">Investors usually ask what a product will do. This one is unusual in being explicit
+  about what it will refuse to do &mdash; and in having tests that fail if it ever quietly starts.</div>
+  <div class="foot">
+    <b>Sources for every figure in this pack</b> (all measured 24 December 2026): ORM metadata
+    <span class="mono">len(Base.metadata.tables) = 87</span>; fresh <span class="mono">legalresearch.cli init</span>
+    on a temporary database &rarr; 102 physical tables, FTS5 available, schema version 16 of 16;
+    <span class="mono">create_app().openapi()</span> filtered to <span class="mono">/api/v1</span> &rarr; 308 operations
+    over 272 paths; <span class="mono">workflow_overview()</span> &rarr; 47 steps / 16 stages and
+    <span class="mono">gates_in_workflow()</span> &rarr; 7; <span class="mono">ApprovalGate</span> &rarr; 14 named
+    gate types; <span class="mono">provider_status()</span> &rarr; 21 adapters, 19 enabled offline;
+    <span class="mono">llm.agents</span> &rarr; 12 roles; <span class="mono">frontend/src/tabs/index.ts</span> &rarr; 18 tabs;
+    pytest offline run-sets &rarr; 1,500 tests over 58 modules and 750 over 31 modules, both exit 0;
+    Vitest &rarr; 44 tests / 13 files;
+    <span class="mono">docs/charter/goal-status.json</span> &rarr; 164 cards. Screenshots captured headless from
+    the running application on port 5199 against a copy of the operator's working database (2 projects,
+    507 recorded source rows, 60 venue rows); the live database was not written to.
+  </div>
+</section>
+
+</body>
+</html>

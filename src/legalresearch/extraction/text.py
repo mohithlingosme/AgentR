@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -36,7 +37,10 @@ from legalresearch.extraction.chunking import (
     Chunk, build_locator, chunk_text, format_locator, heading_section_number,
     looks_like_heading_line, parse_locator, tidy_text,
 )
-from legalresearch.extraction.safe_files import sniff_kind, upload_root
+from legalresearch.extraction.isolated import run_isolated
+from legalresearch.extraction.safe_files import (
+    docx_active_content, extraction_limits, sniff_kind, upload_root, validate_upload,
+)
 
 STATUS_EXTRACTED = "EXTRACTED"
 STATUS_PARTIAL = "EXTRACTED_PARTIAL"
@@ -181,10 +185,83 @@ class ExtractionResult:
 # ------------------------------------------------------------------ dispatch entry
 
 
+def payload_to_dict(payload: _Payload) -> dict[str, Any]:
+    """Wire form of an internal payload (JSON-safe; chunks keep ``para``)."""
+    chunks = []
+    for chunk in payload.chunks:
+        item = chunk.as_dict()
+        item["para"] = chunk.para
+        chunks.append(item)
+    return {
+        "status": payload.status,
+        "extractor": payload.extractor,
+        "chunks": chunks,
+        "full_text": payload.full_text,
+        "page_count": payload.page_count,
+        "word_count": payload.word_count,
+        "text_quality": payload.text_quality,
+        "ocr_recommended": payload.ocr_recommended,
+        "is_encrypted": payload.is_encrypted,
+        "error": payload.error,
+        "warnings": list(payload.warnings),
+        "records": list(payload.records),
+        "meta": dict(payload.meta),
+    }
+
+
+def payload_from_dict(wire: dict[str, Any]) -> _Payload:
+    """Rebuild a payload from the wire form produced inside the isolated worker."""
+    payload = _Payload(
+        status=str(wire.get("status") or STATUS_FAILED),
+        extractor=str(wire.get("extractor") or ""),
+        full_text=str(wire.get("full_text") or ""),
+        page_count=wire.get("page_count"),
+        word_count=int(wire.get("word_count") or 0),
+        text_quality=str(wire.get("text_quality") or QUALITY_UNKNOWN),
+        ocr_recommended=bool(wire.get("ocr_recommended")),
+        is_encrypted=bool(wire.get("is_encrypted")),
+        error=str(wire.get("error") or ""),
+        warnings=[str(item) for item in (wire.get("warnings") or [])],
+        records=list(wire.get("records") or []),
+        meta=dict(wire.get("meta") or {}),
+    )
+    for item in wire.get("chunks") or []:
+        if not isinstance(item, dict):
+            continue
+        payload.chunks.append(Chunk(
+            text=str(item.get("text") or ""),
+            ordinal=int(item.get("ordinal") or 0),
+            page=item.get("page"),
+            section=str(item.get("section") or ""),
+            heading=str(item.get("heading") or ""),
+            locator=str(item.get("locator") or ""),
+            char_start=item.get("char_start"),
+            char_end=item.get("char_end"),
+            extractor=str(item.get("extractor") or ""),
+            para=item.get("para"),
+        ))
+    return payload
+
+
 def extract_payload(data: bytes, extension: str, *, name: str = "") -> _Payload:
-    """Extract from raw bytes. Never raises; unsupported input comes back as FAILED."""
+    """Extract from raw bytes under bounded execution. Never raises."""
     ext = (extension or Path(str(name or "")).suffix or "").lower().lstrip(".")
     ext = f".{ext}" if ext else ""
+    limits = extraction_limits()
+    if limits.get("isolate") and ext in (".pdf", ".docx"):
+        available = pymupdf is not None if ext == ".pdf" else _docx is not None
+        if available:
+            wire = run_isolated(bytes(data or b""), ext, name=name, limits=limits)
+            return payload_from_dict(wire)
+    return extract_payload_local(data, extension, name=name, limits=limits)
+
+
+def extract_payload_local(data: bytes, extension: str, *, name: str = "",
+                          limits: dict[str, Any] | None = None) -> _Payload:
+    """In-process extraction; callers pass limits, the isolated worker runs this."""
+    ext = (extension or Path(str(name or "")).suffix or "").lower().lstrip(".")
+    ext = f".{ext}" if ext else ""
+    limits = dict(limits or {})
     data = bytes(data or b"")
     kind = sniff_kind(data)
     if kind == "empty":
@@ -212,17 +289,17 @@ def extract_payload(data: bytes, extension: str, *, name: str = "") -> _Payload:
         )
     try:
         if ext == ".pdf":
-            payload = _extract_pdf(data)
+            payload = _extract_pdf(data, limits)
         elif ext == ".docx":
-            payload = _extract_docx(data)
+            payload = _extract_docx(data, limits)
         elif ext in (".txt", ".md", ".markdown", ".text"):
-            payload = _extract_plain(data, mode="text")
+            payload = _extract_plain(data, mode="text", limits=limits)
         elif ext == ".csv":
-            payload = _extract_plain(data, mode="csv")
+            payload = _extract_plain(data, mode="csv", limits=limits)
         elif ext == ".ris":
-            payload = _extract_records(data, "ris")
+            payload = _extract_records(data, "ris", limits=limits)
         elif ext == ".bib":
-            payload = _extract_records(data, "bibtex")
+            payload = _extract_records(data, "bibtex", limits=limits)
         else:
             return _Payload(
                 status=STATUS_FAILED,
@@ -271,12 +348,18 @@ class _Group:
         self.section = section
 
 
-def _extract_pdf(data: bytes) -> _Payload:
-    if pymupdf is None:  # pragma: no cover - pymupdf is a declared dependency
+def _extract_pdf(data: bytes, limits: dict[str, Any] | None = None) -> _Payload:
+    if pymupdf is None:  # pragma: no cover - reached only without the optional agpl-pdf extra
         return _Payload(
             status=STATUS_FAILED, extractor="pymupdf", text_quality=QUALITY_UNKNOWN,
             error="pymupdf is not importable, so PDF text cannot be extracted",
         )
+    limits = dict(limits or {})
+    max_pages = int(limits.get("pdf_max_pages", 2000) or 0)
+    max_objects = int(limits.get("pdf_max_objects", 200000) or 0)
+    time_limit = max(0.05, float(limits.get("time_limit_s", 30.0) or 30.0))
+    max_chars = int(limits.get("max_text_chars", 25_000_000) or 0)
+    deadline = time.monotonic() + time_limit
     try:
         doc = pymupdf.open(stream=bytes(data), filetype="pdf")
     except Exception as exc:  # noqa: BLE001
@@ -306,6 +389,19 @@ def _extract_pdf(data: bytes) -> _Payload:
                             "ocr_engine": "none (no OCR dependency installed)"}
             return payload
 
+        try:
+            object_count = int(doc.xref_length())
+        except Exception:  # noqa: BLE001
+            object_count = 0
+        if max_objects and object_count > max_objects:
+            payload.status = STATUS_FAILED
+            payload.text_quality = QUALITY_UNKNOWN
+            payload.error = (
+                f"PDF object limit exceeded: {object_count} objects, limit {max_objects}"
+            )
+            payload.meta = {"object_count": object_count}
+            return payload
+
         page_count = _safe_page_count(doc)
         payload.page_count = page_count
         if not page_count:
@@ -314,12 +410,36 @@ def _extract_pdf(data: bytes) -> _Payload:
             payload.error = "PDF reports zero pages"
             payload.meta = {"pages": 0}
             return payload
+        if max_pages and page_count > max_pages:
+            payload.status = STATUS_FAILED
+            payload.text_quality = QUALITY_UNKNOWN
+            payload.error = (
+                f"PDF page limit exceeded: {page_count} pages, limit {max_pages}"
+            )
+            payload.meta = {"pages": page_count, "object_count": object_count}
+            return payload
 
         stats: list[dict[str, Any]] = []
         failed_pages: list[int] = []
         pieces: list[str] = []
         base = 0
+        chars_seen = 0
+        limit_hit = ""
         for number in range(1, page_count + 1):
+            if time.monotonic() > deadline:
+                limit_hit = (
+                    f"processing time limit of {time_limit:g}s exceeded before page {number} "
+                    f"of {page_count}; partial text kept"
+                )
+                payload.warnings.append(limit_hit)
+                break
+            if max_chars and chars_seen >= max_chars:
+                limit_hit = (
+                    f"text size limit of {max_chars} characters reached before page {number} "
+                    f"of {page_count}; partial text kept"
+                )
+                payload.warnings.append(limit_hit)
+                break
             page_text = ""
             groups: list[_Group] = []
             images = drawings = 0
@@ -343,6 +463,7 @@ def _extract_pdf(data: bytes) -> _Payload:
             if number > 1:
                 base += 1
             pieces.append(page_body)
+            chars_seen += len(page_body)
             cursor = 0
             for para_no, group in enumerate(groups, start=1):
                 if not group.text.strip():
@@ -364,7 +485,13 @@ def _extract_pdf(data: bytes) -> _Payload:
         payload.ocr_recommended = ocr
         if note:
             payload.warnings.append(note)
-        if failed_pages:
+        if limit_hit:
+            payload.status = STATUS_PARTIAL
+            payload.error = limit_hit
+            if not stats:
+                payload.text_quality = QUALITY_UNKNOWN
+                payload.ocr_recommended = False
+        elif failed_pages:
             payload.status = STATUS_PARTIAL
             payload.error = f"pages could not be read: {failed_pages[:20]}"
         elif not payload.chunks:
@@ -374,6 +501,8 @@ def _extract_pdf(data: bytes) -> _Payload:
             payload.error = note or "no extractable text found in the PDF"
         payload.meta.update({
             "pages": page_count,
+            "pages_seen": len(stats),
+            "object_count": object_count,
             "page_char_counts": {str(s["page"]): s["chars"] for s in stats},
             "thin_pages": [
                 s["page"] for s in stats
@@ -538,19 +667,30 @@ def _judge_quality(stats: list[dict[str, Any]], full_text: str) -> tuple[str, bo
 # ---------------------------------------------------------------------------- DOCX
 
 
-def _extract_docx(data: bytes) -> _Payload:
+def _extract_docx(data: bytes, limits: dict[str, Any] | None = None) -> _Payload:
     if _docx is None:  # pragma: no cover
         return _Payload(
             status=STATUS_FAILED, extractor="python-docx",
             error="python-docx is not importable, so DOCX text cannot be extracted",
         )
+    limits = dict(limits or {})
+    max_blocks = int(limits.get("docx_max_blocks", 20000) or 0)
+    time_limit = max(0.05, float(limits.get("time_limit_s", 30.0) or 30.0))
+    max_chars = int(limits.get("max_text_chars", 25_000_000) or 0)
+    deadline = time.monotonic() + time_limit
+    active_content = docx_active_content(bytes(data))
     payload = _Payload(extractor="python-docx")
+    if active_content:
+        payload.warnings.append(
+            "active content present and never executed or fetched: " + ", ".join(active_content)
+        )
     try:
         document = _docx.Document(io.BytesIO(bytes(data)))
     except Exception as exc:  # noqa: BLE001 - python-docx raises a zoo of types on bad files
         return _Payload(
             status=STATUS_FAILED, extractor="python-docx",
             error=f"DOCX could not be opened: {type(exc).__name__}: {exc}",
+            warnings=list(payload.warnings),
         )
     pieces: list[str] = []
     base = 0
@@ -561,7 +701,28 @@ def _extract_docx(data: bytes) -> _Payload:
     headings: list[dict[str, Any]] = []
     body = getattr(getattr(document, "element", None), "body", None)
     children = list(body.iterchildren()) if body is not None else []
+    if max_blocks and len(children) > max_blocks:
+        payload.status = STATUS_FAILED
+        payload.text_quality = QUALITY_UNKNOWN
+        payload.error = f"DOCX block limit exceeded: {len(children)} blocks, limit {max_blocks}"
+        payload.meta = {"blocks": len(children), "active_content": active_content}
+        return payload
+    limit_hit = ""
     for child in children:
+        if time.monotonic() > deadline:
+            limit_hit = (
+                f"processing time limit of {time_limit:g}s exceeded after {para_index} "
+                f"paragraphs and {table_index} tables; partial text kept"
+            )
+            payload.warnings.append(limit_hit)
+            break
+        if max_chars and base >= max_chars:
+            limit_hit = (
+                f"text size limit of {max_chars} characters reached after {para_index} "
+                "paragraphs; partial text kept"
+            )
+            payload.warnings.append(limit_hit)
+            break
         tag = str(getattr(child, "tag", "")).split("}")[-1]
         if tag == "p":
             para_index += 1
@@ -619,9 +780,14 @@ def _extract_docx(data: bytes) -> _Payload:
         if density < MIN_ALPHA_DENSITY:
             payload.status = STATUS_PARTIAL
             payload.warnings.append(f"low alphabetic density ({density:.2f}) in DOCX text")
+    if limit_hit:
+        payload.status = STATUS_PARTIAL
+        payload.error = limit_hit
     payload.meta = {
         "paragraph_blocks": para_index,
+        "blocks": len(children),
         "tables": table_index,
+        "active_content": active_content,
         "headings": headings[:400],
         "heading_count": len(headings),
         "declared_pages": _docx_declared_pages(data),
@@ -729,18 +895,34 @@ def _table_rows(element: Any, document: Any) -> list[list[str]]:
 # --------------------------------------------------------------------- TXT/CSV/MD
 
 
-def _extract_plain(data: bytes, mode: str = "text") -> _Payload:
+def _extract_plain(data: bytes, mode: str = "text", limits: dict[str, Any] | None = None) -> _Payload:
     from legalresearch.extraction.ris import decode_bytes
 
+    limits = dict(limits or {})
+    max_chars = int(limits.get("max_text_chars", 25_000_000) or 0)
+    time_limit = max(0.05, float(limits.get("time_limit_s", 30.0) or 30.0))
+    deadline = time.monotonic() + time_limit
     raw_text, encoding = decode_bytes(bytes(data))
     payload = _Payload(extractor=f"plain-{mode}")
     unified = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    truncated = False
+    if max_chars and len(unified) > max_chars:
+        unified = unified[:max_chars]
+        truncated = True
     pages = unified.split("\x0c")
     paged = len(pages) > 1  # form feeds are the only page truth plain text can offer
     base = 0
     para_index = 0
     pieces: list[str] = []
+    limit_hit = ""
     for page_no, raw_page in enumerate(pages, start=1):
+        if time.monotonic() > deadline:
+            limit_hit = (
+                f"processing time limit of {time_limit:g}s exceeded at page {page_no} of "
+                f"{len(pages)}; partial text kept"
+            )
+            payload.warnings.append(limit_hit)
+            break
         page = tidy_text(raw_page)
         if pieces:
             base += 1
@@ -785,11 +967,20 @@ def _extract_plain(data: bytes, mode: str = "text") -> _Payload:
         payload.warnings.append(f"low alphabetic density ({density:.2f})")
     else:
         payload.text_quality = QUALITY_TEXT
+    if truncated:
+        limit_hit = limit_hit or (
+            f"text size limit of {max_chars} characters reached; the tail was not extracted"
+        )
+        payload.warnings.append(f"file exceeded the {max_chars} character extraction cap")
+    if limit_hit:
+        payload.status = STATUS_PARTIAL
+        payload.error = limit_hit
     payload.meta.update({
         "encoding": encoding,
         "paragraphs": para_index,
         "csv_rows": para_index if mode == "csv" else 0,
         "form_feed_pages": len(pages) if paged else 0,
+        "truncated": truncated,
         "offset_basis": "document",
     })
     return payload
@@ -834,13 +1025,20 @@ def _block_is_heading(block: str) -> bool:
 # ------------------------------------------------------------- RIS / BibTeX files
 
 
-def _extract_records(data: bytes, flavour: str) -> _Payload:
+def _extract_records(data: bytes, flavour: str,
+                     limits: dict[str, Any] | None = None) -> _Payload:
     from legalresearch.extraction import bibtex as bibtex_module
     from legalresearch.extraction import ris as ris_module
     from legalresearch.extraction.ris import decode_bytes
 
+    limits = dict(limits or {})
+    max_chars = int(limits.get("max_text_chars", 25_000_000) or 0)
     raw_text, encoding = decode_bytes(bytes(data))
     canonical = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    truncated = False
+    if max_chars and len(canonical) > max_chars:
+        canonical = canonical[:max_chars]
+        truncated = True
     payload = _Payload(extractor=flavour, full_text=canonical)
     payload.meta = {"encoding": encoding, "offset_basis": "document", "flavour": flavour}
     if flavour == "ris":
@@ -880,6 +1078,14 @@ def _extract_records(data: bytes, flavour: str) -> _Payload:
     else:
         payload.text_quality = QUALITY_TEXT
         payload.meta["record_count"] = len(records)
+    if truncated:
+        payload.meta["truncated"] = True
+        payload.warnings.append(
+            f"file exceeded the {max_chars} character extraction cap; the tail was not parsed"
+        )
+        if records:
+            payload.status = STATUS_PARTIAL
+            payload.error = f"text truncated at {max_chars} characters"
     payload.meta["offset_basis"] = "document"
     return payload
 
@@ -898,11 +1104,22 @@ def _line_offsets(lines: list[str]) -> dict[int, int]:
 
 
 def resolve_stored_path(stored_path: str | Path) -> Path:
-    """Absolute path for ``Document.stored_path`` (relative values resolve under upload_dir)."""
-    candidate = Path(str(stored_path or ""))
-    if candidate.is_absolute():
-        return candidate
-    return (upload_root() / candidate).resolve()
+    """Absolute path for ``Document.stored_path`` confined to the upload root.
+
+    Relative values resolve under ``upload_dir``; absolute values are accepted only when
+    the resolved target (symlinks followed) is still inside the upload root. Anything else
+    raises ``ValueError`` so a tampered database row cannot make extraction read arbitrary
+    files or escape through ``..`` or a symlink.
+    """
+    raw = str(stored_path or "")
+    if "\x00" in raw:
+        raise ValueError("stored path contains a NUL byte")
+    root = upload_root().resolve()
+    candidate = Path(raw)
+    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+    if resolved == root or root not in resolved.parents:
+        raise ValueError("stored path resolves outside the upload root")
+    return resolved
 
 
 def extract_document(session: Any, document_id: int, *, persist: bool = True) -> ExtractionResult:
@@ -930,18 +1147,35 @@ def extract_document(session: Any, document_id: int, *, persist: bool = True) ->
     try:
         path = resolve_stored_path(document.stored_path)
         data = path.read_bytes()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         payload = _Payload(
             status=STATUS_FAILED, extractor=document.extension or "",
             text_quality=QUALITY_UNKNOWN,
             error=f"stored file could not be read: {type(exc).__name__}: {exc}",
         )
         return _apply(session, document, payload, persist=persist)
+    check_name = str(document.original_filename or "").replace("\\", "/")
+    if not Path(check_name).suffix:
+        check_name = f"document{document.extension or path.suffix}"
+    revalidated = validate_upload(check_name, data)
+    if not revalidated.ok:
+        payload = _Payload(
+            status=STATUS_FAILED, extractor=document.extension or "",
+            text_quality=QUALITY_UNKNOWN,
+            error=(
+                f"stored bytes failed revalidation ({revalidated.code}): "
+                f"{revalidated.reason}; refusing to extract"
+            ),
+        )
+        payload.meta = {"revalidation_code": revalidated.code}
+        return _apply(session, document, payload, persist=persist)
     payload = extract_payload(
         data, document.extension or path.suffix,
         name=document.original_filename or path.name,
     )
     payload.meta.setdefault("stored_path", str(path))
+    if revalidated.active_content:
+        payload.meta["active_content"] = list(revalidated.active_content)
     return _apply(session, document, payload, persist=persist)
 
 
@@ -1109,6 +1343,10 @@ __all__ = [
     "extract_document",
     "extract_payload",
     "format_locator",
+    "parse_locator",
+    "format_locator",
+    "payload_from_dict",
+    "payload_to_dict",
     "parse_locator",
     "resolve_stored_path",
 ]

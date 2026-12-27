@@ -720,6 +720,56 @@ def test_rejected_and_unverified_states_are_penalised(session):
     assert by_title["Good Venue"]["score"] > 0
 
 
+def test_saved_research_areas_rank_venues_without_adding_a_ninth_weight(session):
+    from legalresearch.services import profile as profile_service
+
+    profile_service.save(session, {
+        "research_areas": [
+            {"key": "ai_technology", "name": "Artificial intelligence and technology law",
+             "weight": 10, "sub_interests": ["algorithmic liability", "data protection"]},
+            {"key": "corporate_commercial", "name": "Corporate and commercial law",
+             "weight": 4, "sub_interests": ["corporate governance"]},
+        ],
+        "avoid_areas": ["motor insurance"],
+    }, actor="Meera Krishnan")
+    matched = make_journal(session, title="Journal of AI Governance", issn_print="2455-1902",
+                           scope="algorithmic liability and data protection",
+                           legitimacy_state="PARTIALLY_VERIFIED", is_open_access=True,
+                           APC_amount="0")
+    unrelated = make_journal(session, title="General Law Review", issn_print="1999-4321",
+                             scope="general legal scholarship",
+                             legitimacy_state="PARTIALLY_VERIFIED", is_open_access=True,
+                             APC_amount="0")
+    avoided = make_journal(session, title="Motor Insurance Law Review", issn_print="2456-1111",
+                           scope="motor insurance and road transport",
+                           legitimacy_state="PARTIALLY_VERIFIED", is_open_access=True,
+                           APC_amount="0")
+    make_manuscript(session)
+    rows = disc.match_to_manuscript(session, session.project.id,
+                                    session.get(models.ManuscriptVersion, 1), [], ["India"], "")
+    by_id = {r["journal_id"]: r for r in rows}
+    assert list(disc.MATCH_WEIGHTS) == [
+        "scope_fit", "topic_contribution_fit", "method_type_fit", "audience_fit",
+        "jurisdiction_fit", "recent_comparables", "compliance_fit", "preferences_fit"]
+    assert abs(sum(disc.MATCH_WEIGHTS.values()) - 1.0) < 1e-9
+    assert "research_area_fit" in by_id[matched.id]["components"]
+    assert "research_area_fit" not in by_id[matched.id]["weights"]
+
+    matched_fit = by_id[matched.id]["components"]["research_area_fit"]
+    assert matched_fit["score"] == 1.0
+    assert matched_fit["matched"][0]["area"] == "Artificial intelligence and technology law"
+    assert by_id[unrelated.id]["components"]["research_area_fit"]["score"] == 0.25
+    avoided_fit = by_id[avoided.id]["components"]["research_area_fit"]
+    assert avoided_fit["score"] == 0.0
+    assert avoided_fit["avoided"] == ["motor insurance"]
+
+    prefs = {jid: by_id[jid]["components"]["preferences_fit"]["score"]
+             for jid in (matched.id, unrelated.id, avoided.id)}
+    assert prefs[matched.id] > prefs[unrelated.id] > prefs[avoided.id]
+    assert by_id[matched.id]["score"] > by_id[avoided.id]["score"]
+    assert "Research areas (supporting, not weighted)" in by_id[matched.id]["rationale"]
+
+
 # --------------------------------------------------------------------------------------------
 # 10. Shortlist + package
 # --------------------------------------------------------------------------------------------
@@ -741,6 +791,211 @@ def test_rank_shortlist_assigns_ranks_and_persists_rationale(session):
         assert "Shortlist position" in journal.match_rationale
     unranked = session.query(models.Journal).filter(models.Journal.shortlisted_rank.is_(None)).count()
     assert unranked == 1
+
+
+def test_a_reassessment_archives_the_reading_it_replaces(session, monkeypatch):
+    """LRAI-JRN-003: the live match columns move, and every reading they carried is kept.
+
+    `match_score` and `match_rationale` are a current view, which is exactly what makes a past ranking
+    unreadable. So each write appends the state it replaced first, stamped with the weighting that
+    produced it — and a read-only scoring pass (``persist=False``) archives nothing, because it changes
+    nothing.
+    """
+    tech = make_journal(session, title="Alpha Law Review", issn_print="2455-1900",
+                        scope="technology law", legitimacy_state="PARTIALLY_VERIFIED",
+                        subjects=["Technology Law"])
+    make_journal(session, title="Beta Legal Studies", issn_print="2455-1901",
+                 scope="criminal law", legitimacy_state="PARTIALLY_VERIFIED",
+                 subjects=["Criminal Law"])
+    ms = make_manuscript(session)
+    code = tech.code
+    assert disc.assessment_history(session, session.project.id, code) == [], (
+        "a venue that has never been matched has no history to show")
+
+    disc.match_to_manuscript(session, session.project.id, ms, subjects=["technology law"],
+                             jurisdictions=["India"])
+    rows = disc.assessment_history(session, session.project.id, code)
+    assert [r["stage"] for r in rows] == ["scored"]
+    assert rows[0]["journal"] == code
+    assert rows[0]["scorer_version"] == disc.scorer_version()
+    assert rows[0]["actor"] == "journal_match" and rows[0]["actor_kind"] == "SYSTEM", (
+        "the number was computed by the scorer, so the scorer is named as its author")
+    assert rows[0]["position"] is None
+    assert rows[0]["manuscript"] == f"manuscript:{ms.id} v{ms.version}"
+    assert rows[0]["text_hash"] == disc.assessment_text_hash(ms.body_markdown), (
+        "the archived score names the exact prose it was read from")
+    assert len(rows[0]["weights"]) == 8 and sum(rows[0]["weights"].values()) == pytest.approx(1.0)
+    assert len(rows[0]["components"]) >= 8
+    assert rows[0]["rationale"] == tech.match_rationale
+    assert rows[0]["score"] == pytest.approx(tech.match_score, abs=0.05)
+
+    disc.match_to_manuscript(session, session.project.id, ms, subjects=["technology law"],
+                             jurisdictions=["India"], persist=False)
+    assert len(disc.assessment_history(session, session.project.id, code)) == 1, (
+        "a scoring pass that writes nothing must not add history either")
+
+    monkeypatch.setitem(disc.MATCH_WEIGHTS, "scope_fit", 0.20)
+    monkeypatch.setitem(disc.MATCH_WEIGHTS, "audience_fit", 0.15)
+    sl.rank_shortlist(session, session.project.id, top_n=5, subjects=["technology law"],
+                      jurisdictions=["India"])
+    again = disc.assessment_history(session, session.project.id, code)
+    assert [r["stage"] for r in again] == ["scored", "scored", "shortlisted"]
+    assert again[0]["scorer_version"] != again[1]["scorer_version"], (
+        "a ranking made under different weights has to be visible as one, not rescored into agreement")
+    assert again[1]["scorer_version"] == again[2]["scorer_version"] == disc.scorer_version()
+    top = again[2]
+    assert top["position"] in (1, 2) and top["actor"] == "journal_shortlist_agent"
+    assert top["actor_kind"] == "AGENT"
+    assert top["rationale"].startswith("Shortlist position"), (
+        "the archived row is what the live column said, including the position line written onto it")
+    assert top["score"] == pytest.approx(tech.match_score, abs=0.05)
+
+    session.delete(tech)
+    session.flush()
+    assert len(disc.assessment_history(session, session.project.id, code)) == 3, (
+        "the readings of a venue outlive the venue row, which is why history is keyed on its code")
+
+
+def test_the_scorer_version_tracks_the_weighting_and_nothing_else():
+    """`scorer_version` means one thing: the eight weights. It must move when they move."""
+    baseline = disc.scorer_version()
+    assert disc.scorer_version() == baseline, "the version must not depend on call order or time"
+    saved = dict(disc.MATCH_WEIGHTS)
+    try:
+        disc.MATCH_WEIGHTS["compliance_fit"] = 0.06
+        disc.MATCH_WEIGHTS["preferences_fit"] = 0.04
+        assert disc.scorer_version() != baseline
+    finally:
+        disc.MATCH_WEIGHTS.clear()
+        disc.MATCH_WEIGHTS.update(saved)
+    assert disc.scorer_version() == baseline
+    assert disc.ASSESSMENT_STAGES == ("scored", "shortlisted", "agent_ranked")
+
+
+def _weighted_row(code: str, title: str, **factor_scores: float) -> dict:
+    """A synthetic ranking row: the eight factors, the score they produce, no database behind it.
+
+    Factor readings are 0–1 fractions, as `score_journal` produces them; the weighted sum is then
+    scaled to the 0–100 score a researcher sees.
+    """
+    comps = {name: {"score": float(factor_scores.get(name, 0.4))} for name in disc.MATCH_WEIGHTS}
+    weighted = sum(disc.MATCH_WEIGHTS[n] * comps[n]["score"] for n in disc.MATCH_WEIGHTS)
+    return {"code": code, "title": title, "components": comps, "penalty": 1.0,
+            "score": round(weighted * 100, 1)}
+
+
+def test_weight_sensitivity_names_the_weights_a_ranking_hinges_on():
+    """LRAI-JRN-003: a 0.05 nudge that changes the order has to be reported, not smoothed over.
+
+    Two venues one factor apart, three points between them. That is a ranking whose message is really
+    "scope outweighs contribution by five hundredths", and the analysis must say so rather than present
+    position one as a fact about the venues.
+    """
+    scope_venue = _weighted_row("ALR", "Alpha Law Review", scope_fit=1.0)
+    topic_venue = _weighted_row("BLS", "Beta Legal Studies", topic_contribution_fit=1.0)
+    assert scope_venue["score"] == pytest.approx(55.0, abs=0.05)
+    assert topic_venue["score"] == pytest.approx(52.0, abs=0.05)
+
+    out = disc.weight_sensitivity([scope_venue, topic_venue])
+    assert out["baseline_order"] == ["ALR", "BLS"]
+    assert out["tests"] == 2 * len(disc.MATCH_WEIGHTS), "each weight, up and down"
+    assert out["stable"] is False
+    assert out["verdict"] == "leader-sensitive"
+    assert {"scope_fit", "topic_contribution_fit"} == set(out["sensitive_factors"])
+    assert out["leader_flip_factors"] == ["scope_fit", "topic_contribution_fit"]
+
+    down = [r for r in out["results"] if r["factor"] == "scope_fit" and r["direction"] == "down"]
+    assert len(down) == 1
+    moved = down[0]
+    assert moved["weight_before"] == pytest.approx(0.25)
+    assert moved["weight_after"] == pytest.approx(0.20)
+    assert moved["order_changed"] and moved["leader_changed"]
+    assert moved["leader"] == "BLS" and moved["leader_title"] == "Beta Legal Studies"
+    assert moved["venues_moved"] == 2 and moved["max_positions_moved"] == 1
+
+    assert disc.weight_sensitivity([scope_venue, topic_venue]) == out, (
+        "the answer is arithmetic on the readings given, so it cannot depend on when it is asked")
+    assert scope_venue["score"] == pytest.approx(55.0) and scope_venue["penalty"] == 1.0, (
+        "stress-testing a ranking must not rewrite it")
+    assert sum(disc.MATCH_WEIGHTS.values()) == pytest.approx(1.0), (
+        "and must not touch the weights in force either")
+
+
+def test_weight_sensitivity_reports_a_decisive_ranking_as_stable():
+    """A wide margin survives every nudge; the analysis has to be able to say so plainly."""
+    strong = _weighted_row("ALR", "Alpha Law Review", **{n: 1.0 for n in disc.MATCH_WEIGHTS})
+    weak = _weighted_row("BLS", "Beta Legal Studies", **{n: 0.2 for n in disc.MATCH_WEIGHTS})
+    out = disc.weight_sensitivity([strong, weak])
+    assert out["verdict"] == "stable" and out["stable"] is True
+    assert out["sensitive_factors"] == [] and out["leader_flip_factors"] == []
+    assert all(r["order_changed"] is False for r in out["results"])
+    assert all(0.0 <= r["weight_after"] <= 1.0 for r in out["results"])
+    assert all(abs(r["weight_after"] - r["weight_before"]) == pytest.approx(disc.SENSITIVITY_DELTA,
+                                                                           abs=1e-9)
+               or r["weight_after"] in (0.0, 1.0) for r in out["results"]), (
+        "the perturbation is the advertised size, or the test proves nothing")
+
+    single = disc.weight_sensitivity([strong])
+    assert single["verdict"] == "not tested" and single["tests"] == 0
+    assert single["venues"] == 1 and single["stable"] is True, (
+        "one venue has no order to disturb, which is not the same claim as being stable")
+
+
+def test_weight_sensitivity_reads_live_rows_and_archived_rows_alike(session):
+    """The same analysis runs on a fresh ranking and on the readings kept in the archive.
+
+    An archived row carries no penalty column, so the multiplier has to be recovered from the score it
+    was stored with — otherwise re-weighting history would quietly un-penalise a questionable venue.
+    """
+    alpha = make_journal(session, title="Alpha Law Review", issn_print="2455-1920",
+                         scope="technology law", legitimacy_state="PARTIALLY_VERIFIED",
+                         subjects=["Technology Law"])
+    beta = make_journal(session, title="Beta Legal Studies", issn_print="2455-1921",
+                        scope="criminal law", legitimacy_state="PARTIALLY_VERIFIED",
+                        subjects=["Criminal Law"])
+    ms = make_manuscript(session)
+    before = {j.code: (j.match_score, j.match_rationale) for j in (alpha, beta)}
+    assert all(disc.assessment_history(session, session.project.id, j.code) == []
+               for j in (alpha, beta)), "a fresh venue has no readings to compare against"
+
+    rows = disc.match_to_manuscript(session, session.project.id, ms,
+                                    subjects=["technology law"], jurisdictions=["India"],
+                                    persist=False)
+    assert len(rows) == 2
+    assert all(0.0 <= r["penalty"] <= 1.0 for r in rows)
+    live = disc.weight_sensitivity(rows)
+    assert live["venues"] == 2 and live["tests"] == 2 * len(disc.MATCH_WEIGHTS)
+    assert live["scorer_version"] == disc.scorer_version()
+    assert len(live["baseline_order"]) == 2
+    assert live["verdict"] in ("stable", "order-sensitive", "leader-sensitive")
+    assert disc.weight_sensitivity(rows) == live
+
+    assert all(j.match_score == before[j.code][0] and j.match_rationale == before[j.code][1]
+               for j in (alpha, beta)), (
+        "a read-only pass scores without writing the live columns")
+    assert all(disc.assessment_history(session, session.project.id, j.code) == []
+               for j in (alpha, beta)), (
+        "and a pass that writes nothing archives nothing for the sensitivity analysis to read")
+
+    disc.match_to_manuscript(session, session.project.id, ms, subjects=["technology law"],
+                             jurisdictions=["India"])
+    archived = disc.assessment_history(session, session.project.id, alpha.code)
+    assert [r["stage"] for r in archived] == ["scored"]
+    from sqlalchemy import select as _select
+    every = session.scalars(_select(models.VenueAssessment).where(
+        models.VenueAssessment.project_id == session.project.id)).all()
+    readings = [disc.assessment_view(r) for r in every]
+    assert len(readings) == 2 and all("penalty" not in r for r in readings)
+    history = disc.weight_sensitivity(readings)
+    assert history["venues"] == 2 and history["baseline_order"] == live["baseline_order"], (
+        "the archived readings re-rank the same way the live ones did")
+
+    def shape(out: dict) -> list[tuple]:
+        return [(r["factor"], r["direction"], r["order_changed"], r["leader"],
+                 r["venues_moved"], r["max_positions_moved"]) for r in out["results"]]
+
+    assert shape(history) == shape(live), (
+        "a stored score and its recovered penalty must answer the same weight questions")
 
 
 def test_submission_package_writes_every_file_and_opens_a_pending_gate(session, tmp_path):
@@ -782,6 +1037,27 @@ def test_submission_package_writes_every_file_and_opens_a_pending_gate(session, 
     body = (folder / "manuscript_anonymised.md").read_text(encoding="utf-8")
     assert "Prof. Meera Shah" not in body
     assert "National Law University Delhi" not in body
+
+
+def test_preparing_the_same_package_twice_reuses_it(session, tmp_path):
+    journal = healthy_journal(session)
+    manuscript = make_manuscript(session)
+
+    first = sl.prepare_submission_package(session, session.project.id, journal.id,
+                                          manuscript.id, tmp_path)
+    second = sl.prepare_submission_package(session, session.project.id, journal.id,
+                                           manuscript.id, tmp_path)
+
+    assert second["reused"] is True
+    assert second["submission_id"] == first["submission_id"]
+    assert second["code"] == first["code"]
+    assert second["package_path"] == first["package_path"]
+    assert second["files"] == first["files"]
+    assert len([p for p in tmp_path.iterdir() if p.is_dir()]) == 1
+    assert session.query(models.PublicationSubmission).filter_by(
+        project_id=session.project.id).count() == 1
+    assert session.query(models.ApprovalRecord).filter_by(
+        gate=ApprovalGate.JOURNAL_SELECTION, state=ApprovalState.PENDING).count() == 1
 
 
 def test_cover_letter_contains_no_invented_claims(session, tmp_path):

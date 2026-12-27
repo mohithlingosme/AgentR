@@ -8,7 +8,7 @@
 import { useState } from "react";
 
 import { api, getActor } from "@/api/client";
-import type { GapRow, GapsView } from "@/api/types";
+import type { CompetingWorkEntry, GapRow, GapsView } from "@/api/types";
 import { ActionButton } from "@/components/Action";
 import {
   Assurance,
@@ -28,12 +28,19 @@ import type { TabProps } from "@/tabs/types";
 
 const GAP_STATUSES = ["OPEN", "ADDRESSED", "REJECTED", "OUT_OF_SCOPE", "DEFERRED"];
 
+/** A gap's closest work is either a bare citation typed in the register or a structured API entry. */
+function competingText(entry: string | CompetingWorkEntry): string {
+  return typeof entry === "string" ? entry : entry.citation;
+}
+
 function GapCard({ ident, gap, onSaved }: { ident: string; gap: GapRow; onSaved: () => void }) {
   const actor = getActor().name;
   const [status, setStatus] = useState(gap.status || "OPEN");
   const [unresolved, setUnresolved] = useState(gap.unresolved);
   const [clearReview, setClearReview] = useState(false);
   const [note, setNote] = useState("");
+  const [closest, setClosest] = useState("");
+  const [closestWhy, setClosestWhy] = useState("");
 
   return (
     <li className="surface p-3">
@@ -65,7 +72,23 @@ function GapCard({ ident, gap, onSaved }: { ident: string; gap: GapRow; onSaved:
           <p className="label-caps">competing work checked</p>
           {gap.competing_work.length ? (
             <ul className="list-disc pl-5 text-[12.5px]">
-              {gap.competing_work.map((e) => <li key={e.slice(0, 60)}>{e}</li>)}
+              {gap.competing_work.map((entry, index) => (
+                <li key={`${competingText(entry).slice(0, 60)}:${index}`}>
+                  {typeof entry === "string" ? (
+                    entry
+                  ) : (
+                    <>
+                      <span>{entry.citation}</span>
+                      <span className="text-ink-faint">
+                        {" — "}
+                        {(entry.relation || "closest").replace(/_/g, " ")}
+                        {entry.why ? `; ${entry.why}` : ""}
+                        {entry.recorded_by ? ` · recorded by ${entry.recorded_by}` : ""}
+                      </span>
+                    </>
+                  )}
+                </li>
+              ))}
             </ul>
           ) : (
             <p className="text-[12.5px] text-amber">nothing was checked against — an absence claim without this is weak</p>
@@ -132,6 +155,30 @@ function GapCard({ ident, gap, onSaved }: { ident: string; gap: GapRow; onSaved:
               requires_human_review: !clearReview,
             })}
         />
+
+        <div className="border-t border-rule pt-2">
+          <p className="label-caps">name the closest study</p>
+          <p className="text-[12px] text-ink-faint">
+            This is the closest-work leg of a gap claim: until the nearest study is on the record, the
+            originality assessment can only call the gap uncertain. Recording it is an observation about
+            the literature, so it does not settle the gap and cannot.
+          </p>
+          <div className="mt-1 grid grid-cols-1 items-end gap-2 lg:grid-cols-3">
+            <TextField label="citation" value={closest} onChange={setClosest} placeholder="Healey 2023 — vendor liability only" />
+            <TextField label="what it still leaves missing" value={closestWhy} onChange={setClosestWhy} placeholder="tests the vendor, never the deploying entity" />
+            <ActionButton
+              label="record closest work"
+              disabled={!actor || closest.trim().length < 3}
+              onDone={onSaved}
+              run={() =>
+                api.questions.recordCompetingWork(ident, gap.id, {
+                  actor,
+                  citation: closest.trim(),
+                  why: closestWhy.trim(),
+                })}
+            />
+          </div>
+        </div>
       </div>
     </li>
   );

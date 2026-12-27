@@ -8,7 +8,7 @@
  */
 import { useState } from "react";
 
-import { api, getActor } from "@/api/client";
+import { actorKindLabel, api, getActor } from "@/api/client";
 import type {
   JournalRow,
   JournalsView,
@@ -105,6 +105,9 @@ function VenueDetail({
   function body() {
     return {
       verdict: verdict || (data?.journal.legitimacy_state ?? "UNVERIFIED"),
+      // The state this panel actually read, so a verdict written from a stale screen is refused with
+      // 409 stale_version instead of replacing whatever someone else recorded in the meantime.
+      expected_verdict: data?.journal.state_version ?? "",
       actor: actor.name,
       note,
       checked_indexes: staged.map(([index]) => index),
@@ -329,7 +332,7 @@ function VenueDetail({
                 </select>
               </label>
               <div className="self-end text-[11.5px] text-ink-faint">
-                signed as <code>{actor.name || "unnamed"}</code> ({actor.kind}) ·{" "}
+                signed as <code>{actor.name || "unnamed"}</code> ({actorKindLabel(actor.kind)}) ·{" "}
                 {staged.length} human look-up{staged.length === 1 ? "" : "s"} staged
               </div>
             </div>

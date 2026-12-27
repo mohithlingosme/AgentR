@@ -19,13 +19,13 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 
-import { getActor, hasApiKey, setActor, setApiKey } from "@/api/client";
+import { actorKindLabel, getActor, hasApiKey, setActor, setApiKey } from "@/api/client";
 import type { ActorKind } from "@/api/client";
 import type { Tone } from "@/components/ui";
 import { Button, ErrorState, Pill, TextField } from "@/components/ui";
 import { loadChrome, useChrome } from "@/hooks/useChrome";
 import type { ChromeState } from "@/hooks/useChrome";
-import { PLATFORM_NAV, activeKey, projectNav } from "@/navigation";
+import { NAV_GROUPS, PLATFORM_NAV, activeKey, projectNav } from "@/navigation";
 import type { NavItem } from "@/navigation";
 
 interface Fact {
@@ -260,7 +260,7 @@ function ActorControls() {
       >
         <span className="label-caps">actor</span>
         <span className={current.name ? "text-ink" : "font-medium text-oxblood"}>{current.name || "unnamed"}</span>
-        <Pill tone={current.kind === "user" ? "ok" : "machine"}>{current.kind}</Pill>
+        <Pill tone={current.kind === "USER" ? "ok" : "machine"}>{actorKindLabel(current.kind)}</Pill>
       </button>
 
       {open && (
@@ -279,7 +279,7 @@ function ActorControls() {
           <div className="mt-3 space-y-2">
             <TextField label="name" value={name} onChange={setName} placeholder="e.g. Mohit" />
             <div className="flex gap-2">
-              {(["user", "machine", "system"] as ActorKind[]).map((option) => (
+              {(["USER", "AGENT", "SYSTEM"] as ActorKind[]).map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -289,7 +289,7 @@ function ActorControls() {
                     kind === option ? "border-slate bg-slate/12 text-slate" : "border-rule text-ink-faint hover:text-ink"
                   }`}
                 >
-                  {option}
+                  {actorKindLabel(option)}
                 </button>
               ))}
             </div>
@@ -350,8 +350,12 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const sidebar = (onNavigate?: () => void) => (
     <>
-      <div className="label-caps mb-1 px-3">Platform</div>
-      <NavList items={PLATFORM_NAV} active={activePlatform} badgeFor={(key) => badges[key as keyof typeof badges] ?? 0} onNavigate={onNavigate} />
+      {NAV_GROUPS.map((group) => (
+        <div key={group.key} className="mb-3" data-nav-group={group.key}>
+          <div className="label-caps mb-1 px-3" title={group.hint}>{group.label}</div>
+          <NavList items={group.items} active={activePlatform} badgeFor={(key) => badges[key as keyof typeof badges] ?? 0} onNavigate={onNavigate} />
+        </div>
+      ))}
       {research.length > 0 && (
         <div className="mt-5 border-t border-rule pt-3">
           <div className="label-caps mb-1 px-3">Research in {project?.code ?? ident}</div>

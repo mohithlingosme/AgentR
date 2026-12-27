@@ -12,6 +12,11 @@ actually perform. This module adds nothing to that and subtracts nothing from it
   Assessing is not approving; the gate is for a human to disagree with or accept the finding.
 * ``search_limitations``, ``method_notes`` and ``model_used`` are returned verbatim so a
   reader can see what was and was not looked at.
+* ``novelty_class`` is the charter's outcome word for the *claim* — supported, probable,
+  uncertain, pre-empted, no-gap — and ``novelty_basis`` names which of the five things a gap needs
+  (answered coverage, closest-work comparison, citation expansion, contrary literature, stated
+  limitations) the platform could actually find. It is derived from rows, never from the overlap
+  number alone, and even ``SUPPORTED`` is provisional until a person settles the gate.
 """
 from __future__ import annotations
 
@@ -24,7 +29,9 @@ from sqlalchemy.orm import Session
 
 from legalresearch.api import deps
 from legalresearch.db import models
-from legalresearch.domain.enums import ApprovalGate, ApprovalState, OriginalityFinding
+from legalresearch.domain.enums import (
+    ApprovalGate, ApprovalState, NoveltyClass, OriginalityFinding,
+)
 from legalresearch.originality import engine as originality_engine
 from legalresearch.services import projects as project_service
 
@@ -59,6 +66,9 @@ def report_row(row: models.OriginalityReport) -> dict:
         "version": int(row.version or 0),
         "finding": str(row.finding or ""),
         "findings_possible": OriginalityFinding.values(),
+        "novelty_class": str(row.novelty_class or ""),
+        "novelty_classes": NoveltyClass.values(),
+        "novelty_basis": deps.redact(dict(row.novelty_basis or {})),
         "dimensions": deps.redact(dict(row.dimensions or {})),
         "existing_landscape": row.existing_landscape,
         "closest_studies": deps.redact(list(row.closest_studies or [])),
@@ -110,6 +120,7 @@ def assess(
     project_service.audit(session, project.id, "api.originality_assessed", "originality_report",
                          getattr(stored, "id", "") or "", after={
                              "finding": report.get("finding"),
+                             "novelty_class": report.get("novelty_class"),
                              "records_compared": report.get("records_compared"),
                              "persisted": bool(body.persist)},
                          actor=actor, actor_kind=actor_kind)
@@ -118,12 +129,15 @@ def assess(
         "status": "ok", "project": project.code, "report": deps.redact(report),
         "stored": None if stored is None else report_row(stored),
         "certificate": CERTIFICATE_STATEMENT,
+        "novelty_classes": NoveltyClass.values(),
         "approval_gate": {
             "gate": ApprovalGate.ORIGINALITY_CONCLUSION.value,
             "state": ApprovalState.PENDING.value if gate_open else "",
             "meaning": "the finding awaits a human verdict; the platform will not treat it as settled",
         } if gate_open else None,
         "minimum_records_for_a_finding": originality_engine.MIN_EVIDENCE_RECORDS,
+        "minimum_answering_providers_for_a_supported_claim":
+            originality_engine.MIN_ANSWERING_PROVIDERS,
     }
 
 

@@ -40,7 +40,9 @@ from legalresearch.domain.normalise import clean_ws
 from legalresearch.domain.timeutils import utc_now
 from legalresearch.evidence import ledger as evidence_ledger
 from legalresearch.journals import requirements as venue_requirements
-from legalresearch.journals.discovery import apc_inr_estimate, match_to_manuscript, remaining_budget_inr
+from legalresearch.journals.discovery import (
+    apc_inr_estimate, match_to_manuscript, record_assessment, remaining_budget_inr,
+)
 from legalresearch.journals.issn import is_valid_issn, issn_portal_url, normalise_issn
 from legalresearch.journals.legitimacy import CANDIDATE_INDEXES, NOT_CHECKED
 from legalresearch.manuscript import docx_export, mdparse, pdf_export, references
@@ -116,7 +118,9 @@ def rank_shortlist(session: Session, project_id: int, top_n: int = 8,
     """Re-score the project's journals for the manuscript and assign ranks 1..top_n.
 
     Ranks are a reading order, not an endorsement: every row keeps its own
-    `match_rationale`, and `selected_for_submission` is deliberately left to a human.
+    `match_rationale`, and `selected_for_submission` is deliberately left to a human. Both writes
+    are archived first (`discovery.record_assessment`), so the score a venue held before this run —
+    and the weighting that produced it — can still be read after the live columns move on.
     """
     manuscript = None
     if manuscript_id:
@@ -152,6 +156,11 @@ def rank_shortlist(session: Session, project_id: int, top_n: int = 8,
         row["shortlisted"] = True
         line = (f"Shortlist position {position} of {min(top_n, len(eligible))}. "
                 + (journal.match_rationale or ""))
+        # The position line is what the live row is about to say, so that is what gets archived.
+        record_assessment(session, journal, dict(row, rationale=line),
+                          project_id=project_id, stage="shortlisted",
+                          text_hash=row.get("text_hash", ""), manuscript=manuscript,
+                          position=position, actor="journal_shortlist_agent", actor_kind="AGENT")
         journal.match_rationale = line[:4000]
         ranked.append(row)
     session.flush()
@@ -289,7 +298,7 @@ def _checklist_rows(journal: models.Journal, manuscript: models.ManuscriptVersio
     for gap in gaps:
         # Stable digest, not builtin hash(): str hashing is salted per process, which would
         # give the same gap a different id on every run and break re-runs.
-        stable = hashlib.sha1(gap.encode("utf-8")).hexdigest()[:6]
+        stable = hashlib.sha1(gap.encode("utf-8"), usedforsecurity=False).hexdigest()[:6]
         items.append({"id": f"gap-{stable}", "text": gap,
                       "why": "identified automatically as an unresolved compliance question"})
     if not is_valid_issn(issn):
@@ -502,6 +511,56 @@ def prepare_submission_package(
         raise ValueError("journal and manuscript must belong to the given project")
     # `ManuscriptVersion` has no code column; the human-readable handle is its label + version.
     ms_ref = clean_ws(str(manuscript.label or "")) or f"manuscript v{manuscript.version}"
+
+    existing = session.scalars(
+        select(models.PublicationSubmission).where(
+            models.PublicationSubmission.project_id == project_id,
+            models.PublicationSubmission.journal_id == journal_id,
+            models.PublicationSubmission.manuscript_id == manuscript_id,
+            models.PublicationSubmission.status == "PREPARED",
+        ).order_by(models.PublicationSubmission.id.desc())
+    ).first()
+    if existing is not None:
+        existing_folder = Path(existing.package_path)
+        manifest_path = existing_folder / "manifest.json"
+        if existing_folder.is_dir() and manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            approval = None
+            for row in session.scalars(
+                select(models.ApprovalRecord).where(
+                    models.ApprovalRecord.project_id == project_id,
+                    models.ApprovalRecord.gate == ApprovalGate.JOURNAL_SELECTION,
+                ).order_by(models.ApprovalRecord.id.desc())
+            ).all():
+                if str((row.payload or {}).get("submission_code") or "") == existing.code:
+                    approval = row
+                    break
+            return {
+                "submission_id": existing.id,
+                "code": existing.code,
+                "package_path": str(existing_folder),
+                "files": sorted(p.name for p in existing_folder.iterdir() if p.is_file()),
+                "manifest": manifest,
+                "warnings": list(manifest.get("warnings") or []),
+                "compliance": manifest.get("compliance") or {},
+                "checklist": list(existing.checklist or []),
+                "compliance_gaps": list(existing.compliance_gaps or []),
+                "word_limit": existing.word_limit,
+                "fees_expected_inr": existing.fees_expected_inr,
+                "fee_note": "Reused the package already prepared for this journal and manuscript.",
+                "anonymisation_edits": list(manifest.get("anonymisation_edits") or []),
+                "approval_gate": {
+                    "id": approval.id if approval is not None else None,
+                    "gate": str(approval.gate) if approval is not None
+                    else str(ApprovalGate.JOURNAL_SELECTION),
+                    "state": str(approval.state) if approval is not None
+                    else str(existing.submission_approval_state),
+                },
+                "submission_approval_state": str(existing.submission_approval_state),
+                "status": existing.status,
+                "auto_submission": "refused by design — nothing was submitted",
+                "reused": True,
+            }
 
     root = Path(out_dir).expanduser()
     issn = normalise_issn(journal.issn_print or journal.issn_electronic)

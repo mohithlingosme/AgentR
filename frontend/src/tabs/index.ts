@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 import type { TabProps } from "@/tabs/types";
 
 /**
- * The seventeen project workspaces, in the order a researcher meets them.
+ * The eighteen project workspaces, in the order a researcher meets them.
  *
  * Each tab is its own chunk, loaded when the tab is opened. Otherwise the whole workbench ships as
  * one ~1 MB script, and this is a local app with no CDN and a CPU-only browser to parse it in.
@@ -37,5 +37,6 @@ export const TABS: TabDefinition[] = [
   { slug: "peer-review", label: "Peer review", component: tab(() => import("@/tabs/PeerReviewTab"), "PeerReviewTab"), hint: "simulated reviewer reports, stored as machine-derived" },
   { slug: "journals", label: "Journal discovery", component: tab(() => import("@/tabs/JournalsTab"), "JournalsTab"), hint: "venues with verified indexing claims and legitimacy checks" },
   { slug: "publication", label: "Publication", component: tab(() => import("@/tabs/PublicationTab"), "PublicationTab"), hint: "submission package and human-recorded outcomes" },
+  { slug: "readiness", label: "Readiness & gates", component: tab(() => import("@/tabs/ReadinessTab"), "ReadinessTab"), hint: "four-state readiness, human approval, evidence review, unified packets and feedback" },
   { slug: "settings", label: "Project settings", component: tab(() => import("@/tabs/ProjectSettingsTab"), "ProjectSettingsTab"), hint: "scope, budget, switches and deletion" },
 ];

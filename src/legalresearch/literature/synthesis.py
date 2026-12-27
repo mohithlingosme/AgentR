@@ -172,6 +172,23 @@ class SynthesisSection:
     claim_markers: list[str] = field(default_factory=list)
 
 
+def claim_verification(session: Session, project_id: int) -> dict[str, int]:
+    """How many of this project's claims sit at each verification state.
+
+    The synthesis skeleton is arithmetic over stored metadata, and a reader who sees a tidy thematic
+    structure can mistake it for a verified argument. The propositions live in the evidence ledger,
+    each with a verification state only a named human can raise, so the outline is shown beside that
+    count rather than alone. `LRAI-PRD-003`: AI confidence never becomes human verification.
+    """
+    counts: Counter[str] = Counter()
+    for (status,) in session.execute(
+        select(models.ExtractedClaim.verification_status)
+        .where(models.ExtractedClaim.project_id == project_id)
+    ):
+        counts[str(status) or "UNRECORDED"] += 1
+    return dict(counts)
+
+
 def synthesize(session: Session, project_id: int) -> dict:
     """Structured literature review skeleton: coverage, debates, gaps, markers."""
     rows = session.execute(
@@ -250,6 +267,7 @@ def synthesize(session: Session, project_id: int) -> dict:
         "methodology_coverage": dict(method_coverage),
         "jurisdiction_coverage": dict(jurisdiction_coverage),
         "coverage_gaps": gaps,
+        "claim_verification": claim_verification(session, project_id),
         "provenance": "deterministic synthesis skeleton; no model-generated prose",
     }
 
@@ -274,9 +292,12 @@ def synthesis_markdown(summary: dict) -> str:
         f"included after screening: **{summary.get('included', 0)}**",
         f"- Year span: {summary.get('year_span')}",
         f"- Methodology coverage: `{summary.get('methodology_coverage')}`",
+        f"- Claims by verification state: `{summary.get('claim_verification') or 'none recorded'}`",
         "",
         "> This skeleton is generated deterministically from stored metadata. Source codes "
-        "in brackets are library references, not verified quotations.",
+        "in brackets are library references, not verified quotations. Grouping records into a "
+        "theme verifies nothing: a proposition is verified one claim at a time, by a named "
+        "reviewer, in the evidence ledger.",
         "",
     ]
     for block in summary.get("themes", []):

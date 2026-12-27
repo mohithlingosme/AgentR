@@ -1,0 +1,455 @@
+# Continuous integration and regression protection — LRAI-TST-014 (REQ-060, REQ-061, REQ-062).
+#
+# Three things drive the shape of this file:
+#
+#   1. A regression in a release-blocking rule must be reported in minutes, not after the whole
+#      suite. So `critical-guard` runs the suite declared in `config/ci_suites.yaml`, and it is the
+#      first job a reviewer looks at.
+#   2. Selection by "what changed" is derived from imports, never from a hand-maintained map —
+#      `scripts/check_ci_suites.py --affected`. When that derivation cannot be trusted (a harness
+#      file changed, or the diff range is unavailable) it widens to the full suite. A CI that runs
+#      nothing because a diff could not be computed is worse than a slow one.
+#   3. Every check here passes on the current tree. Where debt is too large to remove in one change
+#      it is a ratchet with a dated ceiling (`scripts/check_types.py`), not a disabled step.
+#
+# What this file cannot do from inside a repository: turn itself into a *required* check. Branch
+# protection lives in the hosting settings, so `evidence` prints the exact check names an owner must
+# mark mandatory. Until that is done, a red build is advisory, and the status register says so.
+#
+# No paid service, no hosted database, no outbound call from the tests themselves: the suite is
+# offline by default and `tests/test_offline_guard.py` fails if that stops being true. The only
+# network use here is installing dependencies and the dependency-advisory step.
+
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "22"
+  LRP_HOME: ${{ github.workspace }}/.ci-home
+
+jobs:
+  # ---------------------------------------------------------------- the fast gate
+  contract-smoke:
+    name: contract-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install the platform and the pinned tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+
+      # TASK-LRAI-TST-014-02 and -04, in one command: an unowned test must break the build here, in
+      # seconds, rather than quietly never run; and a resolved critical/high defect must still name a
+      # test that exists and sits in a suite a reviewer waits on.
+      - name: Suite ownership and the defect register hold
+        run: python scripts/check_ci_suites.py
+
+      - name: Lint (ruff)
+        run: ruff check src tests scripts
+
+      - name: Smoke suite
+        run: |
+          pytest -m "not network" --junitxml=build/smoke.xml \
+            $(python scripts/check_ci_suites.py --list smoke)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-smoke
+          path: build/smoke.xml
+          retention-days: 30
+
+  critical-guard:
+    name: critical-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+
+      # Who may decide, whose rows you may touch, whether a lost race writes, whether spend and the
+      # outside world are bounded, and whether the ledger can be built and rebuilt: REQ-060 (queue
+      # lease, fencing, reclaim), REQ-061 (approval and successor enqueue transactional), and the
+      # evidence/gate invariants. This is the job a release branch is not allowed to be red on.
+      - name: Critical regression suite
+        run: |
+          pytest -m "not network" --junitxml=build/critical.xml \
+            $(python scripts/check_ci_suites.py --list critical)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-critical
+          path: build/critical.xml
+          retention-days: 30
+
+  # ---------------------------------------------------------------- the slow half
+  backend-full:
+    name: backend-full
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+
+      # Everything, including the feature-shaped and provider-shaped modules. Live probes stay
+      # opt-in: `-m "not network"` skips the `network` marker, and `tests/test_offline_guard.py`
+      # (in smoke) is what proves the default path makes no outbound call at all.
+      - name: Full backend suite
+        run: |
+          pytest -m "not network" --junitxml=build/full.xml \
+            $(python scripts/check_ci_suites.py --list full)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-full
+          path: build/full.xml
+          retention-days: 30
+
+  # TASK-LRAI-TST-014-05: when a shared service or model changes, the cross-module tests that
+  # import it run even if nobody filed them under a suite. Widening is allowed, narrowing is not:
+  # the critical run-set is always unioned in, and an unresolvable diff range selects the full suite.
+  affected-cross-module:
+    name: affected-cross-module
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+
+      # The changed paths go to the selector through a file, not through a shell word list: a path
+      # with a space is data, and should not be able to become an argument. The SHAs come in as env
+      # vars for the same reason — `git` accepts them from the event payload, `${{ }}` in a run
+      # block is text substitution.
+      - name: Derive the affected modules from the diff
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          range=""
+          if [ -n "${BASE_SHA:-}" ]; then
+            range="${BASE_SHA}...${HEAD_SHA}"
+          elif [ -n "${BEFORE_SHA:-}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+            range="${BEFORE_SHA}..${HEAD_SHA}"
+          fi
+          if [ -n "$range" ] && git cat-file -e "${range%%..*}" 2>/dev/null; then
+            git diff --name-only "$range" > build/changed.txt
+            echo "mode=affected" >> "$GITHUB_OUTPUT"
+          else
+            # First push on a branch, or a force-push that dropped the old tip. Widening is the
+            # honest answer; an empty selection would be a green build that tested nothing.
+            : > build/changed.txt
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+          echo "range: ${range:-unavailable}; $(wc -l < build/changed.txt) changed path(s)"
+
+      - name: Run what the change reaches
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.select.outputs.mode }}" = "full" ]; then
+            echo "The diff range could not be resolved, so this runs everything."
+            args=$(python scripts/check_ci_suites.py --list full)
+          else
+            args=$(python scripts/check_ci_suites.py --affected-from build/changed.txt --union critical)
+          fi
+          if [ -z "${args// }" ]; then
+            echo "The selector returned no module; refusing to fall back to a bare pytest run."
+            exit 1
+          fi
+          pytest -m "not network" --junitxml=build/affected.xml $args
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-affected
+          path: build/affected.xml
+          retention-days: 14
+
+  # ---------------------------------------------------------------- schema and the web client
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+
+      # REQ-062: migrations and recovery remain supported. Built on a scratch database, because the
+      # point of the check is the *sequence*, and it must never be rehearsed against real research.
+      - name: Dry run, apply, re-apply, dry run
+        env:
+          LRP_DATABASE_PATH: ${{ github.workspace }}/build/ci-schema.sqlite3
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python -m legalresearch.cli migrate --dry-run | tee build/migrate-dry-1.txt
+          grep -q "pending steps:" build/migrate-dry-1.txt
+          python -m legalresearch.cli migrate | tee build/migrate-apply.txt
+          grep -q "blocked:  *none" build/migrate-apply.txt
+          python -m legalresearch.cli migrate | tee build/migrate-reapply.txt
+          grep -q "nothing (already recorded)" build/migrate-reapply.txt
+          python -m legalresearch.cli migrate --dry-run | tee build/migrate-dry-2.txt
+          grep -Eq "pending steps:  *none" build/migrate-dry-2.txt
+          grep -Eq "edited steps" build/migrate-dry-2.txt || true
+
+      - name: The ledger replays onto a database that already holds research
+        run: pytest -m "not network" --junitxml=build/migrations.xml tests/test_migrations.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: migration-logs
+          path: build/migrate-*.txt
+          retention-days: 14
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # `npm ci`, not `npm install`: the lockfile is the contract, and a build that silently
+      # resolves a different tree cannot be blamed for what it found.
+      - name: Install from the lockfile
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Component tests
+        run: npm run test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Dependency advisories (production tree)
+        run: npm audit --omit=dev --audit-level=high
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: web-client
+          path: frontend/dist
+          retention-days: 14
+
+  # ---------------------------------------------------------------- the evidence bundle
+  evidence:
+    name: evidence
+    needs: [contract-smoke, critical-guard, backend-full, affected-cross-module, migrations, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          path: build/evidence
+          merge-multiple: true
+
+      # TASK-LRAI-TST-014-06: the run is only evidence if it can be tied to a commit and to a tree.
+      - name: Collect provenance and the mandatory check names
+        run: |
+          set -euo pipefail
+          mkdir -p build/evidence
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "branch=${GITHUB_REF_NAME}"
+            echo "event=${GITHUB_EVENT_NAME}"
+            echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "dirty_files=$(git status --porcelain | wc -l)"
+            echo "untracked=$(git ls-files --others --exclude-standard | wc -l)"
+            echo "python=$(python -V 2>&1)"
+            echo "test_modules=$(ls tests/test_*.py | wc -l)"
+            echo
+            echo "Mandatory checks to require in branch protection:"
+            for job in contract-smoke critical-guard backend-full affected-cross-module migrations frontend evidence; do
+              echo "  - ${job}"
+            done
+          } | tee build/evidence/run.txt
+
+      # Parsed rather than grepped: the attribute order in a junit file belongs to whoever wrote it,
+      # and a summary step that silently matches nothing produces an evidence bundle of empty numbers.
+      - name: Summarize the junit results
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee build/evidence/summaries.txt
+          import glob, pathlib, sys, xml.etree.ElementTree as ET
+          rows, missing = [], []
+          for path in sorted(glob.glob("build/evidence/*.xml")):
+              root = ET.parse(path).getroot()
+              suite = root if root.tag == "testsuite" else root.find("./testsuite")
+              if suite is None:
+                  missing.append(path)
+                  continue
+              rows.append("{name:20s} tests={tests:5s} failures={failures:3s} errors={errors:3s} "
+                          "skipped={skipped:3s} time={time}s".format(
+                              name=pathlib.Path(path).stem,
+                              **{k: suite.get(k, "?") for k in
+                                 ("tests", "failures", "errors", "skipped", "time")}))
+          print("\n".join(rows) or "no junit results in the bundle")
+          if missing:
+              print("without a testsuite element: " + ", ".join(missing), file=sys.stderr)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-evidence
+          path: build/evidence
+          retention-days: 90
+
+      - name: Fail when a mandatory job did not pass
+        run: |
+          if [ "${{ needs.contract-smoke.result }}" != "success" ] \
+          || [ "${{ needs.critical-guard.result }}" != "success" ] \
+          || [ "${{ needs.backend-full.result }}" != "success" ] \
+          || [ "${{ needs.affected-cross-module.result }}" != "success" ] \
+          || [ "${{ needs.migrations.result }}" != "success" ] \
+          || [ "${{ needs.frontend.result }}" != "success" ]; then
+            echo "A mandatory job did not pass: see the junit evidence artifact."
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------- advisory, not a gate
+  #
+  # Advisory on purpose, and visibly so. `pip-audit` asks an online database which published
+  # versions have known advisories; nothing in this repository has triaged that answer yet, and a
+  # brand-new blocking gate that nobody has seen pass is a gate that gets deleted on the first
+  # red. The step reports, uploads the finding list, and the owner decides the allowlist in
+  # `config/ci_audit_ignores.txt` (not created until there is something in it) — converting this
+  # job from advisory to mandatory is then a one-line change with a reason attached.
+  dependency-advisories:
+    name: dependency-advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the auditor
+        run: python -m pip install pip-audit
+
+      - name: Python dependency advisories
+        run: |
+          mkdir -p build
+          pip-audit -r requirements.txt --progress-spinner off | tee build/pip-audit.txt
+
+      - name: Installed-tree consistency
+        run: |
+          mkdir -p build
+          python -m pip check | tee build/pip-check.txt
+
+      - name: What CI actually resolved
+        run: |
+          mkdir -p build
+          python -m pip freeze | tee build/resolved-requirements.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-advisories
+          path: build/*.txt
+          retention-days: 30

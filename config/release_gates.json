@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "release": {
+    "version": "1.3.0",
+    "commit_sha": "b364cad8d4da46bda0e63e134310198e087030a0",
+    "schema_head": "16 of 16",
+    "environment": "Windows 10.0.26300 x64; Python 3.11 (.venv); Node 24.22.1; SQLite WAL mode; offline by default",
+    "recorded_on": "2026-12-20"
+  },
+  "gates": [
+    {
+      "id": "GATE-PRODUCT",
+      "title": "Product Acceptance",
+      "owner_role": "Product Owner",
+      "mandatory": true,
+      "criteria": "All approved release-scope product requirements have real user workflows and correct state transitions: three intake routes, ROQE, SARRE, ARCS, legal evidence, manuscript, and portfolio are demonstrated.",
+      "decision": "PENDING",
+      "reviewer": null,
+      "decided_at": null,
+      "evidence": [
+        {
+          "path": "docs/release/03_PAGE_AND_UX_INVENTORY.md",
+          "kind": "document",
+          "note": "16 primary destinations plus supporting pages and screenshots"
+        },
+        {
+          "path": "docs/release/08_WORKFLOW_STATE_APPROVAL_STOP_RULES.md",
+          "kind": "document",
+          "note": "stages, gates, stop rules, and human-only decisions"
+        },
+        {
+          "path": "docs/release/12_MANUSCRIPT_PACKAGE_MANIFEST.md",
+          "kind": "document",
+          "note": "manuscript, package, final approval, and portfolio record"
+        },
+        {
+          "path": "docs/release/15_REAL_SOURCE_E2E.md",
+          "kind": "document",
+          "note": "end-to-end evidence classes and honest boundaries"
+        },
+        {
+          "path": "tests/test_growth_spine.py",
+          "kind": "test",
+          "note": "deterministic state, gate, rights, rubric, charter, and queue tables"
+        },
+        {
+          "path": "tests/test_intelligence.py",
+          "kind": "test",
+          "note": "readiness machine versus human approval, severity, findings, limitations"
+        }
+      ],
+      "open_limitations": [
+        "No live-network end-to-end provider run was executed in this pass; offline mode was on for UI verification.",
+        "Human decisions remain human-only; the product never implies guaranteed publication or acceptance."
+      ]
+    },
+    {
+      "id": "GATE-ENGINEERING",
+      "title": "Engineering Acceptance",
+      "owner_role": "Engineering Lead",
+      "mandatory": true,
+      "criteria": "Architecture, API, database, migrations, queue, idempotency, audit, typed contracts, and maintainability are reviewed; no duplicate critical business rules without justification.",
+      "decision": "PENDING",
+      "reviewer": null,
+      "decided_at": null,
+      "evidence": [
+        {
+          "path": "docs/release/02_ARCHITECTURE_MAP.md",
+          "kind": "document",
+          "note": "module boundaries and dependency direction"
+        },
+        {
+          "path": "docs/release/04_SCHEMA_AND_MIGRATIONS.md",
+          "kind": "document",
+          "note": "16 schema steps and migration safety"
+        },
+        {
+          "path": "docs/release/05_API_OPENAPI_REPORT.md",
+          "kind": "document",
+          "note": "typed API surface and contract report"
+        },
+        {
+          "path": "scripts/check_architecture.py",
+          "kind": "script",
+          "note": "executable architecture consistency check"
+        },
+        {
+          "path": "tests/test_architecture.py",
+          "kind": "test",
+          "note": "architecture rules pinned as tests"
+        },
+        {
+          "path": "tests/test_migrations.py",
+          "kind": "test",
+          "note": "fresh creation, additive migration and ledger checks"
+        }
+      ],
+      "open_limitations": [
+        "Legacy Streamlit dashboard remains in the tree behind the legacy-ui extra pending parity sign-off.",
+        "SQLAlchemy emits a table-sort warning for mutually dependent approval/research foreign keys during export (DISC-026)."
+      ]
+    },
+    {
+      "id": "GATE-QA",
+      "title": "QA Acceptance",
+      "owner_role": "QA Lead",
+      "mandatory": true,
+      "criteria": "Critical unit, integration, API, migration, recovery, browser, security, and benchmark tests pass; required real-source journeys pass; test counts and evidence classes are explicit.",
+      "decision": "PENDING",
+      "reviewer": null,
+      "decided_at": null,
+      "evidence": [
+        {
+          "path": "docs/release/14_TEST_REPORT.md",
+          "kind": "document",
+          "note": "full-suite counts, regression notes, and limits"
+        },
+        {
+          "path": "docs/release/09_ROQE_BENCHMARK.md",
+          "kind": "benchmark",
+          "note": "rubric and benchmark evidence"
+        },
+        {
+          "path": "docs/release/15_REAL_SOURCE_E2E.md",
+          "kind": "document",
+          "note": "real-source and browser evidence status"
+        },
+        {
+          "path": "docs/release/19_CONTINUOUS_INTEGRATION.md",
+          "kind": "document",
+          "note": "smoke, critical, and full run-sets with measured costs"
+        },
+        {
+          "path": "config/ci_suites.yaml",
+          "kind": "config",
+          "note": "test ownership and latency contract"
+        },
+        {
+          "path": "docs/release/screenshots",
+          "kind": "screenshot",
+          "note": "18 headless-Edge captures of the running workbench"
+        }
+      ],
+      "open_limitations": [
+        "No live-network real-provider journey exists in the automated suite; provider tests use fakes and contract checks.",
+        "Browser verification is screenshot-level at 1440x1100 in Chromium-based Edge, not a cross-browser matrix."
+      ]
+    },
+    {
+      "id": "GATE-SECURITY",
+      "title": "Security Acceptance",
+      "owner_role": "Security Lead",
+      "mandatory": true,
+      "criteria": "No unresolved critical or high security blocker remains; SSRF, prompt injection, secret protection, actor authority, source rights, privacy, and export controls pass.",
+      "decision": "PENDING",
+      "reviewer": null,
+      "decided_at": null,
+      "evidence": [
+        {
+          "path": "docs/release/13_SECURITY_THREAT_MODEL.md",
+          "kind": "document",
+          "note": "threat model and control status"
+        },
+        {
+          "path": "docs/release/10_RIGHTS_SARRE_REPORT.md",
+          "kind": "document",
+          "note": "source rights and SARRE enforcement"
+        },
+        {
+          "path": "tests/test_ssrf_guard.py",
+          "kind": "test",
+          "note": "SSRF, redirect, and bind-policy tests"
+        },
+        {
+          "path": "tests/test_prompt_isolation.py",
+          "kind": "test",
+          "note": "untrusted content cannot gain authority"
+        },
+        {
+          "path": "tests/test_confidentiality.py",
+          "kind": "test",
+          "note": "secret redaction and export controls"
+        },
+        {
+          "path": "tests/test_project_scope.py",
+          "kind": "test",
+          "note": "cross-project access isolation"
+        },
+        {
+          "path": "tests/test_agent_privilege.py",
+          "kind": "test",
+          "note": "actor authority and agent privilege boundaries"
+        }
+      ],
+      "open_limitations": [
+        "The standalone executable is unsigned.",
+        "No paid API, spend, submission, or email action was exercised (by policy)."
+      ]
+    },
+    {
+      "id": "GATE-RELEASE",
+      "title": "Release Acceptance",
+      "owner_role": "Release Manager",
+      "mandatory": true,
+      "criteria": "Installer, configuration, backups, restore, rollback, monitoring, diagnostics, documentation, licence inventory, and support runbooks are ready.",
+      "decision": "PENDING",
+      "reviewer": null,
+      "decided_at": null,
+      "evidence": [
+        {
+          "path": "docs/release/16_GUIDES.md",
+          "kind": "document",
+          "note": "user, developer, and operator guides"
+        },
+        {
+          "path": "docs/release/17_KNOWN_LIMITATIONS.md",
+          "kind": "document",
+          "note": "known limitations and external dependencies"
+        },
+        {
+          "path": "docs/release/18_RELEASE_NOTES_WINDOWS_UPGRADE.md",
+          "kind": "document",
+          "note": "Windows upgrade, backup, and rollback notes"
+        },
+        {
+          "path": "docs/release/19_CONTINUOUS_INTEGRATION.md",
+          "kind": "document",
+          "note": "CI run-sets and regression protection"
+        },
+        {
+          "path": "scripts/install_desktop_shortcut.ps1",
+          "kind": "script",
+          "note": "Windows shortcut installer"
+        },
+        {
+          "path": "docs/release/README.md",
+          "kind": "document",
+          "note": "release evidence package index and boundaries"
+        }
+      ],
+      "open_limitations": [
+        "PyMuPDF is AGPL and PDF export requires the optional agpl-pdf extra after a human accepts the licence.",
+        "External commercial tools are not integrated by API; import/export fallback is the only path."
+      ]
+    }
+  ],
+  "waivers": []
+}

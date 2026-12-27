@@ -1,0 +1,223 @@
+# Resolved-and-tested / still-open critical defects - `TASK-LRAI-TST-014-04`.
+#
+# The charter asks for a regression test behind every resolved severe defect. A sentence in a
+# release note cannot satisfy that, because the next refactor deletes the sentence and the test
+# together and nobody notices. So the pairing lives here, and `scripts/check_ci_suites.py` fails the
+# build when:
+#
+#   * a `resolved` entry names a test function that does not exist (a renamed test is a lost fix);
+#   * a `resolved` entry names a module that no suite owns (the fix stopped being run);
+#   * an **S1** entry's test sits in `full`, which a reviewer is not waiting on;
+#   * an `open` entry does not say what would close it.
+#
+# Ids and severities are the ones from `docs/charter/WP-00_BASELINE.md`, where S1 = critical and
+# S2 = high. S3/S4 findings stay in that audit: this register is deliberately short so that every
+# line in it is someone's obligation rather than a backlog nobody reads.
+#
+# An entry is *filed* by the person who fixes or finds the defect. What CI checks is consistency,
+# not completeness - it cannot know about a severe defect that nobody wrote down. That boundary is
+# stated in `docs/release/19_CONTINUOUS_INTEGRATION.md` instead of being hidden by a green tick.
+
+# ---------------------------------------------------------------- resolved, with a permanent test
+
+- id: DISC-008
+  severity: S1
+  status: resolved
+  summary: >-
+    Project export/import reused a flow run's globally unique code, so a restored project collided
+    with the original. Found as two SAWarnings that proved the restore path was never really exercised.
+  fixed_by: the import path reissues flow_runs.code instead of reusing it
+  test: tests/test_ops.py::test_import_regenerates_the_globally_unique_flow_run_code
+  evidence: docs/charter/WP-00_BASELINE.md (section 14)
+
+- id: DISC-019
+  severity: S1
+  status: resolved
+  summary: >-
+    An automated caller that *honestly* declared a machine actor kind outside the enum
+    ("AUTOMATION", "BOT", "worker") was classified as a named human and could decide any gate,
+    while a caller that lied with X-Actor-Kind: USER was refused.
+  fixed_by: an unknown actor kind is never coerced to the human default; refused per gate
+  test: tests/test_gate_adversarial.py::test_an_unrecognised_kind_claim_is_never_read_as_a_person
+  evidence: docs/charter/WP-00_BASELINE.md (section 17)
+
+- id: DISC-007
+  severity: S2
+  status: resolved
+  summary: >-
+    Gate enforcement looked uneven because each gate enforced in a different place: two through the
+    directed flow's phase state, two by raising inside the handler, the rest through approval rows.
+    The observation was a wrong proxy, not a wrong product - but it needed proving, not asserting.
+  fixed_by: enforcement proven per gate by the adversarial and blocking suites, not by grep
+  test: tests/test_gate_blocking.py::test_a_gate_stops_the_step_it_governs
+  evidence: docs/charter/WP-00_BASELINE.md (sections 17-19)
+
+- id: DISC-020
+  severity: S2
+  status: resolved
+  summary: >-
+    The workspace mounted the active tab body even when the project could not be read, so a dead
+    deep link displayed a section's empty states as if they were facts about a nonexistent project.
+  fixed_by: the tab body renders only when the project read did not definitively fail
+  test: frontend/src/pages/ProjectWorkspaceIA.test.tsx
+  evidence: docs/charter/WP-00_BASELINE.md (section 16, found by the IA audit in section 20)
+
+- id: DISC-021
+  severity: S1
+  status: resolved
+  summary: >-
+    The gap-review endpoint let any actor kind write status and unresolved, so an automated caller
+    could close a research gap it had only just "annotated" - the precise move that turns an outage
+    into a novelty claim - even though the client labels the call human-only and the UI gates the
+    button behind humanOnly.
+  fixed_by: the decision fields require a named human; a machine may still append an observation
+  test: tests/test_gate_adversarial.py::test_an_automated_caller_cannot_close_a_research_gap
+  evidence: docs/charter/WP-00_BASELINE.md (section 21)
+
+- id: DISC-022
+  severity: S2
+  status: resolved
+  summary: >-
+    A provider that never answered wrote no search-query-log row, so the coverage ledger could not
+    distinguish "asked, the provider died" from "never asked" - and both read as "nothing published",
+    which is how a missing result becomes a fake research gap.
+  fixed_by: the failure branch records the search with status ERROR and total_available left NULL
+  test: tests/test_discovery_concurrency.py::test_a_provider_that_never_answers_is_still_recorded_as_a_search
+  evidence: docs/charter/WP-00_BASELINE.md (section 21)
+
+- id: DISC-023
+  severity: S1
+  status: resolved
+  summary: >-
+    The originality finding was chosen from corpus size and lexical overlap alone, so a project with
+    twelve or more stored papers and no answered prior-art search - assembled by pasting references,
+    or searched while every provider was down - was reported as STRONGLY_DIFFERENTIATED. Coverage
+    only ever reached the limitations prose, which is how "nothing was searched" became a novelty
+    claim (LRAI-PRD-007: a missing search result is not a research gap).
+  fixed_by: an unsearched or unanswered library classifies as INSUFFICIENT_EVIDENCE at low confidence, while a provider that answered "zero results" still counts as coverage
+  test: tests/test_novelty_coverage.py::test_a_library_that_was_never_searched_is_not_a_novelty_claim
+  evidence: docs/charter/WP-00_BASELINE.md (section 22)
+
+- id: DISC-024
+  severity: S1
+  status: resolved
+  summary: >-
+    The SSRF guard only covered provider traffic. The model gateway, the diagnostics probe and the
+    desktop connector probe each opened their own socket with library defaults, so a configured
+    LRP_OLLAMA_BASE_URL of http://169.254.169.254:11434, a redirect off the machine, and a name
+    spelled "localhost" that resolved to a public address all left the host - unbounded body,
+    redirects followed, and a status line reporting the result as "the runtime is not running".
+  fixed_by: every outbound call goes through providers/http.py, which resolves before it believes a name, pins DNS to the validated answers, refuses redirects, caps the decoded body, and reports a policy refusal as a refusal
+  test: tests/test_ssrf_guard.py::test_the_model_gateway_refuses_a_runtime_url_pointing_at_the_metadata_service
+  evidence: docs/charter/WP-00_BASELINE.md (section 25)
+
+- id: DISC-025
+  severity: S2
+  status: resolved
+  summary: >-
+    The type ratchet reported its ceiling as the error count when mypy could not run. In a virtualenv
+    without the dev dependencies, `python -m mypy` prints "No module named mypy" and exits 1, the
+    output has no `: error:` lines, and the script announced "0 mypy error(s), ceiling 746 (below the
+    ceiling)" - a green gate whose tool never existed, found by running it under the project's own
+    .venv rather than the system interpreter.
+  fixed_by: scripts/check_types.py treats any run that is not mypy's own 0/1, an exit 1 with nothing parseable, or the missing-module message as a broken run and exits 2 with the install command
+  test: tests/test_ci_suites.py::test_a_type_ratchet_that_never_ran_is_a_failure_not_a_zero
+  evidence: docs/charter/WP-00_BASELINE.md (section 25)
+
+# ---------------------------------------------------------------- open, with what would close them
+- id: DISC-006
+  severity: S1
+  status: open
+  summary: The live database sits at migration 4 while the code head is 16, so 39 of the 85 modelled tables are absent on the operator's own instance (61 present of 100 physical).
+  closes_when: >-
+    The operator runs `python -m legalresearch.cli migrate` against the live file. Rehearsed on a
+    copy (additive, 0 rows lost); applying it is an operator action, not a CI one.
+  test: pending
+
+- id: DISC-016
+  severity: S1
+  status: open
+  summary: >-
+    The human-gate mechanisms are inconsistent: the topic gate creates its approval record at
+    decision time, so the approvals inbox is empty while a run is parked waiting for that decision.
+  closes_when: >-
+    One documented contract for "waiting on a human" (record exists when the gate opens), plus the
+    per-gate inbox-visibility test. Touched by LRAI-PRD-004; not yet unified across all 14 gates.
+  test: pending
+
+- id: DISC-009
+  severity: S2
+  status: open
+  summary: The HTTP test layer depends on a deprecated Starlette/httpx import path, which is why the suites report warnings.
+  closes_when: A supported test-client import in tests/ plus the pin in requirements-dev.txt, verified warning-free.
+  test: pending
+
+- id: DISC-026
+  severity: S2
+  status: open
+  summary: >-
+    `ops/export_project.py` reads `Base.metadata.sorted_tables` for both the bundle order (line 112)
+    and the import lookup (line 389), and SQLAlchemy reports "Cannot correctly sort tables; there are
+    unresolvable cycles between tables approval_records, research_tasks" on every export/import test --
+    4 of the 5 warnings the `critical` run-set prints. The cycle is real (mutually dependent foreign
+    keys), so the sorted order is not a topological order, and `_rows` scopes a table's rows by
+    `included_ids` of tables already collected: whichever side of the cycle is visited first cannot be
+    filtered by the other. Import survives only because line 418 turns on `PRAGMA defer_foreign_keys`,
+    which is a different guarantee from the one the ordering code appears to rely on. SQLAlchemy warns
+    this may become an error in a future release.
+  closes_when: >-
+    The project-scoping export stops depending on an implied topological order -- either
+    `Base.metadata.sort_tables_and_constraints()` with its returned cycle edges handled explicitly, or
+    a recorded per-table scope rule (project_id column, or parent already included) that is evaluated
+    to a fixed point instead of once in sorted order -- plus a test that a cyclic pair scopes correctly
+    whichever side is visited first, and a `critical` run-set that reports only the DISC-009 warning.
+  test: pending
+
+- id: DISC-010
+  severity: S2
+  status: open
+  summary: The web client has no lint step; `tsc -b` is the only static check, so style and unused-code drift is invisible to CI.
+  closes_when: A lint script in frontend/package.json run by the `frontend` job in .github/workflows/ci.yml.
+  test: pending
+
+- id: DISC-011
+  severity: S2
+  status: open
+  summary: Budget defaults disagree between the compiled fallback (200 INR) and .env.example (500 INR); the charter decision is pending.
+  closes_when: A product-owner decision (DEC-006), after which the existing money tests pin the chosen number.
+  test: pending
+
+- id: DISC-012
+  severity: S2
+  status: open
+  summary: ROQE rubric weights are unreconciled, so no production quality threshold can be defended.
+  closes_when: A reviewer decision plus a frozen benchmark snapshot in docs/release/09_ROQE_BENCHMARK.md.
+  test: pending
+
+- id: DISC-015
+  severity: S2
+  status: open
+  summary: A chunk that parks on a human wait reports steps_done from that chunk only, so completed machine work reads as zero progress.
+  closes_when: Cumulative progress reporting in the runner plus a test that parks a run after real steps.
+  test: pending
+
+- id: DISC-017
+  severity: S2
+  status: open
+  summary: A fresh install can report pending migrations while its schema is already complete, because the version ledger is only written by the CLI.
+  closes_when: plan() distinguishes "ledger behind" from "schema behind" and surfaces drift.missing_tables as the primary signal, with tests/test_migrations.py pinned to both cases.
+  test: pending
+
+- id: DISC-018
+  severity: S2
+  status: open
+  summary: 39 modelled tables stay unreachable on the live workspace until the operator migrates, so several goals verify only on a disposable instance.
+  closes_when: DISC-006 closes; the tests already pass on a fresh database today.
+  test: pending
+
+- id: DISC-005
+  severity: S2
+  status: open
+  summary: The workspace navigation renders router links with aria-current rather than tablist/tab/tabpanel semantics, so charter goals stated as "tabs" are unmet for assistive technology.
+  closes_when: Correct ARIA roles plus a keyboard/screen-reader test in the frontend suite (WP-06 copy and UX pass).
+  test: pending

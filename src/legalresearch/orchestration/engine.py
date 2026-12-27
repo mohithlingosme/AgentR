@@ -12,10 +12,12 @@ Three kinds of work are tracked separately, as required:
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import random
+import threading
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -33,12 +35,40 @@ from legalresearch.domain.enums import (
     ApprovalGate, ApprovalState, CostClass, StageId, TaskKind, TaskStatus,
 )
 from legalresearch.domain.timeutils import utc_now
+from legalresearch.failures import classify_failure
 from legalresearch.services.projects import audit, is_approved, request_approval
 
 log = logging.getLogger(__name__)
 
 Handler = Callable[["StepContext"], dict]
 HANDLERS: dict[str, Handler] = {}
+
+_PROJECT_LOCKS: dict[int, threading.RLock] = {}
+_PROJECT_LOCKS_GUARD = threading.Lock()
+
+
+def project_lock(project_id: int) -> threading.RLock:
+    """Serialize planning and execution per project inside this process.
+
+    The API can run a directed-flow chunk while the queue worker wakes an approved step;
+    both touch the same shared ``research_tasks`` rows. Without one lock, the second
+    planner sees a live step as RUNNING and resets it to PENDING as if its process had died,
+    and the handler runs twice. The lock is re-entrant so nested engine calls are safe.
+    """
+    with _PROJECT_LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(project_id)
+        if lock is None:
+            lock = threading.RLock()
+            _PROJECT_LOCKS[project_id] = lock
+        return lock
+
+
+def _serialized(method):
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with project_lock(self.project_id):
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 def register_handler(name: str) -> Callable[[Handler], Handler]:
@@ -106,6 +136,15 @@ class StepContext:
     def done_already(self, key: str) -> bool:
         return bool((self.task.checkpoint or {}).get("done", {}).get(key))
 
+    def effect_key(self, name: str = "") -> str:
+        """Reconciliation key for a handler that writes externally or persists an effect.
+
+        It combines the task's own idempotency key with the caller-chosen effect name so a
+        repeated delivery of the same task produces the same key at the effect boundary.
+        """
+        base = self.task.idempotency_key or self.step.idempotency_key(self.payload)
+        return f"{base}:{name or self.step.code}"[:120]
+
     def mark_done(self, key: str) -> None:
         cp = dict(self.task.checkpoint or {})
         done = dict(cp.get("done", {}))
@@ -134,7 +173,16 @@ class StepContext:
         sentence a model wrote from one this program derived from stored rows. Guessing that from
         ``fallback_used`` alone is wrong in both directions — a cached model answer is still a
         model answer, and a skipped step used no model at all.
+
+        ``provenance`` carries the content digests of the instructions that produced the text
+        (LRAI-PRD-006/ENG-006): which prompt library and which prompt, the query and screening
+        recipes, the rubric and the gate catalogue in force. They are digests of the code that ran,
+        not release tags, so a reviewer can tell whether two records were produced by the same
+        instructions — and a record written before stamping existed reads ``untracked``.
         """
+        from legalresearch.services import versions
+
+        compact = versions.compact()
         return {
             "generated_by": self.step.agent or "pipeline",
             "step": self.step.code,
@@ -147,6 +195,20 @@ class StepContext:
             "latency_ms": int(getattr(result, "latency_ms", 0) or 0),
             "input_tokens": int(getattr(result, "input_tokens", 0) or 0),
             "output_tokens": int(getattr(result, "output_tokens", 0) or 0),
+            "model_profile": getattr(result, "model_profile", "") or "",
+            "provenance": {
+                "app_version": compact["app_version"],
+                "purpose": purpose or "",
+                "prompt_version": versions.prompt_version(purpose) if purpose else versions.UNTRACKED,
+                "prompt_library_version": compact["prompt_library"],
+                "query_templates": compact["query_templates"],
+                "screening_rules": compact["screening_rules"],
+                "model_profiles": compact["model_profiles"],
+                "rubric": compact["rubric"],
+                "thresholds": compact["thresholds"],
+                "gate_policy": compact["gate_policy"],
+                "providers": compact["providers"],
+            },
             "machine_generated": True,
             "requires_human_review": True,
         }
@@ -217,6 +279,7 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ plan
 
+    @_serialized
     def plan(self, *, reset_failed: bool = True,
              release_approved: bool = False) -> models.WorkflowRun:
         """Create or refresh the task rows for this step list.
@@ -254,6 +317,7 @@ class Orchestrator:
                 select(models.ResearchTask).where(
                     models.ResearchTask.project_id == self.project_id,
                     models.ResearchTask.code == step.code)
+                .execution_options(populate_existing=True)
             ).first()
             if task is None:
                 task = models.ResearchTask(
@@ -412,6 +476,7 @@ class Orchestrator:
         if self.commit_steps:
             self.session.commit()
 
+    @_serialized
     def execute(self, task: models.ResearchTask) -> TaskStatus:
         step = self.by_code[task.code]
         context = StepContext(engine=self, task=task, step=step)
@@ -444,6 +509,7 @@ class Orchestrator:
                 step.provider or step.code, cost_class=step.cost_class,
                 estimated_inr=step.estimated_cost_inr,
                 purpose=step.name,
+                run_id=getattr(self.run_row, "id", None),
             )
             if not decision.allowed:
                 no_access = bool(self.settings.offline_mode) or not self.project.allow_network
@@ -498,6 +564,11 @@ class Orchestrator:
         task.status = TaskStatus.RUNNING
         task.started_at = task.started_at or utc_now()
         task.attempts = (task.attempts or 0) + 1
+        if (task.checkpoint or {}).get("cancellation"):
+            checkpoint = dict(task.checkpoint or {})
+            checkpoint.pop("cancellation", None)
+            task.checkpoint = checkpoint
+            flag_modified(task, "checkpoint")
         # Commit the RUNNING marker *before* the handler. A handler may wait minutes on a local
         # model, and SQLite allows a single writer; holding this transaction open would make
         # every concurrent write — an approval, a profile edit, a seed — fail as "database is
@@ -523,6 +594,15 @@ class Orchestrator:
             # consume the attempt budget as one.
             task.status = TaskStatus.BLOCKED
             task.last_error = f"cancelled: {cancelled}"
+            checkpoint = dict(task.checkpoint or {})
+            checkpoint.pop("retry_at", None)
+            checkpoint.pop("next_retry_after_seconds", None)
+            checkpoint["cancellation"] = {
+                "state": "cancelled", "reason": str(cancelled)[:300],
+                "at": utc_now().isoformat(),
+            }
+            task.checkpoint = checkpoint
+            flag_modified(task, "checkpoint")
             self._settle(task)
             audit(self.session, self.project_id, "pipeline.cancelled", "research_tasks",
                   task.id, after={"reason": str(cancelled)[:300]}, actor=self.actor)
@@ -541,19 +621,32 @@ class Orchestrator:
             self._settle(task)
             return task.status
         except Exception as exc:  # retry handling with recorded error history
+            failure = classify_failure(exc)
+            retryable = bool(failure["retryable"])
+            failure_class = str(failure["category"])
             attempts = task.attempts
             entry = {"attempt": attempts, "at": utc_now().isoformat(),
                      "error": f"{type(exc).__name__}: {exc}",
+                     "retryable": retryable, "failure_class": failure_class,
                      "trace": traceback.format_exc(limit=6)}
             history = list(task.error_log or [])
             history.append(entry)
             task.error_log = history[-20:]
             flag_modified(task, "error_log")
             task.last_error = entry["error"][:2000]
-            if attempts >= step.max_attempts:
+            if attempts >= step.max_attempts or not retryable:
                 task.status = TaskStatus.FAILED
                 task.finished_at = utc_now()
-                log.exception("step %s failed permanently", step.code)
+                checkpoint = dict(task.checkpoint or {})
+                checkpoint.pop("retry_at", None)
+                checkpoint.pop("next_retry_after_seconds", None)
+                checkpoint["last_failure"] = {
+                    "attempt": attempts, "class": failure_class, "retryable": retryable,
+                    "exhausted": True, "at": entry["at"],
+                }
+                task.checkpoint = checkpoint
+                flag_modified(task, "checkpoint")
+                log.exception("step %s failed permanently (%s)", step.code, failure_class)
             else:
                 task.status = TaskStatus.PENDING
                 base = 2 ** attempts * 2
@@ -562,13 +655,20 @@ class Orchestrator:
                 delay = round(base * (1 + random.uniform(0, 0.5)), 2)
                 task.checkpoint = {**(task.checkpoint or {}),
                                    "next_retry_after_seconds": base,
-                                   "retry_at": round(time.time() + delay, 3)}
+                                   "retry_at": round(time.time() + delay, 3),
+                                   "last_failure": {
+                                       "attempt": attempts, "class": failure_class,
+                                       "retryable": True, "exhausted": False,
+                                       "at": entry["at"],
+                                   }}
                 flag_modified(task, "checkpoint")
-                log.warning("step %s failed (attempt %s/%s): %s",
-                            step.code, attempts, step.max_attempts, exc)
+                log.warning("step %s failed (attempt %s/%s, class=%s): %s",
+                            step.code, attempts, step.max_attempts, failure_class, exc)
             self._settle(task)
             audit(self.session, self.project_id, "pipeline.step_error", "research_tasks",
-                  task.id, after={"attempt": attempts, "error": entry["error"][:500]},
+                  task.id, after={"attempt": attempts, "error": entry["error"][:500],
+                                  "retryable": retryable, "failure_class": failure_class,
+                                  "exhausted": task.status == TaskStatus.FAILED},
                   actor=self.actor)
             return task.status
 
@@ -589,6 +689,7 @@ class Orchestrator:
 
     # --------------------------------------------------------------------- run
 
+    @_serialized
     def run(self, *, only: str = "", max_steps: int | None = None,
             commit: bool = True) -> dict:
         if not self.tasks_by_code:
@@ -636,6 +737,7 @@ class Orchestrator:
             self.finalise(stop_reason)
         return self.summary(stop_reason)
 
+    @_serialized
     def resume(self, **kw) -> dict:
         self.plan()
         return self.run(**kw)  # the method, not the row

@@ -1,0 +1,262 @@
+{
+ "generated": "2026-12-17 12:35:40",
+ "temp_home": "C:\\Users\\mohit\\AppData\\Local\\Temp\\lrai-journey-probe3",
+ "tally": {
+  "PASS": 6,
+  "INFO": 6,
+  "BLOCKED": 1
+ },
+ "results": [
+  {
+   "step": "server boot",
+   "got": {
+    "temp_home": "C:\\Users\\mohit\\AppData\\Local\\Temp\\lrai-journey-probe3"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "flow start",
+   "got": {
+    "status": 200,
+    "created": true,
+    "run": "QUEUED"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "flow parked",
+   "got": {
+    "status": "WAITING_HUMAN",
+    "detail": "{'policy': 'machine steps only; a named human decides every gate'}",
+    "code": "FLOW-9050013488",
+    "steps_done": 0,
+    "current_phase": "topics",
+    "waiting_on": null,
+    "last_error": ""
+   },
+   "verdict": "INFO",
+   "detail": "keys=['active', 'actor', 'actor_kind', 'can_cancel', 'can_resume', 'cancel_requested', 'chunks', 'code', 'current_phase', 'detail', 'finished_at', 'heartbeat_at', 'id', 'last_error', 'max_steps', 'next_action', 'started_at', 'status', 'steps_done', 'stop_reason']"
+  },
+  {
+   "step": "API-visible approval rows",
+   "got": {
+    "count": 0,
+    "states": []
+   },
+   "verdict": "BLOCKED",
+   "detail": "zero rows while the run reports a human wait"
+  },
+  {
+   "step": "overview pending approval count",
+   "got": {
+    "count": 0,
+    "rows": 0,
+    "readiness": 0.0,
+    "stage": [
+     "current",
+     "index",
+     "stages"
+    ]
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "queue tables (direct read)",
+   "got": {
+    "run_queue": [
+     {
+      "id": 1,
+      "project_id": 1,
+      "flow_run_id": 1,
+      "workflow_run_id": null,
+      "step_code": "__flow__",
+      "state": "DONE",
+      "outcome": "waiting_human",
+      "priority": 150,
+      "available_at": "2026-12-17 07:05:36.153010",
+      "owner": "",
+      "lease_until": null,
+      "heartbeat_at": "2026-12-17 07:05:36.270896",
+      "attempt": 1,
+      "max_attempts": 3,
+      "fencing_token": 1,
+      "idempotency_key": "flow:1:0",
+      "payload_json": "{\"kind\": \"flow\", \"run_id\": 1, \"chunk\": 0}",
+      "last_error": "",
+      "created_at": "2026-12-17 07:05:36.154015",
+      "updated_at": "2026-12-17 07:05:36.270896"
+     }
+    ],
+    "run_events_count": 3,
+    "flow_runs": [
+     {
+      "id": 1,
+      "status": "WAITING_HUMAN",
+      "steps_done": 0,
+      "current_phase": "topics",
+      "last_error": ""
+     }
+    ],
+    "approval_records": []
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "workflow steps executed",
+   "got": {
+    "tasks": []
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "machine budget raise refused",
+   "got": {
+    "status": 403,
+    "code": "human_actor_required",
+    "message": "None"
+   },
+   "verdict": "PASS",
+   "detail": "envelope keys=['error']"
+  },
+  {
+   "step": "paid-API enable refused",
+   "got": {
+    "status": 409,
+    "code": "paid_api_switch_not_here"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "machine project delete refused",
+   "got": {
+    "status": 422,
+    "code": "invalid_request"
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "export bundle",
+   "got": {
+    "status": 200,
+    "name": "prj-3a44a2-project-20261217T070539Z",
+    "files": 2,
+    "counts": {
+     "audit_logs": 10,
+     "research_projects": 1,
+     "flow_runs": 1,
+     "run_queue": 1,
+     "topic_candidates": 10,
+     "run_events": 3
+    },
+    "checksum": false,
+    "keys": [
+     "bytes",
+     "counts",
+     "files",
+     "name",
+     "note",
+     "path",
+     "status",
+     "uploads"
+    ]
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "import round-trip",
+   "got": {
+    "status": 201,
+    "new": "PRJ-3A44A2-IMP",
+    "error": "PRJ-3A44A2-IMP",
+    "tables": {
+     "research_projects": 1,
+     "audit_logs": 10,
+     "flow_runs": 1,
+     "run_queue": 1,
+     "topic_candidates": 10,
+     "run_events": 3
+    },
+    "reset": {
+     "paid_api_approved": false,
+     "scheduled_jobs": "disabled",
+     "note": "approval and audit history was copied as history; it cannot authorise spending on this new project"
+    },
+    "verified": null,
+    "keys": [
+     "bundle",
+     "code",
+     "manifest_counts",
+     "project_id",
+     "reset",
+     "status",
+     "tables",
+     "verification"
+    ]
+   },
+   "verdict": "PASS",
+   "detail": "DISC-008 concerns exactly this ordering path"
+  },
+  {
+   "step": "LIVE db drift vs model",
+   "got": {
+    "tables_present": 61,
+    "tables_modelled": 85,
+    "missing": [
+     "access_attempts",
+     "authoritative_text_versions",
+     "change_proposals",
+     "contrary_authority_reports",
+     "discovery_runs",
+     "evaluation_runs",
+     "evidence_reviews",
+     "external_tool_runs",
+     "feedback_events",
+     "footnote_maps",
+     "intake_records",
+     "legal_snapshots",
+     "manuscript_adaptations",
+     "opportunities",
+     "opportunity_dedup_keys",
+     "opportunity_pipeline_events",
+     "opportunity_sources",
+     "portfolio_items",
+     "portfolios",
+     "preference_changes",
+     "provider_capability_snapshots",
+     "qualification_assessments",
+     "qualification_criterion_scores",
+     "qualification_decisions",
+     "qualification_evidence",
+     "readiness_assessments",
+     "research_candidates",
+     "research_change_requests",
+     "research_charter_versions",
+     "research_iterations"
+    ],
+    "missing_count": 39,
+    "extra": [
+     "fts_chunks",
+     "fts_chunks_config",
+     "fts_chunks_data",
+     "fts_chunks_docsize",
+     "fts_chunks_idx",
+     "fts_claims",
+     "fts_claims_config",
+     "fts_claims_data",
+     "fts_claims_docsize",
+     "fts_claims_idx"
+    ]
+   },
+   "verdict": "INFO",
+   "detail": "read-only sqlite_master comparison; no migration, no write"
+  }
+ ]
+}

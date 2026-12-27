@@ -13,6 +13,7 @@ matter most are the refusals and the non-destruction guarantees:
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import timedelta
@@ -222,6 +223,46 @@ def test_project_export_and_import_preserve_records_but_reset_paid_approval(env)
         assert imported_jobs == [] or all(not job.enabled for job in imported_jobs)
 
 
+def test_import_regenerates_the_globally_unique_flow_run_code(env):
+    """A bundle must import beside the project it came from.
+
+    ``flow_runs.code`` is unique across the whole database rather than within a project, so an
+    importer that keeps the exported code cannot restore into the same installation — and the
+    durable queue, its checkpoints and its run state are exactly the rows a restore exists for.
+    """
+    client, settings = env
+    code = _project(client, "OPS-FLOW")
+    with session_scope() as session:
+        project = session.scalar(select(models.ResearchProject)
+                                 .where(models.ResearchProject.code == code))
+        session.add(models.FlowRun(project_id=project.id, code="FLOW-AAAAAAAAAA",
+                                   status="WAITING_HUMAN", current_phase="topics",
+                                   next_action="choose_topic", stop_reason="approve one topic"))
+        session.flush()
+        exported = bundle_ops.export_project(session, project, settings)
+        session.commit()
+    assert exported["status"] == "exported"
+
+    with session_scope() as session:
+        imported = bundle_ops.import_project(
+            session, settings.export_dir / exported["name"], settings,
+            actor="Meera Krishnan", confirm="IMPORT")
+        session.commit()
+        new_project = session.scalar(select(models.ResearchProject)
+                                     .where(models.ResearchProject.code == imported["code"]))
+        runs = session.scalars(select(models.FlowRun)
+                               .where(models.FlowRun.project_id == new_project.id)).all()
+    assert len(runs) == 1, "the imported copy carries its run so the journey can resume"
+    assert runs[0].code != "FLOW-AAAAAAAAAA"
+    assert (runs[0].status, runs[0].current_phase, runs[0].next_action) == (
+        "WAITING_HUMAN", "topics", "choose_topic")
+
+    with session_scope() as session:
+        originals = session.scalars(select(models.FlowRun)
+                                    .where(models.FlowRun.code == "FLOW-AAAAAAAAAA")).all()
+    assert len(originals) == 1, "the exported project keeps its own run untouched"
+
+
 # ----------------------------------------------------------- storage and diagnostics
 
 
@@ -258,6 +299,176 @@ def test_diagnostics_report_is_secret_free_and_exported(env):
     assert Path(exported["path"]).is_file()
     text = Path(exported["path"]).read_text(encoding="utf-8")
     assert "api_key" not in text.lower() or "redacted" in text.lower() or "***" in text
+
+
+def test_diagnostics_redacts_seeded_secrets_and_research_payload(env):
+    client, settings = env
+    _project(client)
+    secret_settings = settings.model_copy(update={
+        "openai_compatible_api_key": "sk-ops002-seeded-0123456789abcdef",
+        "courtlistener_api_token": "courtlistener-ops002-seeded-token",
+    })
+    manuscript = "MANUSCRIPT_SENTINEL_DO_NOT_EXPORT_9f2a"
+    source_body = "CONFIDENTIAL_SOURCE_SENTINEL_DO_NOT_EXPORT_7c1b"
+    home = str(Path.home())
+    error = (f"failed {home}\\vault api_key=sk-ops002-seeded-0123456789abcdef "
+             f"https://alice:s3cr3t-pass@example.test/q?token=QUERYSECRET123456 "
+             f"Bearer BEARERTOKEN123456789 mail=reviewer@example.test")
+    with session_scope() as session:
+        project = session.scalar(select(models.ResearchProject)
+                                 .where(models.ResearchProject.code == "OPS-TEST"))
+        project.abstract = f"{manuscript} {source_body}"
+        task = models.ResearchTask(project_id=project.id, code="T-OPS002",
+                                   name="sensitive task", description=manuscript,
+                                   input_payload={"body": manuscript},
+                                   output_payload={"draft": manuscript})
+        source = models.ResearchSource(
+            project_id=project.id, code="S-OPS002", dedupe_key="ops002-dedupe",
+            kind=SourceKind.PRIMARY_LEGAL_AUTHORITY, title="Source metadata title",
+            abstract=source_body, notes=source_body)
+        run = models.WorkflowRun(project_id=project.id, name="leaky",
+                                 status=TaskStatus.FAILED, error=error,
+                                 state={"draft": manuscript},
+                                 summary={"source": source_body})
+        queued = models.RunQueue(project_id=project.id, step_code="S07-discovery",
+                                 state="FAILED",
+                                 payload_json={"manuscript": manuscript,
+                                               "api_key": "QUEUEKEY123456"},
+                                 last_error=error)
+        session.add_all([task, source, run, queued])
+        session.commit()
+        preview = diag_ops.preview_report(session, secret_settings)
+        diag_dir = Path(secret_settings.log_dir) / "diagnostics"
+        assert preview["writes_file"] is False
+        assert not diag_dir.exists() or not list(diag_dir.glob("*.json"))
+        exported = diag_ops.export_report(
+            session, secret_settings, preview_sha256=preview["preview_sha256"],
+            require_preview=True)
+        report = diag_ops.collect(session, secret_settings)
+    preview_text = json.dumps(preview, default=str)
+    export_text = Path(exported["path"]).read_text(encoding="utf-8")
+    report_text = json.dumps(report, default=str)
+    forbidden = [manuscript, source_body, "sk-ops002-seeded-0123456789abcdef",
+                 "courtlistener-ops002-seeded-token", "s3cr3t-pass", "QUERYSECRET123456",
+                 "BEARERTOKEN123456789", "reviewer@example.test", "QUEUEKEY123456"]
+    home_escaped = json.dumps(home)[1:-1]
+    for blob in (preview_text, export_text, report_text):
+        for value in forbidden:
+            assert value not in blob
+        assert home.lower() not in blob.lower()
+        assert home_escaped.lower() not in blob.lower()
+    assert report["evidence"]["labels"] == list(diag_ops.EVIDENCE_TYPES)
+    assert report["evidence"]["applied"]["model"] == "local_model"
+    assert report["evidence"]["applied"]["approvals"] == "human_reviewed"
+    assert report["evidence"]["applied"]["runs"] == "fixture"
+    assert report["model"]["evidence_type"] == "local_model"
+    assert report["queue"]["failed"] >= 1
+    assert report["queue"]["recent"]
+    assert "payload_json" not in report["queue"]["recent"][0]
+    assert report["exceptions"]["redacted"] is True
+    exception_sources = {row["source"] for row in report["exceptions"]["summaries"]}
+    assert {"workflow_run", "run_queue"} <= exception_sources
+    assert report["versions"]["report_format"] == "lexresearch.diagnostic/1"
+    assert report["versions"]["schema_current"] == report["schema"]["current_version"]
+    assert report["versions"]["schema_head"] == report["schema"]["head_version"]
+    assert report["versions"]["schema_up_to_date"] == report["schema"]["up_to_date"]
+    assert report["health"]["database_reachable"] is True
+    assert report["health"]["queue_failed"] >= 1
+    assert report["health"]["status"] != "ok"
+    assert report["integrity"]["algorithm"] == "sha256"
+
+
+def test_diagnostic_export_requires_matching_preview_and_verifies_integrity(env, tmp_path):
+    _, settings = env
+    diag_dir = Path(settings.log_dir) / "diagnostics"
+    with session_scope() as session:
+        first = diag_ops.preview_report(session, settings)
+        second = diag_ops.preview_report(session, settings)
+        assert first["preview_sha256"] == second["preview_sha256"]
+        assert first["preview_sha256"] == diag_ops.preview_fingerprint()
+        assert first["writes_file"] is False and first["bytes"] > 0
+        assert not diag_dir.exists() or not list(diag_dir.glob("diagnostic-*.json"))
+        with pytest.raises(ValueError):
+            diag_ops.export_report(session, settings, require_preview=True)
+        with pytest.raises(ValueError):
+            diag_ops.export_report(session, settings, preview_sha256="0" * 64,
+                                   require_preview=True)
+        assert not diag_dir.exists() or not list(diag_dir.glob("diagnostic-*.json"))
+        written = diag_ops.export_report(
+            session, settings, preview_sha256=first["preview_sha256"], require_preview=True)
+    path = Path(written["path"])
+    assert path.is_file()
+    assert written["preview_sha256"] == first["preview_sha256"]
+    verified = diag_ops.verify_report(path)
+    assert verified["ok"] is True
+    assert verified["expected_sha256"] == verified["computed_sha256"]
+    assert verified["file_sha256"] == written["sha256"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["report"]["excludes"] == list(diag_ops.EXCLUDES)
+    assert data["report"]["preview_sha256"] == first["preview_sha256"]
+    tampered = tmp_path / "tampered.json"
+    data["host"]["machine"] = "another-machine"
+    tampered.write_text(json.dumps(data), encoding="utf-8")
+    assert diag_ops.verify_report(tampered)["ok"] is False
+
+
+def test_ops_diagnostics_export_requires_preview_via_api(env):
+    client, settings = env
+    _project(client)
+    preview = client.get(f"{API_PREFIX}/ops/diagnostics/preview")
+    assert preview.status_code == 200, preview.text
+    pbody = preview.json()
+    assert pbody["writes_file"] is False
+    token = pbody["preview_sha256"]
+    diag_dir = Path(settings.log_dir) / "diagnostics"
+    assert not diag_dir.exists() or not list(diag_dir.glob("diagnostic-*.json"))
+    refused = client.post(f"{API_PREFIX}/ops/diagnostics/export", json={"actor": "Meera"})
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "preview_required"
+    assert refused.json()["error"]["preview_sha256"] == token
+    mismatch = client.post(f"{API_PREFIX}/ops/diagnostics/export",
+                           json={"actor": "Meera", "preview_sha256": "f" * 64})
+    assert mismatch.status_code == 400
+    assert mismatch.json()["error"]["code"] == "preview_mismatch"
+    assert not diag_dir.exists() or not list(diag_dir.glob("diagnostic-*.json"))
+    ok = client.post(f"{API_PREFIX}/ops/diagnostics/export",
+                     json={"actor": "Meera", "preview_sha256": token})
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["status"] == "written"
+    assert body["preview_sha256"] == token
+    assert Path(body["path"]).is_file()
+    assert body["integrity"]["payload_sha256"]
+    with session_scope() as session:
+        audit = session.scalar(
+            select(models.AuditLog)
+            .where(models.AuditLog.action == "ops.diagnostic_exported")
+            .order_by(models.AuditLog.id.desc()))
+        assert audit is not None
+
+
+def test_cli_diagnose_requires_preview_confirmation_before_export(env, monkeypatch, capsys):
+    from legalresearch import cli
+    from legalresearch.ops import logsetup
+
+    _, settings = env
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(logsetup, "configure_logging", lambda *a, **k: {})
+    parser = cli.build_parser()
+    assert cli.cmd_ops(parser.parse_args(["ops", "diagnose", "--export"])) == 2
+    refusal = capsys.readouterr().out
+    assert "export refused" in refusal
+    assert diag_ops.preview_fingerprint() in refusal
+    assert cli.cmd_ops(parser.parse_args(["ops", "diagnose", "--preview", "--json"])) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["writes_file"] is False
+    assert cli.cmd_ops(parser.parse_args([
+        "ops", "diagnose", "--export", "--confirm-sha256", preview["preview_sha256"],
+    ])) == 0
+    written = capsys.readouterr().out
+    assert "report:" in written
+    diag_dir = Path(settings.log_dir) / "diagnostics"
+    assert len(list(diag_dir.glob("diagnostic-*.json"))) == 1
 
 
 # ---------------------------------------------------------------- recovery, schedule

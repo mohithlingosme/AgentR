@@ -398,6 +398,90 @@ def test_protocol_has_the_fifteen_fields_and_stays_pending(client, project):
     assert gate[0]["subject_id"] == proto["code"]
 
 
+def test_the_protocol_quotes_the_profile_split_as_the_researchers_own_words(client, project):
+    """§5.1 fields have to reach the plan, labelled as stated by the researcher (§5.1/§5.2).
+
+    The project's own jurisdiction rows stay authoritative; what the profile adds is a starting
+    scope, and each added line names the profile as its basis so a reader can tell the two apart.
+    """
+    saved = client.put(f"{API_PREFIX}/profile", json={
+        "primary_jurisdictions": ["South Africa"],
+        "comparator_jurisdictions": ["EU"],
+        "languages": ["English", "Portuguese"],
+        "skills": ["comparative method", "quantitative content analysis"],
+        "database_access": ["Juta's Law", "Manupatra"],
+        "hardware_constraints": ["16 GB laptop, no GPU"],
+        "model_constraints": ["local models only"],
+        "objectives": {"policy_impact": {"priority": 8, "note": "a consultation response"}},
+        "actor": "Meera Krishnan",
+    })
+    assert saved.status_code == 200, saved.text
+
+    generated = client.post(f"{API_PREFIX}/projects/{project}/protocol/generate",
+                            json={"actor": "Meera Krishnan"})
+    assert generated.status_code == 200, generated.text
+    proto = generated.json()["protocol"]
+    fields = proto["fields"]
+
+    juris = fields["jurisdictions_and_comparators"]
+    assert "South Africa" in juris["value"] and "EU" in juris["value"], juris["value"]
+    assert "Researcher's stated primary jurisdictions" in juris["value"]
+    assert "profile:primary_jurisdictions" in juris["basis"]
+    assert "profile:comparator_jurisdictions" in juris["basis"]
+    assert "profile:jurisdictions" not in juris["basis"], (
+        "the computed union restates the split, so it is not attributed a second time")
+
+    scope = fields["scope_and_exclusions"]
+    assert "South Africa" in scope["value"] and "profile:primary_jurisdictions" in scope["basis"]
+
+    method = fields["methodology"]
+    assert "Portuguese" in method["value"] and "profile:languages" in method["basis"]
+    assert "quantitative content analysis" in method["value"]
+    assert "profile:skills" in method["basis"]
+    assert "default screen excludes non-English" in method["value"], (
+        "a stated language has to be read against the screen that would drop those sources")
+
+    objectives = fields["objectives"]
+    assert "Researcher's stated purpose" in objectives["value"], objectives["value"]
+    assert "Change how a rule is applied or written (priority 8/10)" in objectives["value"]
+    assert "a consultation response" in objectives["value"]
+    assert "profile:objective:policy_impact" in objectives["basis"]
+
+    timeline = fields["timeline_and_stages"]
+    for fragment, basis in (("Juta's Law", "profile:database_access"),
+                            ("no GPU", "profile:hardware_constraints"),
+                            ("local models only", "profile:model_constraints")):
+        assert fragment in timeline["value"], (fragment, timeline["value"])
+        assert basis in timeline["basis"], (basis, timeline["basis"])
+
+
+def test_an_unset_profile_adds_nothing_to_the_protocol(client, project):
+    """The honest negative: no stated field, no invented attribution."""
+    proto = client.post(f"{API_PREFIX}/projects/{project}/protocol/generate",
+                        json={"actor": "Meera Krishnan"}).json()["protocol"]
+    fields = proto["fields"]
+    bases = {str(b) for entry in fields.values() for b in entry["basis"]}
+    from legalresearch.services import profile as profile_service
+
+    stated = {f"profile:{key}" for key, _, _ in profile_service.LIST_FIELDS}
+    assert not bases & stated, bases & stated
+    assert not [b for b in bases if b.startswith("profile:objective:")], bases
+    assert "Researcher's stated" not in fields["jurisdictions_and_comparators"]["value"]
+    assert "Researcher's stated purpose" not in fields["objectives"]["value"]
+
+
+def test_a_flat_jurisdiction_list_is_still_read_when_the_split_was_never_filled(client, project):
+    """Older installations wrote one list; the plan must keep quoting it rather than lose the fact."""
+    client.put(f"{API_PREFIX}/profile", json={"jurisdictions": ["Malaysia"],
+                                              "actor": "Meera Krishnan"})
+    fields = client.post(f"{API_PREFIX}/projects/{project}/protocol/generate",
+                         json={"actor": "Meera Krishnan"}).json()["protocol"]["fields"]
+    juris = fields["jurisdictions_and_comparators"]
+    assert "Malaysia" in juris["value"], juris["value"]
+    assert "profile:jurisdictions" in juris["basis"]
+    assert "profile:primary_jurisdictions" not in juris["basis"]
+
+
 def test_an_approved_topic_becomes_the_protocols_research_question(client, project, topics):
     """Promotion is human-only; the protocol must still say what the approved topic asks."""
     assert topics["floor_met"] is True

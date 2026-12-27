@@ -1,0 +1,40 @@
+=== typecheck ===
+typecheck_exit=0
+=== vitest ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90mC:/Users/mohit/Desktop/agent_r/frontend[39m
+
+ [32m✓[39m src/navigation.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/components/status.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 63[2mms[22m[39m
+ [32m✓[39m src/components/ResearcherProfile.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 216[2mms[22m[39m
+ [32m✓[39m src/components/Gates.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 315[2mms[22m[39m
+   [32m✓[39m GateList approval states [2m(2)[22m
+     [33m[2m✓[22m[39m separates pending gates from decided ones and states what approval does not do[33m 306[2mms[22m[39m
+ [32m✓[39m src/pages/PlatformSettings.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 384[2mms[22m[39m
+ [32m✓[39m src/pages/EnvironmentConfiguration.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 529[2mms[22m[39m
+   [32m✓[39m EnvironmentConfiguration page [2m(3)[22m
+     [33m[2m✓[22m[39m renders groups, restart state and write-only secret inputs[33m 341[2mms[22m[39m
+ [32m✓[39m src/pages/GrowthPages.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 775[2mms[22m[39m
+   [32m✓[39m growth centre pages [2m(4)[22m
+     [33m[2m✓[22m[39m renders the opportunity register and posts discovery as the named actor[33m 405[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m7 passed[39m[22m[90m (7)[39m
+[2m      Tests [22m [1m[32m18 passed[39m[22m[90m (18)[39m
+[2m   Start at [22m 11:06:10
+[2m   Duration [22m 22.50s[2m (environment 81%, setup 15%, tests 2%, import 2%, transform 1%)[22m
+
+test_exit=0
+=== build ===
+dist/assets/OperationsPage-BgeW3E0P.js             16.52 kB │ gzip:   5.53 kB │ map:    49.83 kB
+dist/assets/ManuscriptTab-CZ7iWZ4T.js              17.63 kB │ gzip:   5.16 kB │ map:    45.87 kB
+dist/assets/ReadinessTab-Bj_UGVfC.js               18.25 kB │ gzip:   5.24 kB │ map:    51.31 kB
+dist/assets/OverviewTab-wGELuH_D.js                18.72 kB │ gzip:   5.51 kB │ map:    55.78 kB
+dist/assets/PublicationTab-BMPDHGLY.js             19.29 kB │ gzip:   5.77 kB │ map:    48.28 kB
+dist/assets/Dashboard-By3Khxan.js                  19.31 kB │ gzip:   6.66 kB │ map:    51.47 kB
+dist/assets/JournalsTab-B_OU1xzQ.js                21.88 kB │ gzip:   6.23 kB │ map:    58.19 kB
+dist/assets/PlatformSettings-0PC878Zs.js           37.88 kB │ gzip:  10.34 kB │ map:   108.91 kB
+dist/assets/index-BNJNBCWt.js                     300.83 kB │ gzip:  95.37 kB │ map: 1,608.32 kB
+dist/assets/charts-BBj0Hkbu.js                    444.61 kB │ gzip: 126.10 kB │ map: 2,494.33 kB
+
+[32m✓ built in 3.44s[39m
+build_exit=0

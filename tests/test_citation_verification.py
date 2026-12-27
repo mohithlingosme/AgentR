@@ -159,6 +159,16 @@ def test_a_lookup_never_overwrites_the_human_verification_state(session, cited, 
     assert source.verified_by == "Prof. Rao"
 
 
+def test_a_machine_no_match_never_downgrades_human_verification(session, cited, stub_gateway):
+    project, source, citation = cited
+    before = (source.verification_status, source.verified_by, source.verified_at)
+    stub_gateway.payload = crossref("10.9999/some-other-work", "A different article")
+    row = verify_citation(session, citation, project_id=project.id)
+    assert row.result == NO_MATCH
+    session.refresh(source)
+    assert (source.verification_status, source.verified_by, source.verified_at) == before
+
+
 def test_structural_checks_create_no_verification_rows(session, cited):
     project, _source, _citation = cited
     citation_checks.check_manuscript(session, project.id, "A sentence with no markers.")

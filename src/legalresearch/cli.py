@@ -516,7 +516,10 @@ def cmd_migrate(args: argparse.Namespace) -> int:
         result = mig.migrate(engine)
         _echo(f"schema version {result['before']['version']} → {result['after']['version']}")
     _kv("pending steps", ", ".join(p["name"] for p in plan["pending"]) or "none")
-    _kv("applied now", ", ".join(f"{s['version']}:{s['name']}" for s in result["applied_steps"])
+    # A dry run reports what it would do; saying "applied now" for steps that were never applied is
+    # how an operator ends up believing their database is at head when it is at version 0.
+    _kv("would apply" if args.dry_run else "applied now",
+        ", ".join(f"{s['version']}:{s['name']}" for s in result["applied_steps"])
         or "nothing (already recorded)")
     repair = result.get("repair") or {}
     _kv("tables re-created", repair.get("tables_recreated") or "none")
@@ -794,6 +797,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if not app.exists():
         _echo(f"missing {app}")
         return 1
+    try:
+        import streamlit  # noqa: F401
+    except ImportError:
+        _echo("the legacy Streamlit dashboard is deprecated and not installed by default.")
+        _echo("use the React workbench (legalresearch serve web), or install the legacy extra:")
+        _echo("  pip install .[legacy-ui]")
+        return 1
     env = dict(os.environ)
     env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
     return subprocess.call([
@@ -850,11 +860,37 @@ def cmd_ops(args: argparse.Namespace) -> int:
     if action == "diagnose":
         session = _open_session()
         try:
+            if args.preview:
+                preview = diag_ops.preview_report(session, settings)
+                if args.json:
+                    _echo(json.dumps(preview, indent=2, default=str))
+                    return 0
+                _kv("preview sha256", preview["preview_sha256"])
+                _kv("report format", f"{preview['report_format']} · schema {preview['schema_version']}")
+                _kv("health", (preview.get("health") or {}).get("status"))
+                _kv("sections", ", ".join(preview["sections"]))
+                _kv("evidence", ", ".join(preview["evidence"].get("labels") or []))
+                _kv("excludes", "; ".join(preview["excludes"]))
+                _kv("writes file", "no")
+                _echo("")
+                _echo("  confirm export with: ops diagnose --export --confirm-sha256 "
+                      + preview["preview_sha256"])
+                return 0
+            token = str(getattr(args, "confirm_sha256", "") or "").strip()
+            if args.export:
+                expected = diag_ops.preview_fingerprint()
+                if not token or token != expected:
+                    _echo("export refused: preview required. Run `ops diagnose --preview` and "
+                          "pass --confirm-sha256 <preview_sha256>.")
+                    _echo(f"  preview sha256: {expected}")
+                    return 2
             report = diag_ops.collect(session, settings)
             if args.export:
-                written = diag_ops.export_report(session, settings)
+                written = diag_ops.export_report(session, settings, preview_sha256=token,
+                                                 require_preview=True)
                 _kv("report", written["path"])
                 _kv("sha256", written["sha256"])
+                _kv("integrity", written["integrity"].get("payload_sha256"))
             if args.json:
                 _echo(json.dumps(report, indent=2, default=str))
                 return 0
@@ -1144,7 +1180,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["diagnose", "storage", "backup", "integrity", "cleanup",
                                       "recovery", "project-export", "project-import"])
     p.add_argument("--json", action="store_true", help="diagnose: print the full report")
-    p.add_argument("--export", action="store_true", help="diagnose: also write a report file")
+    p.add_argument("--preview", action="store_true",
+                   help="diagnose: print the export preview and preview_sha256 without writing")
+    p.add_argument("--export", action="store_true",
+                   help="diagnose: write a report file (needs --confirm-sha256 from --preview)")
+    p.add_argument("--confirm-sha256", default="", dest="confirm_sha256",
+                   help="diagnose: preview_sha256 confirmed by the operator before export")
     p.add_argument("--backup-action", choices=["list", "create", "verify", "restore", "prune"],
                    default="list")
     p.add_argument("--name", default="", help="backup name for verify/restore")

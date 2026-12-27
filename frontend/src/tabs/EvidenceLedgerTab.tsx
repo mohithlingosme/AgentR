@@ -243,7 +243,14 @@ function ClaimDetail({ claim, onSaved }: { claim: ClaimRow; onSaved: () => void 
             detail.reload();
             onSaved();
           }}
-          run={() => api.evidence.verifyClaim(String(claim.id), { status, actor, note: note.trim() })}
+          run={() => api.evidence.verifyClaim(String(claim.id), {
+            status,
+            actor,
+            note: note.trim(),
+            // Name the status this panel read, so a sign-off written from a stale screen is refused
+            // with 409 stale_version rather than replacing the one that landed first.
+            expected_status: claim.verification_version ?? claim.verification_status,
+          })}
         />
         <p className="text-[11.5px] text-ink-faint">{detail.data?.note}</p>
       </div>
@@ -264,7 +271,7 @@ function ClaimDetail({ claim, onSaved }: { claim: ClaimRow; onSaved: () => void 
           confirm={claim.code}
           disabled={!actor}
           onDone={onSaved}
-          run={() => api.evidence.deleteClaim(String(claim.id), { actor })}
+          run={() => api.evidence.deleteClaim(String(claim.id), { actor, confirm_code: claim.code })}
         />
       </div>
     </div>

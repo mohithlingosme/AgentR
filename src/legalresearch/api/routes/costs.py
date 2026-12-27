@@ -53,6 +53,20 @@ NO_PAYMENT_TEXT = (
 )
 
 
+def budget_default_policy() -> dict:
+    """Record the unresolved 200/500 default conflict wherever a budget is surfaced."""
+    compiled = float(Settings.model_fields["default_project_budget_inr"].default)
+    return {
+        "status": "pending_owner_decision",
+        "reference": "DEC-006 / DISC-011",
+        "compiled_default_project_budget_inr": compiled,
+        "env_example_default_project_budget_inr": 500.0,
+        "note": "the compiled fallback is 200 INR while .env.example sets "
+                "LRP_DEFAULT_PROJECT_BUDGET_INR=500; the effective value above is whatever the "
+                "running environment configured, and nothing widens a budget automatically",
+    }
+
+
 class ManualCostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -153,6 +167,8 @@ def paid_api_controls(project: models.ResearchProject, controller: CostControlle
                        "covers the call amount; a PENDING gate does not authorise a request",
         },
         "per_call_ceiling_inr": ceiling,
+        "max_run_spend_inr": float(getattr(cfg, "max_run_spend_inr", 0.0) or 0.0),
+        "global_spend_ceiling_inr": float(getattr(cfg, "global_spend_ceiling_inr", 0.0) or 0.0),
         "paid_apis_enabled_now": bool(approved_on_project and enabled_globally),
         "blocking_now": [
             reason for reason, cleared in (
@@ -198,6 +214,7 @@ def project_costs(
         "tally_by_direction": entry_tally(session, project.id),
         "paid_api_controls": paid_api_controls(project, controller, settings),
         "network_allowed": bool(project.allow_network),
+        "budget_default_policy": budget_default_policy(),
         "money_may_leave_this_platform": False,
         "guarantee": NO_PAYMENT_TEXT,
         "note": "spent_inr counts SPEND plus COMMIT rows net of REFUND/REVERSAL; "
@@ -263,24 +280,33 @@ def precheck(
                           description="the provider the caller is thinking about calling"),
     cost_class: str = Query(default=CostClass.FREE.value),
     estimated_inr: float = Query(default=0.0, ge=0, le=1_000_000),
+    pricing_known: bool = Query(
+        default=True,
+        description="false means the price could not be established; the gate refuses it "
+                    "rather than treating the cost as zero"),
+    run_id: int | None = Query(default=None, ge=1,
+                               description="optional run attribution for the per-run ceiling"),
     purpose: str = Query(default="", max_length=400),
     project: models.ResearchProject = Depends(deps.get_project),
     session: Session = Depends(deps.db_session),
     settings: Settings = Depends(deps.settings_dep),
 ) -> dict:
-    """``CostController.precheck(..., create_approval=False)``: the answer, no side effects on gates.
+    """``CostController.precheck(..., create_approval=False, dry_run=True)``: no gate side effects.
 
     Two views of the same wall are reported: the provider-shaped ``SpendDecision`` and what
     ``assert_budget_allows`` would do to a workflow step (it raises ``PermissionError``).
-    No HTTP request to any provider is made by asking this question.
+    No HTTP request to any provider is made by asking this question, and a dry run does not
+    consume a live approval record.
     """
     deps.stamp_project(request, project.id)
     cls = deps.coerce_or_400(cost_class, CostClass, "cost_class") or CostClass.FREE
     if not math.isfinite(float(estimated_inr)):
         return deps.refuse(400, "amount_not_finite", "estimated_inr must be a finite number")
     controller = CostController(session, project.id)
-    decision = controller.precheck(provider, cost_class=cls, estimated_inr=float(estimated_inr),
-                                   purpose=purpose, create_approval=False)
+    probe_estimate = float(estimated_inr) if pricing_known else None
+    decision = controller.precheck(provider, cost_class=cls, estimated_inr=probe_estimate,
+                                   purpose=purpose, create_approval=False,
+                                   run_id=run_id, dry_run=True)
     workflow_error = ""
     try:
         assert_budget_allows(session, project.id, float(estimated_inr))
@@ -292,13 +318,17 @@ def precheck(
         "dry_run": True,
         "no_request_sent": True,
         "approval_gate_created": False,
+        "approval_consumed": False,
         "asked": {"provider": provider, "cost_class": str(cls),
-                  "estimated_inr": round(float(estimated_inr), 4), "purpose": purpose},
+                  "estimated_inr": round(float(estimated_inr), 4),
+                  "pricing_known": bool(pricing_known), "run_id": run_id,
+                  "purpose": purpose},
         "decision": {
             "allowed": bool(decision.allowed),
             "reason": decision.reason,
             "requires_approval": bool(decision.requires_approval),
             "approval_id": decision.approval_id,
+            "pricing_known": bool(decision.pricing_known),
             "estimated_inr": round(float(decision.estimated_inr), 4),
             "remaining_inr": round(float(decision.remaining_inr), 4),
             "audit": deps.redact(dict(decision.audit or {})),
@@ -307,10 +337,11 @@ def precheck(
             {"allowed": True} if not workflow_error
             else {"allowed": False, "raises": "PermissionError", "message": workflow_error}),
         "budget": summary,
+        "budget_default_policy": budget_default_policy(),
         "paid_api_controls": paid_api_controls(project, controller, settings),
-        "note": "create_approval=False, so a refusal here opens no approval gate. It may still "
-                "append a blocked ApiUsage row and a cost.request_blocked audit row, because "
-                "the ledger is where refusals are recorded.",
+        "note": "create_approval=False and dry_run=True, so a refusal here opens no approval gate "
+                "and consumes no existing approval. It may still append a blocked ApiUsage row "
+                "and a cost.request_blocked audit row, because the ledger records refusals.",
     }
 
 
@@ -541,7 +572,10 @@ def costs_summary(
         "global_allow_paid_apis": bool(settings.allow_paid_apis),
         "global_offline_mode": bool(settings.offline_mode),
         "per_call_ceiling_inr": float(settings.max_single_paid_call_inr),
+        "max_run_spend_inr": float(getattr(settings, "max_run_spend_inr", 0.0) or 0.0),
+        "global_spend_ceiling_inr": float(getattr(settings, "global_spend_ceiling_inr", 0.0) or 0.0),
         "default_project_budget_inr": float(settings.default_project_budget_inr),
+        "budget_default_policy": budget_default_policy(),
         "spend_warning_threshold": float(settings.spend_warning_threshold),
         "blocked_api_calls_recorded": blocked_calls,
         "totals": totals, "projects": rows,

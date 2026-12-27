@@ -16,16 +16,106 @@ export interface NavItem {
   /** Tabs that count as this item, so the workspace strip and the sidebar agree. */
   slugs: string[];
   hint: string;
+  /** Which of the eight platform groups this item belongs to. */
+  group?: string;
+  /** False for a sub-page of another destination (the environment screen sits under Settings). */
+  destination?: boolean;
 }
 
-export const PLATFORM_NAV: NavItem[] = [
-  { key: "dashboard", label: "Dashboard", to: "/", slugs: [], hint: "every project on this machine, with its money and its gates" },
-  { key: "projects", label: "My research projects", to: "/projects", slugs: [], hint: "the full list, with stage and budget" },
-  { key: "new", label: "New research project", to: "/projects/new", slugs: [], hint: "the guided five-step brief" },
-  { key: "approvals", label: "Approval centre", to: "/approvals", slugs: [], hint: "every gate waiting on a named person" },
-  { key: "operations", label: "Operations", to: "/operations", slugs: [], hint: "diagnostics, storage, backups, recovery and maintenance" },
-  { key: "platform", label: "Platform settings", to: "/platform", slugs: [], hint: "providers, switches, budget defaults, database" },
+export interface NavGroup {
+  key: string;
+  label: string;
+  hint: string;
+  items: NavItem[];
+}
+
+const PLATFORM_TREE: NavGroup[] = [
+  {
+    key: "dashboard",
+    label: "Dashboard",
+    hint: "the command centre: every project, its money and its gates",
+    items: [
+      { key: "dashboard", label: "Dashboard / Command centre", to: "/", slugs: [], hint: "every project on this machine, with its money and its gates" },
+    ],
+  },
+  {
+    key: "opportunities",
+    label: "Opportunities",
+    hint: "discovery, qualification and what the research has produced so far",
+    items: [
+      { key: "opportunities", label: "Opportunity centre", to: "/opportunities", slugs: [], hint: "three intake engines and the Opportunity Register; no project is created here" },
+      { key: "qualification", label: "Qualification centre", to: "/qualification", slugs: [], hint: "ROQE gates, weighted criteria, ECI and the human qualification decision" },
+      { key: "portfolio", label: "Portfolio and opportunity tracking", to: "/portfolio", slugs: [], hint: "verified research records, typed value estimates and opt-in monitoring" },
+    ],
+  },
+  {
+    key: "projects",
+    label: "Projects",
+    hint: "research projects and the eighteen-section workspace",
+    items: [
+      { key: "projects", label: "Projects", to: "/projects", slugs: [], hint: "the full list, with stage and budget" },
+      { key: "new", label: "New research intake", to: "/projects/new", slugs: [], hint: "the guided five-step brief" },
+      { key: "workspace", label: "Project research workspace", to: "/workspace", slugs: [], hint: "open a project and its eighteen research sections" },
+    ],
+  },
+  {
+    key: "research-intelligence",
+    label: "Research Intelligence",
+    hint: "lawful sources, legal authority and the research cycle",
+    items: [
+      { key: "library", label: "Literature library", to: "/library", slugs: [], hint: "records, screening, deduplication by identifier" },
+      { key: "source-access", label: "Source access centre", to: "/source-access", slugs: [], hint: "six rights dimensions, the ten-step waterfall and action-point enforcement" },
+      { key: "legal", label: "Legal authority explorer", to: "/legal", slugs: [], hint: "as-of snapshots, commencement UNKNOWN, contrary authority reports" },
+      { key: "research-cycles", label: "Research cycle console", to: "/research-cycles", slugs: [], hint: "charter versions, human gates, iterations, change requests and stale outputs" },
+    ],
+  },
+  {
+    key: "manuscripts",
+    label: "Manuscripts & Publication",
+    hint: "the neutral master, readiness checks and the human-approved package",
+    items: [
+      { key: "manuscript-studio", label: "Manuscript studio", to: "/manuscript", slugs: [], hint: "neutral master, footnote maps, venue adaptations and readiness" },
+      { key: "publication", label: "Publication / CFP centre", to: "/publication", slugs: [], hint: "sixteen-artifact package assembly, human approval and calls for papers" },
+    ],
+  },
+  {
+    key: "approvals",
+    label: "Approvals",
+    hint: "every gate that needs a named person",
+    items: [
+      { key: "approvals", label: "Approval centre", to: "/approvals", slugs: [], hint: "every gate waiting on a named person" },
+    ],
+  },
+  {
+    key: "operations",
+    label: "Operations",
+    hint: "diagnostics, storage, backups and recovery",
+    items: [
+      { key: "operations", label: "Operations centre", to: "/operations", slugs: [], hint: "diagnostics, storage, backups, recovery and maintenance" },
+    ],
+  },
+  {
+    key: "settings",
+    label: "Settings",
+    hint: "platform switches and the environment configuration",
+    items: [
+      { key: "platform", label: "Settings", to: "/platform", slugs: [], hint: "providers, switches, budget defaults, database" },
+      { key: "environment", label: "Environment configuration", to: "/platform/environment", slugs: [], hint: "supported settings and credentials; secrets stay write-only and hidden", destination: false },
+    ],
+  },
 ];
+
+/** The eight groups in sidebar order; each item carries its group key. */
+export const NAV_GROUPS: NavGroup[] = PLATFORM_TREE.map((group) => ({
+  ...group,
+  items: group.items.map((item) => ({ ...item, group: group.key })),
+}));
+
+/** Every platform item, groups flattened in order (environment is a Settings sub-page). */
+export const PLATFORM_NAV: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
+
+/** The sixteen primary destinations named by the product brief. */
+export const DESTINATIONS: NavItem[] = PLATFORM_NAV.filter((item) => item.destination !== false);
 
 /** The research sections for one project. `to` is built against the open project. */
 export const RESEARCH_NAV: Omit<NavItem, "to">[] = [
@@ -40,6 +130,7 @@ export const RESEARCH_NAV: Omit<NavItem, "to">[] = [
   { key: "review", label: "Peer review", slugs: ["peer-review"], hint: "simulated reviewer reports, stored as machine-derived" },
   { key: "journals", label: "Journal discovery", slugs: ["journals"], hint: "venues, legitimacy checks and fit — kept apart" },
   { key: "publication", label: "Publication packages", slugs: ["publication"], hint: "the package a person sends; nothing sends itself" },
+  { key: "readiness", label: "Readiness & gates", slugs: ["readiness"], hint: "four-state readiness, human approval, evidence review, unified packets and feedback" },
   { key: "settings", label: "Project settings", slugs: ["settings"], hint: "scope, budget, switches and deletion" },
 ];
 

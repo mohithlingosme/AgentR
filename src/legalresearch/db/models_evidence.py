@@ -18,7 +18,7 @@ from legalresearch.db.base import Base
 from legalresearch.db.types import EnumText, TimestampMixin
 from legalresearch.db.models_sources import ResearchSource
 from legalresearch.domain.enums import (
-    ApprovalState, OriginalityFinding, ProvenanceKind, ReviewerStatus, SourceKind,
+    ApprovalState, NoveltyClass, OriginalityFinding, ProvenanceKind, ReviewerStatus, SourceKind,
     VerificationStatus,
 )
 from legalresearch.domain.timeutils import utc_now
@@ -192,6 +192,14 @@ class OriginalityReport(Base, TimestampMixin):
         default=OriginalityFinding.INSUFFICIENT_EVIDENCE,
         nullable=False,
     )
+    # The charter's outcome word for the *claim*, kept beside the proximity grade: a finding of
+    # STRONGLY_DIFFERENTIATED over an unsearched corpus is not a supported gap (LRAI-PRD-007 TASK-04).
+    novelty_class: Mapped[NoveltyClass] = mapped_column(
+        EnumText(NoveltyClass),
+        default=NoveltyClass.UNCERTAIN,
+        nullable=False,
+    )
+    novelty_basis: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     dimensions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     existing_landscape: Mapped[str] = mapped_column(Text, default="", nullable=False)
     closest_studies: Mapped[list] = mapped_column(JSON, default=list, nullable=False)

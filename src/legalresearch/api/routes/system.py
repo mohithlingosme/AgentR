@@ -8,20 +8,26 @@ connection you have not tested is reported as untested, not as working.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from legalresearch import __version__
 from legalresearch.api import deps
+from legalresearch.api.routes.environment import env_config_path
 from legalresearch.config import Settings
 from legalresearch.db import models
 from legalresearch.db.base import db_stats, get_engine
 from legalresearch.db.fts import has_fts
 from legalresearch.domain.enums import ApprovalState
 from legalresearch.providers import registry
+from legalresearch.services import capabilities as capability_service
+from legalresearch.services import confidentiality as _confidentiality
 from legalresearch.services import ingest as ingest_service
 from legalresearch.services import projects as project_service
+from legalresearch.services.environment_config import EnvironmentConfigManager
 
 router = APIRouter(tags=["system"])
 
@@ -115,6 +121,8 @@ def read_settings(settings: Settings = Depends(deps.settings_dep)) -> dict:
             "auto_run_llm_tasks": bool(settings.auto_run_llm_tasks),
             "allow_manuscript_text_to_external_llm":
                 bool(settings.allow_manuscript_text_to_external_llm),
+            "allow_confidential_source_to_external_llm":
+                bool(settings.allow_confidential_source_to_external_llm),
             "openai_compatible_free_tier": bool(settings.openai_compatible_free_tier),
         },
         "uploads": {
@@ -131,6 +139,42 @@ def read_settings(settings: Settings = Depends(deps.settings_dep)) -> dict:
         "paid_providers_enabled": list(settings.paid_providers_enabled()),
         "flags": public,
     }
+
+
+def _capability_manager(
+    env_path: Path = Depends(env_config_path),
+) -> EnvironmentConfigManager:
+    return EnvironmentConfigManager(env_path=env_path)
+
+
+@router.get("/system/data-transfer",
+            summary="What an external model transfer would send, where, and under which approval")
+def data_transfer(
+    project: str = "",
+    session: Session = Depends(deps.db_session),
+    settings: Settings = Depends(deps.settings_dep),
+) -> dict:
+    """Disclosure shown before any external transfer (`LRAI-SEC-003`).
+
+    Read-only: names the destination, data categories, purpose, what is known about retention and
+    training terms, and the approval record version currently valid for that destination. With
+    ``project`` it also reports the project's approval state and restricted document count.
+    """
+    project_id: int | None = None
+    if project.strip():
+        project_id = deps.project_by_ident(session, project.strip()).id
+    return _confidentiality.disclosure(session, settings, project_id)
+
+
+@router.get("/system/capabilities",
+            summary="Read-only capability, budget, config and backup snapshot")
+def capabilities(
+    session: Session = Depends(deps.db_session),
+    settings: Settings = Depends(deps.settings_dep),
+    manager: EnvironmentConfigManager = Depends(_capability_manager),
+) -> dict:
+    """Compose existing read-only views; nothing is contacted, written or spent."""
+    return capability_service.snapshot(session, settings, manager)
 
 
 @router.get("/system/model", summary="Ask the local runtime what it can actually run")

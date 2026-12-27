@@ -24,6 +24,7 @@ from legalresearch.domain.normalise import (
 )
 from legalresearch.domain.timeutils import utc_now
 from legalresearch.providers.base import NormalizedRecord, SearchRequest, SearchResponse
+from legalresearch.services import versions
 from legalresearch.services.projects import next_code
 
 log = logging.getLogger(__name__)
@@ -331,6 +332,8 @@ def record_search(session: Session, project_id: int, provider: str, request: Sea
         cost_inr=cost_inr,
         cache_hit=response.cache_hit,
         duration_ms=response.duration_ms,
+        # LRAI-ENG-006: a search strategy is only reproducible if the recipe that built it is known.
+        notes=versions.notes_line({"query_code": request.code or request.label or ""}),
     )
     session.add(entry)
     session.flush()

@@ -140,7 +140,8 @@ def _budget(ctx) -> dict:
 
 
 def _http(ctx) -> HttpGateway:
-    return HttpGateway(ctx.session, ctx.project.id, ctx.settings)
+    return HttpGateway(ctx.session, ctx.project.id, ctx.settings,
+                       run_id=getattr(ctx.engine.run_row, "id", None))
 
 
 def _resumable(ctx, factory):
@@ -1730,6 +1731,7 @@ def _package(ctx) -> dict:
         "code": result.get("code"),
         "journal": journal.code,
         "path": result.get("package_path"),
+        "effect_key": ctx.effect_key("submission_package"),
         "files": result.get("files", [])[:20],
         "compliance_gaps": [clean_ws(str(g))[:200] for g in (result.get("compliance_gaps") or [])][:12],
         "checklist_items": len(result.get("checklist") or []),
@@ -1757,6 +1759,7 @@ def _exports(ctx) -> dict:
     posture = export.posture(session, ctx.project.id)
     summary = {
         "directory": bundle["directory"],
+        "effect_key": ctx.effect_key("export_bundle"),
         "files": sorted(bundle["files"].keys()) if isinstance(bundle.get("files"), dict)
         else bundle.get("files", [])[:20],
         "warnings": bundle.get("warnings", [])[:10],
@@ -1850,6 +1853,7 @@ def _run_report(ctx) -> dict:
     report = {
         "markdown": str(markdown_path),
         "json": str(json_path),
+        "effect_key": ctx.effect_key("run_report"),
         "steps_done": summary["steps_done"],
         "steps_total": summary["steps_total"],
         "pending_decisions": [str(a.gate) for a in pending][:20],
@@ -1934,13 +1938,15 @@ def _a08_payment(ctx) -> dict:
         amount_inr=float(amount),
         purpose=clean_ws(str(ctx.payload.get("purpose", f"APC for {package.get('code', '')}")))[:300],
         cost_class=CostClass.PAID,
-        receipt_url=clean_ws(str(ctx.payload.get("receipt_url", "")))[:500],
-        vendor=clean_ws(str(ctx.payload.get("vendor", "")))[:200],
-        actor=clean_ws(str(ctx.payload.get("actor", "researcher")))[:64],
+        approved_by=clean_ws(str(ctx.payload.get("actor", "researcher")))[:64] or "researcher",
+        provider=clean_ws(str(ctx.payload.get("vendor", "")))[:200],
+        receipt=clean_ws(str(ctx.payload.get("receipt_url", "")))[:500],
+        effect_key=ctx.effect_key("manual_cost"),
     )
     return {
         "gate": ApprovalGate.MAKE_PAYMENT.value,
         "cost_entry_id": getattr(entry, "id", None),
+        "effect_key": ctx.effect_key("manual_cost"),
         "amount_inr": float(amount),
         "budget": _budget(ctx),
         "headline": f"author-reported payment of INR {float(amount):.2f} recorded in the cost ledger",

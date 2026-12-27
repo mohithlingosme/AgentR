@@ -62,6 +62,7 @@ class RunQueue(Base, TimestampMixin):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime)
     attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    fencing_token: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(200))
     payload_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)

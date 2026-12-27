@@ -88,7 +88,8 @@ SQLite allows one writer. The design therefore separates network work from datab
 
 - `CostController.precheck` runs before every outbound request and LLM call.
 - `CostClass`: FREE / FREE_KEY_REQUIRED / OPTIONAL_PAID / PAID / HUMAN / LOCAL. Paid classes
-  are refused while `allow_paid_apis=false`; project budget is ₹200 by default; paid API
+  are refused while `allow_paid_apis=false`; the shipped configuration sets a ₹500 project
+  budget (compiled fallback ₹200); paid API
   budget is ₹0 by default.
 - A hosted model is only admissible when `LRP_OPENAI_COMPATIBLE_FREE_TIER=true` (declared
   no-cost). Manuscript text still requires `LRP_ALLOW_MANUSCRIPT_TEXT_TO_EXTERNAL_LLM=true`

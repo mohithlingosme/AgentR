@@ -248,6 +248,27 @@ class OriginalityFinding(StrEnum):
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
 
+class NoveltyClass(StrEnum):
+    """Whether the claimed gap survives the search — `LRAI-PRD-007` TASK-04.
+
+    ``OriginalityFinding`` is a proximity grade: it describes how close the collected corpus
+    looks. It cannot answer the question the charter actually asks, because a project with
+    twelve stored papers and no answered search is *close to nothing* and still reads as
+    differentiated. This enum carries the five outcome words the charter names, and each one
+    is derived from evidence the platform holds, not from the overlap number alone.
+
+    ``SUPPORTED`` is the strongest value on purpose. There is deliberately no "novelty
+    confirmed": the claim stays provisional until a named human settles the
+    ``ORIGINALITY_CONCLUSION`` gate (TASK-05).
+    """
+
+    SUPPORTED = "SUPPORTED"        # every gap ingredient the charter lists is on record
+    PROBABLE = "PROBABLE"          # differentiated and searched, but a leg of the evidence is thin
+    UNCERTAIN = "UNCERTAIN"        # unanswered searches, shallow screening or contested overlap
+    PRE_EMPTED = "PRE_EMPTED"      # a collected record already answers the same question
+    NO_GAP = "NO_GAP"              # nothing unresolved is being claimed as a gap
+
+
 class TaskKind(StrEnum):
     DETERMINISTIC = "DETERMINISTIC"
     LLM_ANALYTICAL = "LLM_ANALYTICAL"

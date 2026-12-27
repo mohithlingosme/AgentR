@@ -1,19 +1,23 @@
 """Project lifecycle helpers and sequential record codes."""
 from __future__ import annotations
 
+import json
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from legalresearch.config import get_settings
 from legalresearch.db import models
-from legalresearch.db.models_queue import QUEUED, WAITING_APPROVAL
+from legalresearch.db.models_queue import CLAIMED, QUEUED, RUNNING, WAITING_APPROVAL
+from legalresearch.domain import identity as actor_rules
+from legalresearch.domain import stages as stage_rules
 from legalresearch.domain.enums import ApprovalGate, ApprovalState, StageId
-from legalresearch.domain.timeutils import utc_now
+from legalresearch.domain.timeutils import iso, utc_now
 from legalresearch.services import queue as queue_service
+from legalresearch.services import versioning
 
 CODE_PREFIXES = {
     "source": "SRC",
@@ -116,17 +120,44 @@ def list_projects(session: Session, status: str | None = None, limit: int = 100)
     return list(session.scalars(stmt).all())
 
 
-def set_stage(session: Session, project_id: int, stage: StageId | str, actor: str = "orchestrator") -> None:
+def set_stage(session: Session, project_id: int, stage: StageId | str, actor: str = "orchestrator",
+              *, expected_stage: str = "", reason: str = "",
+              actor_kind: str = "") -> dict:
+    """Move a project to a named stage and return what that move means.
+
+    Three things are enforced here rather than in a screen:
+
+    * the target has to be one of the 16 documented stages, and a stage the platform does not know
+      is an error rather than a value to store;
+    * **the writer may name the stage it saw.** ``expected_stage`` is the version precondition that
+      ``POST /projects/{ident}/stage`` carries from its body or its ``If-Match`` header. A researcher
+      dragging a project forward while a pipeline step parks it elsewhere would otherwise have one of
+      the two writes disappear without trace; now the loser gets ``StalePrecondition`` (409).
+    * the move is **recorded as what it was**. ``stage_rules.classify_move`` names the stages a forward
+      jump passed over, and that goes into the audit row, so a project sitting at case-law analysis
+      with no screening step in its history is visible as a jump rather than reading as progress.
+
+    Direction itself is not a gate: going back is routine research work and skipping ahead is what a
+    single-step run against an existing corpus does. Both are allowed and both are described.
+    """
     project = session.get(models.ResearchProject, project_id)
     if project is None:
-        return
+        return {}
     member = StageId.coerce(stage, None)
     if member is None:
         raise ValueError(f"unknown stage: {stage}")
-    before = str(project.current_stage)
+    before = str(project.current_stage or "")
+    versioning.check_state(before, expected_stage, resource="stage",
+                           identity=str(project.code or project_id))
+    move = stage_rules.classify_move(before, str(member))
     project.current_stage = member
     audit(session, project_id, "project.stage_set", "research_project", project_id,
-          before={"stage": before}, after={"stage": member.value}, actor=actor)
+          before={"stage": before},
+          after={"stage": member.value, "move": move["kind"], "skipped_stages": move["skipped"],
+                 "distance": move["distance"], "reason": reason[:500],
+                 "expected_stage": str(expected_stage or "")},
+          actor=actor, actor_kind=actor_kind or "SYSTEM")
+    return move
 
 
 def audit(session: Session, project_id: int | None, action: str, entity_type: str = "",
@@ -148,6 +179,61 @@ def audit(session: Session, project_id: int | None, action: str, entity_type: st
     return row
 
 
+#: The one canonical transition table for every approval gate: only a PENDING record moves, and
+#: only to a final decision or EXPIRED. The terminal states never transition again.
+APPROVAL_TRANSITIONS: dict[str, frozenset[str]] = {
+    ApprovalState.NOT_REQUIRED.value: frozenset(),
+    ApprovalState.PENDING.value: frozenset({
+        ApprovalState.APPROVED.value, ApprovalState.REJECTED.value, ApprovalState.EXPIRED.value,
+    }),
+    ApprovalState.APPROVED.value: frozenset(),
+    ApprovalState.REJECTED.value: frozenset(),
+    ApprovalState.EXPIRED.value: frozenset(),
+}
+
+
+def approval_transitions(state: ApprovalState | str) -> frozenset[str]:
+    """The states ``state`` may legally move to; empty for a terminal approval."""
+    return APPROVAL_TRANSITIONS.get(str(getattr(state, "value", state) or "").upper(), frozenset())
+
+
+def approval_subject_version(record: models.ApprovalRecord) -> str:
+    """The object version this gate was raised against, if the request named one."""
+    payload = dict(record.payload or {})
+    for key in ("subject_version", "version"):
+        value = payload.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
+
+
+def _validate_decision_binding(approval: models.ApprovalRecord, *,
+                               expected_subject_version: str = "",
+                               expected_scope: dict | None = None) -> None:
+    """Refuse a decision that was formed against a different object version or scope."""
+    want_version = str(expected_subject_version or "").strip()
+    if want_version:
+        actual_version = approval_subject_version(approval)
+        if actual_version != want_version:
+            raise versioning.StalePrecondition(
+                resource="approval_subject", identity=approval.id,
+                expected=want_version, actual=actual_version,
+                detail=(f"approval {approval.id} was raised for object version "
+                        f"{actual_version or 'unspecified'}, not {want_version}"))
+    if expected_scope:
+        scope = dict(approval.scope_json or {})
+        mismatched = sorted(key for key, value in dict(expected_scope).items()
+                            if scope.get(key) != value)
+        if mismatched:
+            raise versioning.StalePrecondition(
+                resource="approval_scope", identity=approval.id,
+                expected=json.dumps(dict(expected_scope), sort_keys=True, default=str),
+                actual=json.dumps(scope, sort_keys=True, default=str),
+                detail=(f"approval {approval.id} scope does not cover the decision's expected "
+                        f"scope (mismatched: {', '.join(mismatched)})"),
+                mismatched_keys=mismatched)
+
+
 def request_approval(
     session: Session,
     project_id: int,
@@ -161,8 +247,16 @@ def request_approval(
     requested_by: str = "orchestrator",
     estimated_cost_inr: float = 0.0,
     task_id: int | None = None,
+    expires_at: datetime | None = None,
+    scope_json: dict | None = None,
 ) -> models.ApprovalRecord:
-    """Open a human gate. Automated code can only ever create PENDING records."""
+    """Open a human gate. Automated code can only ever create PENDING records.
+
+    ``expires_at`` and ``scope_json`` let a caller bind the decision to one destination and one
+    data category (LRAI-SEC-003); the decision still belongs to a named human. A pending request
+    is reused only when the scope and task it was raised for are unchanged: silently returning a
+    stale scope would let a decision meant for one object cover another.
+    """
     member = ApprovalGate.coerce(gate, None)
     if member is None:
         raise ValueError(f"unknown approval gate: {gate}")
@@ -176,6 +270,14 @@ def request_approval(
         )
     )
     if existing:
+        if (existing.scope_json or {}) != (scope_json or {}):
+            raise ValueError(
+                f"a PENDING approval for {member.value} on {subject_type}:{subject_id} already "
+                "exists with a different scope; decide or expire it before asking again")
+        if existing.task_id is not None and task_id is not None and existing.task_id != task_id:
+            raise ValueError(
+                f"a PENDING approval for {member.value} on {subject_type}:{subject_id} already "
+                "exists for a different task; decide or expire it before asking again")
         return existing
     approval = models.ApprovalRecord(
         project_id=project_id,
@@ -189,11 +291,15 @@ def request_approval(
         requested_by=requested_by,
         estimated_cost_inr=estimated_cost_inr,
         task_id=task_id,
+        expires_at=expires_at,
+        scope_json=scope_json,
     )
     session.add(approval)
     session.flush()
     audit(session, project_id, "approval.requested", "approval_record", approval.id,
-          after={"gate": member.value, "subject": f"{subject_type}:{subject_id}"},
+          after={"gate": member.value, "subject": f"{subject_type}:{subject_id}",
+                 "scope": scope_json or {},
+                 "expires_at": expires_at.isoformat() if expires_at else None},
           actor=requested_by)
     return approval
 
@@ -206,8 +312,24 @@ def decide_approval(
     decided_by: str,
     note: str = "",
     actor_kind: str = "USER",
+    expected_state: str = "",
+    expected_subject_version: str = "",
+    expected_scope: dict | None = None,
 ) -> models.ApprovalRecord:
-    """Resolve a gate. Restricted to a named human actor by design."""
+    """Resolve a gate. Restricted to a named human actor by design.
+
+    ``expected_state`` is an optional precondition for a caller that read the gate and wants to
+    know its write applied to what it saw; a mismatch is a ``StalePrecondition`` (409), not a
+    silent no-op. ``expected_subject_version`` and ``expected_scope`` bind the decision to the
+    object version and scope the signer reviewed. Without a precondition, a gate that is already
+    final keeps its first decision and returns it unchanged, which is what makes a retried click
+    idempotent. A gate whose expiry passed is moved to EXPIRED and refused: it can never be
+    approved late.
+
+    The claim below is what makes that guarantee hold when two people sign at the same moment.
+    Before it, both read ``PENDING``, both wrote, and the last commit replaced the first
+    researcher's name while both audit rows survived.
+    """
     approval = session.get(models.ApprovalRecord, approval_id)
     if approval is None:
         raise ValueError(f"approval {approval_id} not found")
@@ -215,10 +337,78 @@ def decide_approval(
         raise PermissionError(
             "approval gates may only be resolved by a human actor; automated callers are refused"
         )
-    if approval.state in (ApprovalState.APPROVED, ApprovalState.REJECTED):
+    if ApprovalGate.coerce(approval.gate, None) is None:
+        raise ValueError(
+            f"approval {approval_id} names an unrecognised gate {approval.gate!r}; refusing to "
+            "resolve it (deny by default)")
+    operator = str(getattr(get_settings(), "operator_name", "") or "")
+    if not actor_rules.is_human_actor_name(decided_by, operator_name=operator):
+        raise PermissionError(
+            "approval gates may only be resolved by a named human actor; "
+            f"{str(decided_by or '')!r} is not an accepted human signature")
+    decided_by = actor_rules.canonical_actor_name(decided_by)
+    versioning.check_state(approval.state, expected_state, resource="approval", identity=approval_id)
+    _validate_decision_binding(approval, expected_subject_version=expected_subject_version,
+                               expected_scope=expected_scope)
+    current = str(getattr(approval.state, "value", approval.state) or "")
+    target = ApprovalState.APPROVED if approve else ApprovalState.REJECTED
+    if current in (ApprovalState.APPROVED.value, ApprovalState.REJECTED.value):
         return approval
-    approval.state = ApprovalState.APPROVED if approve else ApprovalState.REJECTED
-    approval.decided_at = utc_now()
+    if current == ApprovalState.EXPIRED.value:
+        raise versioning.ApprovalExpired(approval_id=approval.id,
+                                         expired_at=iso(approval.expires_at) or "")
+    if target.value not in approval_transitions(current):
+        raise versioning.StalePrecondition(
+            resource="approval", identity=approval_id,
+            expected=str(expected_state or ApprovalState.PENDING.value), actual=current,
+            detail=f"approval {approval_id} is {current}; {target.value} is not a legal transition")
+    now = utc_now()
+    expires = _as_utc(approval.expires_at)
+    if expires is not None and expires <= now:
+        expired_ok = versioning.claim_state(
+            session, approval, field="state", from_states=(ApprovalState.PENDING,),
+            values={"state": ApprovalState.EXPIRED, "decided_at": now,
+                    "decision_note": "expired before a human decision"})
+        if not expired_ok:
+            refresh = str(approval.state or "")
+            if refresh == ApprovalState.EXPIRED.value:
+                raise versioning.ApprovalExpired(approval_id=approval.id,
+                                                 expired_at=iso(approval.expires_at) or "")
+            winner = dict(approval.payload or {})
+            raise versioning.StalePrecondition(
+                resource="approval", identity=approval_id,
+                expected=ApprovalState.PENDING.value, actual=refresh,
+                detail=f"the gate was decided as {refresh} by "
+                       f"{winner.get('decided_by_name') or 'another signer'} while this decision was in flight",
+                decided_by=str(winner.get("decided_by_name") or ""),
+                decided_at=(approval.decided_at.isoformat() if approval.decided_at else ""))
+        audit(session, approval.project_id, "approval.expired", "approval_record", approval.id,
+              after={"gate": str(approval.gate), "expired_at": iso(approval.expires_at),
+                     "attempted_by": str(decided_by or "")[:200], "decision": target.value},
+              actor="system", actor_kind="SYSTEM")
+        session.flush()
+        # A refusal is raised as an exception, which makes the request dependency roll back its
+        # transaction. The EXPIRED transition and its audit row are therefore committed on their
+        # own first, so the recorded expiry (and the block it proves) cannot be rolled away.
+        session.commit()
+        raise versioning.ApprovalExpired(approval_id=approval.id,
+                                         expired_at=iso(approval.expires_at) or "")
+    if not versioning.claim_state(session, approval, field="state",
+                                  from_states=(ApprovalState.PENDING,),
+                                  values={"state": target, "decided_at": now}):
+        # The gate was PENDING when this caller looked and was final by the time it wrote. That is
+        # not a replay of a settled decision (200, nothing changed) — it is a lost race, and saying
+        # so is the only way this signer learns their name never reached the record.
+        winner = dict(approval.payload or {})
+        raise versioning.StalePrecondition(
+            resource="approval", identity=approval_id, expected=ApprovalState.PENDING.value,
+            actual=str(approval.state),
+            detail=f"the gate was decided as {approval.state} by "
+                   f"{winner.get('decided_by_name') or 'another signer'} while this decision was in flight",
+            decided_by=str(winner.get("decided_by_name") or ""),
+            decided_at=(approval.decided_at.isoformat() if approval.decided_at else ""))
+    approval.state = target
+    approval.decided_at = now
     approval.decision_note = note
     approval.decided_by_user_id = None
     if decided_by.isdigit():
@@ -254,6 +444,8 @@ def handoff_approved_step(session: Session, approval: models.ApprovalRecord, *,
     different step is respected — the decision stands, but it starts nothing it does not cover.
     Returns the woken/enqueued queue id, or None when no step is governed.
     """
+    if approval.consumed_at is not None:
+        return None
     if not approval.task_id:
         # Cost approvals carry a scope but no step: their consumption happens when the spend
         # is actually made, not when the gate is decided.
@@ -275,7 +467,7 @@ def handoff_approved_step(session: Session, approval: models.ApprovalRecord, *,
         .where(models.RunQueue.project_id == approval.project_id,
                models.RunQueue.step_code == step_code,
                models.RunQueue.state == WAITING_APPROVAL)
-        .order_by(models.RunQueue.id.desc()))
+        .order_by(models.RunQueue.id.desc()).limit(1))
     if parked is not None:
         parked.state = QUEUED
         parked.available_at = now
@@ -286,6 +478,23 @@ def handoff_approved_step(session: Session, approval: models.ApprovalRecord, *,
         approval.consumed_at = now
         session.flush()
         return int(parked.id)
+
+    active = session.scalar(
+        select(models.RunQueue)
+        .where(models.RunQueue.project_id == approval.project_id,
+               models.RunQueue.step_code == step_code,
+               models.RunQueue.state.in_((QUEUED, CLAIMED, RUNNING)))
+        .order_by(models.RunQueue.id.desc()).limit(1))
+    if active is not None:
+        # The successor is already scheduled (for example a queued retry). Consume the approval
+        # and record the decision on that row rather than scheduling duplicate work.
+        session.add(models.RunEvent(run_queue_id=active.id,
+                                    project_id=approval.project_id,
+                                    kind="gate_decided",
+                                    detail_json={**detail, "reused_active": True}))
+        approval.consumed_at = now
+        session.flush()
+        return int(active.id)
 
     attempt = int(session.scalar(
         select(func.max(models.RunQueue.attempt))
@@ -305,7 +514,7 @@ def handoff_approved_step(session: Session, approval: models.ApprovalRecord, *,
 
 def cascade_gate_siblings(session: Session, approval: models.ApprovalRecord, *,
                           approve: bool, decided_by: str, note: str = "") -> int:
-    """Resolve the other PENDING requests that ask for the *same* gate. Returns how many.
+    """Resolve the other PENDING requests that ask for the *same* gate. Returns how many this call moved.
 
     A gate is one human decision, but two subsystems can ask for it: the pipeline opens it
     against the step (``subject_type="task"``) and, say, the originality engine opens it against
@@ -320,7 +529,14 @@ def cascade_gate_siblings(session: Session, approval: models.ApprovalRecord, *,
         models.ApprovalRecord.state == ApprovalState.PENDING,
         models.ApprovalRecord.id != approval.id,
     )).all())
+    moved = 0
     for row in siblings:
+        if not versioning.claim_state(session, row, field="state",
+                                      from_states=(ApprovalState.PENDING,),
+                                      values={"state": ApprovalState.APPROVED if approve
+                                              else ApprovalState.REJECTED, "decided_at": utc_now()}):
+            continue  # this sibling was decided on its own; the audit row below is not ours to write
+        moved += 1
         row.state = ApprovalState.APPROVED if approve else ApprovalState.REJECTED
         row.decided_at = utc_now()
         row.decided_by_user_id = approval.decided_by_user_id
@@ -338,7 +554,9 @@ def cascade_gate_siblings(session: Session, approval: models.ApprovalRecord, *,
               after={"gate": str(approval.gate), "decided_by": decided_by,
                      "cascaded_from": approval.id},
               actor=decided_by, actor_kind="USER")
-    return len(siblings)
+        if approve:
+            handoff_approved_step(session, row, decided_by=decided_by)
+    return moved
 
 
 def pending_approvals(session: Session, project_id: int | None = None) -> list[models.ApprovalRecord]:
@@ -353,7 +571,8 @@ def is_approved(session: Session, project_id: int, gate: ApprovalGate | str,
     member = ApprovalGate.coerce(gate, None)
     if member is None:
         return False
-    stmt = select(models.ApprovalRecord.id).where(
+    now = utc_now()
+    stmt = select(models.ApprovalRecord.id, models.ApprovalRecord.expires_at).where(
         models.ApprovalRecord.project_id == project_id,
         models.ApprovalRecord.gate == member,
         models.ApprovalRecord.state == ApprovalState.APPROVED,
@@ -362,7 +581,64 @@ def is_approved(session: Session, project_id: int, gate: ApprovalGate | str,
         stmt = stmt.where(models.ApprovalRecord.subject_type == subject_type)
     if subject_id != "":
         stmt = stmt.where(models.ApprovalRecord.subject_id == str(subject_id))
-    return session.scalar(stmt) is not None
+    for row_id, expires_at in session.execute(stmt):
+        expires = _as_utc(expires_at)
+        if expires is not None and expires <= now:
+            continue
+        return row_id is not None
+    return False
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def approval_version(record: models.ApprovalRecord) -> str:
+    """A stable version string for the record's current state; changes when it is updated."""
+    stamp = _as_utc(record.updated_at) or _as_utc(record.decided_at) or utc_now()
+    return f"APR-{record.id}-R{int(stamp.timestamp())}"
+
+
+def find_approved(session: Session, project_id: int, gate: ApprovalGate | str, *,
+                  subject_type: str = "", subject_id: object = "",
+                  destination: str = "", category: str = "",
+                  require_scope: bool = False) -> models.ApprovalRecord | None:
+    """Return the newest *valid* APPROVED record for the request, or ``None``.
+
+    Unlike :func:`is_approved`, this enforces expiry, destination binding and data category when
+    asked, which is what an external transfer needs: a stale or differently-scoped approval is not
+    a valid consent for this transfer.
+    """
+    member = ApprovalGate.coerce(gate, None)
+    if member is None:
+        return None
+    stmt = select(models.ApprovalRecord).where(
+        models.ApprovalRecord.project_id == project_id,
+        models.ApprovalRecord.gate == member,
+        models.ApprovalRecord.state == ApprovalState.APPROVED,
+    )
+    if subject_type:
+        stmt = stmt.where(models.ApprovalRecord.subject_type == subject_type)
+    if subject_id != "":
+        stmt = stmt.where(models.ApprovalRecord.subject_id == str(subject_id))
+    stmt = stmt.order_by(models.ApprovalRecord.decided_at.desc(), models.ApprovalRecord.id.desc())
+    now = utc_now()
+    for row in session.scalars(stmt):
+        expires = _as_utc(row.expires_at)
+        if expires is not None and expires <= now:
+            continue
+        if row.consumed_at is not None:
+            continue
+        if require_scope:
+            scope = dict(row.scope_json or {})
+            if destination and scope.get("destination") != destination:
+                continue
+            if category and category not in (scope.get("categories") or []):
+                continue
+        return row
+    return None
 
 
 def delete_project(session: Session, project_id: int, *, confirm_code: str) -> dict:

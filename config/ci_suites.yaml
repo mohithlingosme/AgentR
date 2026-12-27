@@ -1,0 +1,117 @@
+# Suite ownership for `LRAI-TST-014` (continuous integration and regression protection).
+#
+# Why a file instead of markers on the tests: a marker has to be added to each of 58 modules and
+# silently disappears when a module is renamed, whereas this list is *checked* —
+# `scripts/check_ci_suites.py` fails when a `tests/test_*.py` exists here under no suite, or is
+# listed but absent. So the day a new adversarial test is written, CI notices if nobody decided
+# how fast it must run.
+#
+# The three suites are a latency contract, not three views of the same list. The wall times below
+# were measured on 2026-12-22 after LRAI-PRD-006 and LRAI-OPP-006 by running each run-set once,
+# sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
+# network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
+# deselected. A CI
+# container is not this machine, so treat them as a ratio rather than a promise: the contract is that
+# the critical rules report about half as fast as everything does, and that nothing is skipped to get
+# there.
+#
+#   smoke     — the repository's own consistency. 5 modules, 103 tests, 23s. The checks that catch
+#               the failures a large diff makes most often: a dependency direction that broke, a
+#               documented count that no longer matches the code, a network call that slipped into
+#               the default offline path.
+#   critical  — the release-blocking rules: who may decide (actor kinds, gates), whose rows you may
+#               touch (project scope), whether a lost race writes (version preconditions, queue
+#               leases), whether money or the outside world can be reached (budget, SSRF, bind
+#               policy), whether what an agent touches at runtime stays inside its declared scope,
+#               what may leave the machine as manuscript or confidential text, and whether the
+#               schema can be built and rebuilt (migrations).
+#               31 modules, 748 tests, 223s measured 2026-12-22 after LRAI-PRD-006 and LRAI-OPP-006.
+#   full      — everything, including the feature-shaped and provider-shaped modules. It is a
+#               superset of the other two and always runs on a push; the point of the split is that
+#               a regression in a critical rule fails in a few minutes instead of waiting the
+#               whole suite (measured 481s on 2026-12-22 after LRAI-OPP-006), and that the fast
+#               gate is the one a reviewer watches.
+#
+# `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
+# service or model changes, so a change under `src/legalresearch/db/` runs every module that touches
+# the models, whether or not anyone filed it under a suite.
+#
+# Ownership, as `scripts/check_ci_suites.py` reads it: a module is declared in exactly one list, and
+# running a suite means running it together with every faster suite. So `--list critical` selects
+# `smoke` + `critical`, and `--list full` selects every module. A declaration in two lists is an
+# error rather than a harmless redundancy, because the faster list's reason for being there stops
+# being checked the moment someone adds the same file to the slower one.
+
+smoke:
+  - test_architecture.py          # allowed dependency directions, thin routes
+  - test_ci_suites.py             # this file owns every test, and the selection is derived honestly
+  - test_truthful_claims.py       # README/docs numbers recomputed from the live code
+  - test_offline_guard.py         # no outbound call on the default offline path
+  - test_workflow.py              # the step/gate definition the whole product is built on
+
+critical:
+  # who may decide
+  - test_gate_adversarial.py      # an automated signer cannot open, decide or flip a gate
+  - test_gate_blocking.py         # a gated step cannot run while its gate is unsettled
+  - test_gate_concurrency.py      # two deciders: one wins, the loser reads the settled row
+  - test_gate_transactions.py     # a decision and its audit row commit or roll back together
+  - test_project_scope.py         # a project's address cannot reach another project's rows
+  - test_decision_preconditions.py  # stale sign-offs refused, and a refusal writes nothing
+  - test_stage_transitions.py     # stage moves are named, directed and preconditioned
+  - test_citation_verification.py  # a citation is verified against a stored source, not asserted
+  - test_evidence.py              # the ledger's own rules: support, pinpoint, verification state
+  - test_manuscript_qualification.py  # a claim no human settled cannot export or be drafted as settled
+  - test_novelty_coverage.py      # a novelty claim needs a search the provider actually answered
+  - test_opportunity_dedup.py     # folds need an exact identifier or a named human, and undo cleanly
+  # whether a record can say what produced it
+  - test_reproducibility.py       # prompt/rubric/rule digests move only when the instructions do
+  # what a retrieved source is allowed to say to a model
+  - test_prompt_isolation.py      # payload stays inside its block; no agent writes an approval
+  # what an agent may touch at runtime
+  - test_agent_privilege.py       # least-privilege guard: scope, cross-project, delete, gates
+  # what may leave the machine
+  - test_confidentiality.py       # default-local transfers, scoped consent, expiry, redaction
+  - test_rights_lifecycle.py      # SARRE dimensions enforced across lifecycle; later restrictions invalidate
+  # money and the outside world
+  - test_budget_scope.py          # spend is bounded per project and per call
+  - test_ssrf_guard.py            # the gateway refuses internal and non-allowlisted targets
+  - test_bind_policy.py           # a non-loopback bind needs an explicit acknowledgement
+  # work that must survive a death
+  - test_run_queue.py             # one row, one claimant, across two real processes
+  - test_queue_execution.py       # claimed work executes, retries and parks honestly
+  - test_queue_reclaim.py         # a killed worker loses its lease, not its row
+  - test_orchestration_concurrency.py  # concurrent runs cannot double-execute a step
+  - test_migrations.py            # the additive ledger builds, replays and reports truthfully
+  - test_ops.py                   # backup, retention and restore still work across a schema change
+
+full:
+  # the surfaces a researcher actually touches
+  - test_api_areas.py             # the HTTP surface, route by route, with its refusals
+  - test_ui.py                    # the Streamlit screens render, with no browser
+  - test_phase1_visibility.py     # profile defaults, capability snapshot, zero-budget display
+  - test_environment_config.py    # the config manager's allowlist, atomic writes and secrecy
+  - test_planning_api.py          # topic discovery and the research protocol, over HTTP
+  - test_costs.py                 # cost-limit enforcement
+  - test_growth_spine.py          # the research-to-portfolio spine, end to end
+  - test_manuscript_completeness.py  # every section present, an abstract, versions immutable
+  # the workflow engine, apart from the gate and concurrency rules already in `critical`
+  - test_flow_runner.py           # the persistent runner behind autonomous research
+  - test_directed_flow.py         # what the sequencer does, and mostly what it refuses to do
+  - test_step_deadline.py         # a deadline reaches every outbound call (WP4.1)
+  - test_cooperative_cancel.py    # cancellation reaches a handler already running (WP3.6)
+  - test_scheduler.py             # the calendar, the switches, what an unattended run may do
+  - test_agent_roster.py          # the roster of agents, and the two that report on the ledger
+  - test_review_agent.py          # the peer-review agent's deterministic floor
+  - test_extraction.py            # file intake and what comes out of it
+  - test_relationships.py         # the database relationship graph
+  # provider-shaped: the slowest to keep honest, and the reason `full` is not the merge gate
+  - test_providers_scholarly.py   # scholarly adapters against a hand-rolled fake gateway
+  - test_providers_legal_2.py     # legal adapters, no live network
+  - test_providers_zotero.py      # the Zotero adapter, its service and its two routes
+  - test_journals.py              # venue metadata, from a fake gateway
+  - test_citations.py             # citation integrity of the manuscript body
+  - test_dedup.py                 # deduplication, metadata normalisation, DOI validation
+  - test_discovery_concurrency.py # parallel across sources, sequential within one
+  - test_intelligence.py          # intelligence, gate packets, readiness and evaluation over HTTP
+  - test_local_ai.py              # a local model against a stub on 127.0.0.1, never a paid endpoint
+  - test_cfp.py                   # CFP extraction, monitoring and matching without a network call

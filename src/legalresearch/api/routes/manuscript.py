@@ -54,6 +54,7 @@ from legalresearch.manuscript import docx_export
 from legalresearch.manuscript import export as manuscript_export
 from legalresearch.manuscript import mdparse, references
 from legalresearch.services import projects as project_service
+from legalresearch.source_access.sarrie import RightsRefused
 
 router = APIRouter(tags=["manuscript"])
 
@@ -424,13 +425,15 @@ def readiness(scan: dict, notes: dict, unverified_cited: list[dict],
     if unverified_cited:
         warnings.append({
             "code": "CITED_CLAIMS_NOT_VERIFIED",
-            "message": f"{len(unverified_cited)} cited claim(s) are not human-verified; each keeps "
-                       f"its own verification_status"})
+            "message": f"{len(unverified_cited)} cited claim(s) are not recorded as VERIFIED; each "
+                       f"keeps its own verification_status, and a PARTIALLY_VERIFIED one is a "
+                       f"human judgement that stops short of the whole proposition"})
     if settled:
         warnings.append({
             "code": "SETTLED_LANGUAGE_OVER_UNVERIFIED",
             "message": f"{len(settled)} cited proposition(s) read as settled while the underlying "
-                       f"claim is not verified"})
+                       f"claim is not recorded as VERIFIED; the exported note carries the "
+                       f"qualification, the sentence in the body does not"})
 
     level = ("BLOCKING" if blocking else "WARNING" if warnings
              else "INFORMATION" if information else "CLEAR")
@@ -609,8 +612,12 @@ def manuscript_export_file(
 
     if key == "docx":
         assert ms is not None
-        _document, plan, _stat = manuscript_export.manuscript_document(
-            session, project.id, ms, style_key)
+        try:
+            _document, plan, _stat = manuscript_export.manuscript_document(
+                session, project.id, ms, style_key)
+        except RightsRefused as exc:
+            return deps.refuse(403, "rights_refused", str(exc), action=exc.action,
+                               dimension=exc.dimension, state=exc.state)
         entries = dedupe_bibliography(build_bibliography(session, project.id, style_key))
         with tempfile.TemporaryDirectory(prefix="legalresearch-export-") as tmp:
             path = Path(tmp) / f"{stem}.docx"
@@ -635,7 +642,11 @@ def manuscript_export_file(
 
     if key == "markdown":
         assert ms is not None
-        text, plan, stat = manuscript_export.manuscript_document(session, project.id, ms, style_key)
+        try:
+            text, plan, stat = manuscript_export.manuscript_document(session, project.id, ms, style_key)
+        except RightsRefused as exc:
+            return deps.refuse(403, "rights_refused", str(exc), action=exc.action,
+                               dimension=exc.dimension, state=exc.state)
         meta = {"words": mdparse.count_words(text), "notes": plan.note_count,
                 "citation_warnings": list(plan.warnings)[:20], "bibliography_stat": stat,
                 "markers_in_source_body": len([m.group(0) for m in
@@ -744,6 +755,9 @@ def create_export_bundle(
         result = manuscript_export.export_bundle(session, project.id, target,
                                                 manuscript_id=body.manuscript_id,
                                                 style=body.style or "OSCOLA", formats=chosen)
+    except RightsRefused as exc:
+        return deps.refuse(403, "rights_refused", str(exc), action=exc.action,
+                           dimension=exc.dimension, state=exc.state)
     except ValueError as exc:
         return deps.refuse(400, "bundle_failed", str(exc),
                            note="the export service refused to build the bundle")

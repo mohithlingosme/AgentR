@@ -1,5 +1,5 @@
 /**
- * One project, seventeen workspaces.
+ * One project, eighteen workspaces.
  *
  * The header is the contract with the researcher: where the project stands, what it has spent, and
  * which gates are waiting on a person. It reads the same overview the chrome strip reads — one fetch,
@@ -128,7 +128,7 @@ export function ProjectWorkspace() {
         </div>
       )}
 
-      {/* One scrollable row below `md`: seventeen wrapped chips would otherwise stack into a sticky
+      {/* One scrollable row below `md`: eighteen wrapped chips would otherwise stack into a sticky
           band tall enough to cover the panel it is supposed to sit above. */}
       <nav
         aria-label="Project sections"
@@ -156,9 +156,13 @@ export function ProjectWorkspace() {
         <Button onClick={refreshProject}>refresh header</Button>
       </div>
 
-      <Suspense fallback={<Loading label="loading this workspace…" />}>
-        <Tab ident={ident} project={project} onChanged={refreshProject} />
-      </Suspense>
+      {/* A section mounted for a project that does not exist renders its own empty states as if they
+          were findings about that project. Only the error banner is an honest statement here. */}
+      {!showMissing && (
+        <Suspense fallback={<Loading label="loading this workspace…" />}>
+          <Tab ident={ident} project={project} onChanged={refreshProject} />
+        </Suspense>
+      )}
     </div>
   );
 }

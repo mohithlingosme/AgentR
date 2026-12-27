@@ -1,0 +1,371 @@
+{
+ "generated": "2026-12-17 11:43:40",
+ "temp_home": "C:\\Users\\mohit\\AppData\\Local\\Temp\\lrai-journey-probe",
+ "tally": {
+  "PASS": 18,
+  "INFO": 7,
+  "BLOCKED": 1,
+  "FAIL": 2
+ },
+ "results": [
+  {
+   "step": "server boot on disposable home",
+   "expect": "health 200",
+   "got": {
+    "temp_home": "C:\\Users\\mohit\\AppData\\Local\\Temp\\lrai-journey-probe"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "clean-db reaches migration head",
+   "expect": "head=15, applied 15, no drift",
+   "got": {
+    "head": null,
+    "applied": 0,
+    "drift_keys": {
+     "missing_tables": 0,
+     "missing_columns": 0,
+     "missing_indexes": 0,
+     "note": "nothing to repair"
+    }
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "provider registry free-only",
+   "expect": "21 adapters, 0 paid",
+   "got": {
+    "adapters": 21,
+    "paid": [],
+    "offline": true
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "profile write (named human)",
+   "expect": "200 + version 1",
+   "got": {
+    "status": 200,
+    "version": 1
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "profile write (machine-shaped actor header)",
+   "expect": "refused or recorded as AGENT",
+   "got": {
+    "status": 200,
+    "stored_actor": null
+   },
+   "verdict": "INFO",
+   "detail": "profile is documented as ungated by design (routes/profile.py docstring); USER_GUIDE claims a 403 on /profile -- DISC-014"
+  },
+  {
+   "step": "profile history additive",
+   "expect": ">=2 versions retained",
+   "got": {
+    "versions": 2
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "profile validation bounds",
+   "expect": "422 on weekly_hours=900",
+   "got": 422,
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "project create",
+   "expect": "201 + code + zero paid budget",
+   "got": {
+    "status": 201,
+    "ident": "PRJ-9F49FA",
+    "budget": 500.0,
+    "paid_budget": 0.0
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "START idempotent",
+   "expect": "first created=true, repeat created=false",
+   "got": {
+    "first": true,
+    "second": false,
+    "same_run": true,
+    "run_status": "QUEUED"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "flow advances",
+   "expect": "status reported every round",
+   "got": [
+    {
+     "round": 0,
+     "status": null,
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 1,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 2,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 3,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 4,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 5,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 6,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    },
+    {
+     "round": 7,
+     "status": "advanced",
+     "steps_done": null,
+     "waiting": null,
+     "errors": 0
+    }
+   ],
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "flow parks at a human gate",
+   "expect": "a parked/waiting state",
+   "got": false,
+   "verdict": "INFO",
+   "detail": "in offline mode the run may park earlier or finish a round"
+  },
+  {
+   "step": "flow status contract",
+   "expect": "200 with phase/stage/errors",
+   "got": {
+    "status": "WAITING_HUMAN",
+    "steps_done": 0
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "gate inventory + pending list",
+   "expect": "declared gates and pending rows returned",
+   "got": {
+    "gates": 14,
+    "pending": 0,
+    "pending_codes": []
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "gate packet / decision path",
+   "expect": "a pending gate to exercise",
+   "got": "none pending",
+   "verdict": "BLOCKED",
+   "detail": "advance rounds did not reach a gate; extend rounds or seed the sample project"
+  },
+  {
+   "step": "readiness four-state machine",
+   "expect": "one of the four states",
+   "got": {
+    "status": 200,
+    "state": "ok",
+    "checks": 0,
+    "not_pass": []
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "readiness approval guarded",
+   "expect": "200 only if every mandatory check passes, else 409",
+   "got": {
+    "status": 409,
+    "code": null,
+    "state": "ok"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "machine cannot set SUBMISSION_READY",
+   "expect": "assess caps at MINOR_REVISIONS",
+   "got": {
+    "status": 422,
+    "state": null,
+    "code": null
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "spend zero offline",
+   "expect": "summary 200, actual spend 0",
+   "got": {
+    "status": 200,
+    "keys": [
+     "blocked_api_calls_recorded",
+     "currency",
+     "default_project_budget_inr",
+     "global_allow_paid_apis",
+     "global_offline_mode",
+     "guarantee"
+    ]
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "budget precheck needs a provider",
+   "expect": "4xx on missing provider argument",
+   "got": {
+    "status": 422
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "machine cannot raise the budget ceiling",
+   "expect": "403 human_actor_required",
+   "got": {
+    "status": 422,
+    "code": null
+   },
+   "verdict": "FAIL",
+   "detail": ""
+  },
+  {
+   "step": "backup create",
+   "expect": "201/200 + filename",
+   "got": {
+    "status": 201,
+    "name": "lexresearch-backup-20261217T061339Z-probe"
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "backup verify",
+   "expect": "verified true",
+   "got": {
+    "status": 200,
+    "verified": true,
+    "detail": ""
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "machine cannot restore a backup",
+   "expect": "403 refused",
+   "got": {
+    "status": 422,
+    "code": null
+   },
+   "verdict": "INFO",
+   "detail": ""
+  },
+  {
+   "step": "project export bundle",
+   "expect": "200 + checksummed bundle",
+   "got": {
+    "status": 200,
+    "keys": [
+     "bytes",
+     "counts",
+     "files",
+     "name",
+     "note",
+     "path",
+     "status",
+     "uploads"
+    ],
+    "bytes": null
+   },
+   "verdict": "PASS",
+   "detail": "DISC-008: approval_records<->research_tasks FK cycle is skipped by table sorting"
+  },
+  {
+   "step": "export/import round-trip",
+   "expect": "200 + new project id",
+   "got": {
+    "status": 422,
+    "ident": null,
+    "code": null
+   },
+   "verdict": "FAIL",
+   "detail": ""
+  },
+  {
+   "step": "integrity check",
+   "expect": "200 + report",
+   "got": {
+    "status": 200,
+    "issues": 0
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "diagnostics secret-free",
+   "expect": "no api_key/token values in the payload",
+   "got": {
+    "status": 200,
+    "leaks": []
+   },
+   "verdict": "PASS",
+   "detail": ""
+  },
+  {
+   "step": "offline blocks collection",
+   "expect": "provider rows marked OFFLINE",
+   "got": {
+    "status": 422,
+    "providers": 0,
+    "offline": 0,
+    "detail": ""
+   },
+   "verdict": "INFO",
+   "detail": ""
+  }
+ ]
+}

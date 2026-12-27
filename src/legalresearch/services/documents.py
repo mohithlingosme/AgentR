@@ -29,6 +29,7 @@ from legalresearch.extraction import ris as ris_module
 from legalresearch.extraction import text as text_module
 from legalresearch.extraction.chunking import format_locator
 from legalresearch.extraction.safe_files import UploadRejected, store_upload, validate_upload
+from legalresearch.source_access import lifecycle as rights_lifecycle
 
 log = logging.getLogger(__name__)
 
@@ -145,7 +146,18 @@ def ingest_file(
             f"({existing.original_filename}); no second copy was created"
         )
         if existing.extraction_status in ("", text_module.STATUS_PENDING, None):
-            result.extraction = text_module.extract_document(session, existing.id)
+            denial = rights_lifecycle.denial_for_document(session, existing, "extract_text")
+            if denial is not None:
+                existing.extraction_status = "BLOCKED_RIGHTS"
+                existing.extraction_error = (
+                    f"{denial['reason']} (source access case {denial['case_code']})"
+                )[:2000]
+                existing.meta = {**(existing.meta or {}), "rights_blocked": denial}
+                result.warnings.append(
+                    f"extraction blocked by SARRE for source access case {denial['case_code']}")
+                session.flush()
+            else:
+                result.extraction = text_module.extract_document(session, existing.id)
         result.document = existing
         return existing
 
@@ -192,7 +204,18 @@ def ingest_file(
     result.document = document
 
     if extract:
-        result.extraction = reextract(session, document.id, report=result, kind=kind)
+        denial = rights_lifecycle.denial_for_document(session, document, "extract_text")
+        if denial is not None:
+            document.extraction_status = "BLOCKED_RIGHTS"
+            document.extraction_error = (
+                f"{denial['reason']} (source access case {denial['case_code']})"
+            )[:2000]
+            document.meta = {**(document.meta or {}), "rights_blocked": denial}
+            result.warnings.append(
+                f"extraction blocked by SARRE for source access case {denial['case_code']}")
+            session.flush()
+        else:
+            result.extraction = reextract(session, document.id, report=result, kind=kind)
     return document
 
 
@@ -209,6 +232,9 @@ def reextract(
     Idempotent: the document's chunks are replaced wholesale, so re-running after a code
     change or an OCR pass does not duplicate anything.
     """
+    document = session.get(models.Document, int(document_id))
+    if document is not None:
+        rights_lifecycle.assert_document_action(session, document, "extract_text")
     extraction = text_module.extract_document(session, document_id)
     document = session.get(models.Document, int(document_id))
     if document is None:
@@ -362,7 +388,12 @@ def _source_exists(session: Any, project_id: int, dedupe_key: str, doi: str) -> 
 # ------------------------------------------------------------------ reading back
 
 
-def get_chunks(session: Any, document_id: int, *, page: int | None = None) -> list[models.DocumentChunk]:
+def get_chunks(session: Any, document_id: int, *, page: int | None = None,
+               enforce_rights: bool = True) -> list[models.DocumentChunk]:
+    if enforce_rights:
+        document = session.get(models.Document, int(document_id))
+        if document is not None:
+            rights_lifecycle.assert_document_action(session, document, "retrieve_fulltext")
     stmt = select(models.DocumentChunk).where(models.DocumentChunk.document_id == int(document_id))
     if page is not None:
         stmt = stmt.where(models.DocumentChunk.page == int(page))
@@ -376,9 +407,10 @@ def get_text(
     page: int | None = None,
     sep: str = "\n",
     max_chars: int = 0,
+    enforce_rights: bool = True,
 ) -> str:
     """Reassemble extracted text from chunks in document order (overlap deduplicated)."""
-    chunks = get_chunks(session, document_id, page=page)
+    chunks = get_chunks(session, document_id, page=page, enforce_rights=enforce_rights)
     body = _reassemble(chunks, sep=sep)
     if not body:
         document = session.get(models.Document, int(document_id))
@@ -416,7 +448,7 @@ def _text_from_disk(document: models.Document | None) -> str:
     try:
         path = text_module.resolve_stored_path(document.stored_path)
         raw = path.read_bytes()
-    except OSError:
+    except (OSError, ValueError):
         return ""
     try:
         text, _ = ris_module.decode_bytes(raw)
@@ -434,6 +466,7 @@ def export_document_text(session: Any, document_id: int, *, with_locators: bool 
     document = session.get(models.Document, int(document_id))
     if document is None:
         return f"[document {document_id} not found]\n"
+    rights_lifecycle.assert_document_action(session, document, "export_document")
     header = [
         f"# {document.original_filename or 'document'}",
         f"# document_id={document.id}"
@@ -454,7 +487,7 @@ def export_document_text(session: Any, document_id: int, *, with_locators: bool 
         f"external_upload_allowed={bool(document.external_upload_allowed)})"
     )
     lines = list(header)
-    chunks = get_chunks(session, document_id)
+    chunks = get_chunks(session, document_id, enforce_rights=False)
     if not chunks:
         body = _text_from_disk(document)
         lines.append("")
@@ -504,8 +537,27 @@ def search_in_documents(
     cap = max(1, min(int(limit or 40), 500))
     hits = _fts_hits(session, int(project_id), needle, cap, document_id=document_id)
     if hits:
-        return hits
-    return _like_hits(session, int(project_id), needle, cap, document_id=document_id)
+        return _filter_tdm_rights(session, hits)
+    return _filter_tdm_rights(
+        session, _like_hits(session, int(project_id), needle, cap, document_id=document_id))
+
+
+def _filter_tdm_rights(session: Any, hits: list[SearchHit]) -> list[SearchHit]:
+    """Drop hits whose document's linked SARRE case does not permit TDM on the indexed text."""
+    allowed: dict[int, bool] = {}
+    out: list[SearchHit] = []
+    for hit in hits:
+        document_id = int(hit.document_id)
+        if document_id not in allowed:
+            document = session.get(models.Document, document_id)
+            if document is None or not rights_lifecycle.linked_cases(session, document):
+                allowed[document_id] = True
+            else:
+                allowed[document_id] = (
+                    rights_lifecycle.denial_for_document(session, document, "tdm_analysis") is None)
+        if allowed[document_id]:
+            out.append(hit)
+    return out
 
 
 def _fts_hits(
@@ -749,7 +801,10 @@ def delete_document(session: Any, document_id: int, *, keep_file: bool = True) -
     document = session.get(models.Document, int(document_id))
     if document is None:
         return False
-    path = text_module.resolve_stored_path(document.stored_path)
+    try:
+        path: Path | None = text_module.resolve_stored_path(document.stored_path)
+    except ValueError:
+        path = None
 
     session.delete(document)
     session.flush()
@@ -763,7 +818,7 @@ def delete_document(session: Any, document_id: int, *, keep_file: bool = True) -
             )
     except Exception:  # noqa: BLE001 - FTS mirror is optional
         pass
-    if not keep_file:
+    if not keep_file and path is not None:
         try:
             if path.exists() and _is_under_upload_dir(path):
                 path.unlink()

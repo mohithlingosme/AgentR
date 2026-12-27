@@ -1,0 +1,196 @@
+# Continuous integration and regression protection
+
+Charter goal: **LRAI-TST-014** (P0, WP-09) · source requirements **REQ-060, REQ-061, REQ-062** ·
+tasks **TASK-LRAI-TST-014-01 … -06** · guardrail: *do not optimise CI speed by silently skipping
+essential integration or migration tests*.
+
+Every number below was measured on this checkout. The run-set table in §2 and the type ratchet in §3
+were re-measured on 2026-12-19 after the LRAI-SEC-001 egress, LRAI-SEC-002 prompt-isolation and
+LRAI-SEC-005 agent-privilege work; the rest is from 2026-12-18. Where
+a claim could not be measured from inside the repository, it says so instead of guessing.
+
+## 1. Baseline audit (TASK-01)
+
+Read from the tree, from `git`, and from the GitHub REST API with read-only `gh api` calls on
+2026-12-18.
+
+| Dimension | State before this work package | Evidence |
+|---|---|---|
+| CI workflows | **None.** `github.com/mohithlingosme/AgentR` reports `total_count: 0` workflows and `total_count: 0` runs; the tree had no `.github/`, `.gitlab-ci.yml`, `Jenkinsfile`, `azure-pipelines.yml` or `.circleci`. | `gh api repos/…/actions/workflows`, `ls` of the repository root |
+| Branch protection | **Not protected.** `GET /branches/main/protection` → `404 Branch not protected`, so no check was ever mandatory. | read-only API call |
+| Test commands | Documented and working, but only implicitly: `pyproject.toml` sets `testpaths=["tests"]`, `pythonpath=["src"]`, `addopts="-q"`, and the `network` marker is opt-in (`--run-network` / `LRP_RUN_NETWORK=1`, implemented in `tests/conftest.py`). No test carried the marker at audit time. | `pyproject.toml`, `tests/conftest.py` |
+| Dependency locks | Backend: range pins in `requirements.txt` (`fastapi>=0.111` etc.), **no Python lockfile** and no dev-tooling pins at all. Web client: `frontend/package-lock.json` exists and is complete. | `requirements.txt`, `ls` of lockfile candidates |
+| Artefact retention | Nothing was retained: no junit output, no build artefact, no evidence bundle. | — |
+
+The gap was therefore not "the pipeline is slow" but "there is no pipeline, and nothing prevents a
+regression in the approval, queue or evidence invariants from landing silently."
+
+## 2. Suites and ownership (TASK-02)
+
+`config/ci_suites.yaml` names each of the 56 `tests/test_*.py` modules **exactly once**, and a
+module's *run-set* is itself plus every faster suite. `scripts/check_ci_suites.py` reads that file
+and fails the build when a module has no owner, two owners, or an entry that no longer exists on
+disk — the three ways a coverage list quietly stops meaning anything.
+
+Measured on the development workstation, single sequential runs, one shell per run-set so the timings
+share one machine state, Python 3.11, Windows, and exactly the command the workflow uses --
+`pytest -m "not network" $(python scripts/check_ci_suites.py --list <suite>)`, nothing else deselected.
+Re-run on 2026-12-20 after the LRAI-TST-002 deterministic domain tables landed, and earlier the
+LRAI-SEC-006 approval-authority, LRAI-SEC-001 egress, LRAI-SEC-002 prompt-isolation, LRAI-SEC-005
+agent-privilege, LRAI-SEC-003 confidentiality, LRAI-CFG-003 secret handling, LRAI-CFG-005
+paid-spend governance, LRAI-ENG-004 durable-queue, LRAI-ENG-005 transactional-approval and
+LRAI-OPS-002 redacted-diagnostics work
+landed, which is why the `full` row differs from the first publication of this table:
+
+| Run-set | Modules | Tests | Wall | Result |
+|---|---|---|---|---|
+| `smoke` | 5 | 103 | 23 s | 103 passed |
+| `critical` | 29 | 697 | 278 s | 697 passed |
+| `full` | 56 | 1431 | 550 s | 1429 passed, 1 skipped, 1 xfailed |
+
+Wall times depend on workstation load: the LRAI-SEC-006 run on a quieter machine measured 12 s /
+142 s / 299 s for the same three run-sets (with 1399 full tests); the counts above are the
+current tree after LRAI-TST-007. Its logs are `.run/tst007_full_final.txt` (1429 passed +
+1 skipped + 1 xfailed, 550.15 s), `.run/tst007_critical_final.txt` (697 passed, 278.32 s) and
+`.run/tst007_smoke_final.txt` (103 passed, 23.32 s). LRAI-TST-007 added
+`tests/test_rights_lifecycle.py` (critical + full, 3 tests) and three prompt-channel cases in
+`tests/test_prompt_isolation.py` (critical + full), so both grow by six while `smoke` stays at
+103 and `critical` gains its 29th module. The prior LRAI-TST-006 logs are
+`.run/tst006_full.txt` (1423 passed + 1 skipped + 1 xfailed, 492.29 s),
+`.run/tst006_critical.txt` (691 passed, 188.02 s) and `.run/tst006_smoke.txt` (103 passed,
+24.57 s). The LRAI-REL-002 log is `.run/rel002_full.txt` (1420 passed + 1
+skipped + 1 xfailed, 346.83 s); its six journey tests live in `tests/test_growth_spine.py`,
+which belongs to `full` only, which is why `smoke` and `critical` were unchanged by that card.
+The LRAI-REL-001 measurements are `.run/rel001_smoke.txt`
+(103 passed, 25.69 s) and `.run/rel001_full.txt` (1414 passed + 1 skipped + 1 xfailed, 338.90 s);
+Earlier logs:
+`.run/prd008_full.txt` (LRAI-PRD-008), `.run/tst002_smoke.txt`,
+`.run/tst002_critical.txt` and `.run/tst002_full.txt` (LRAI-TST-002).
+
+Four of those five warnings are not the deprecated test client: `ops/export_project.py` asks
+SQLAlchemy for `sorted_tables` while `approval_records` and `research_tasks` have mutually dependent
+foreign keys, so the bundle's table order is not a topological order. It is filed as DISC-026 rather
+than waved away, because the import only works today because of a deferred-foreign-key pragma.
+
+`full` is the only run-set that contains `tests/test_ui.py` (28 cases), which is why the backend-only
+figure quoted in `14_TEST_REPORT.md` is the full run-set minus those 28: 1403 collected for the same
+tree.
+
+The text logs for the LRAI-OPS-002 measurement are `.run/smoke_ops002.txt`,
+`.run/critical_ops002.txt` and `.run/full_ops002.txt`; `.run/smoke_eng005.txt`,
+`.run/critical_eng005.txt` and `.run/full_eng005.txt` record the previous measurement, the earlier
+junit evidence `.run/sec005-smoke.xml`, `.run/sec005-critical.xml` and `.run/sec005-full.xml`
+records the one before that, and the backend-only suite is `.run/pytest-final.xml`.
+
+Reproduce with:
+
+```bash
+python scripts/check_ci_suites.py                                  # the contract itself
+pytest $(python scripts/check_ci_suites.py --list critical)        # any run-set
+```
+
+Triggers are documented in the workflow header: every push and every pull request run all of
+`contract-smoke`, `critical-guard`, `backend-full`, `affected-cross-module`, `migrations`,
+`frontend`; `evidence` aggregates them; `dependency-advisories` reports without gating (§6).
+
+## 3. Every check runs in CI (TASK-03)
+
+| Check | Job | Command | Status today |
+|---|---|---|---|
+| Backend tests | `contract-smoke`, `critical-guard`, `backend-full` | `pytest -m "not network"` over the derived run-sets | green |
+| Lint | `contract-smoke` | `ruff check src tests scripts` | green (clean tree, so growth is what fails) |
+| Types | not gated yet | `python scripts/check_types.py` | green as a **ratchet**: 746 mypy 1.18.2 errors, ceiling 746, re-measured 2026-12-19 (the SSRF work
+added code and needed the debt held flat, not the ceiling raised). The ceiling moved for the first time in this pass, with the reason written into `scripts/check_types.py` rather than into a commit message nobody reads. A fictional "mypy clean" step would have been switched off on day one. |
+| Frontend | `frontend` | `npm ci`, `npm run typecheck`, `npm run test`, `npm run build` | green locally, re-measured 2026-12-20: `tsc -b` clean, vitest 42 tests over 13 files passed (warm re-run 5.44 s), `vite build` clean (3.63 s) |
+| Migrations | `migrations` | dry-run → apply → re-apply → dry-run on a scratch `LRP_DATABASE_PATH`, asserting `pending steps:`, `blocked: none`, `nothing (already recorded)`, then `tests/test_migrations.py` | green on a scratch database; **never rehearsed against the live file** |
+| Security scans | `frontend` (`npm audit --omit=dev --audit-level=high`), `dependency-advisories` (pip-audit, advisory) | see §6 | npm: 0 production vulnerabilities at high+; pip-audit run locally 2026-12-20: no known vulnerabilities (`pip-audit 2.10.1`); CI job still advisory |
+
+The migration sequence found one honesty defect that is fixed in the tree: `python -m
+legalresearch.cli migrate --dry-run` used to print `applied now` for steps it had not applied. It now
+prints `would apply`, in `src/legalresearch/cli.py` (`cmd_migrate`).
+
+## 4. Defect → regression test register (TASK-04)
+
+`config/ci_regressions.yaml` pairs the critical (S1) and high (S2) findings of
+`docs/charter/WP-00_BASELINE.md` with the test that keeps each one fixed. The checker rejects:
+
+* a `resolved` entry whose test function no longer exists (a renamed test is a lost regression);
+* a `resolved` entry that names a module rather than a function;
+* an **S1** entry whose test lives only in `full`, i.e. a suite nobody waits on;
+* an `open` entry without `closes_when`, and an `open` entry that claims a test.
+
+Current state: **9 resolved with a permanent test** (DISC-008 restore-collision, DISC-019 actor-kind
+hole, DISC-007 per-gate blocking, DISC-020 dead deep link rendering facts about a nonexistent
+project, DISC-021 a machine closing a research gap, DISC-022 an unanswered provider leaving no search
+row, DISC-023 an unsearched library reported as strongly differentiated, DISC-024 IPv6 forms of
+loopback on the egress guard, DISC-025 a type ratchet that reported success without running mypy)
+and **11 open**, each with what would close it — including DISC-006, the live schema sitting at
+migration 4 against a code head of 16, which stays an operator action.
+
+**The boundary:** CI verifies the register's internal consistency, not its completeness. A severe
+defect that nobody files cannot be detected from the tree. Filing the entry is part of fixing a
+critical defect; the checker makes an unfiled or unfilled entry visible rather than merely correct.
+
+## 5. Dependency-aware selection (TASK-05)
+
+`--affected` is derived, never declared. `scripts/check_ci_suites.py` parses every test with `ast`,
+resolves relative imports the way Python does, follows helper modules inside `tests/`, and takes the
+result through one reverse hop of the `src/legalresearch` import graph, so a model change also selects
+the services that sit on it.
+
+Measured examples:
+
+| Changed path | Selected modules |
+|---|---|
+| `src/legalresearch/db/models_evidence.py` | 52 of 54 |
+| `src/legalresearch/services/queue.py` | 49 |
+| `src/legalresearch/deadline.py` | 27 |
+| `src/legalresearch/cfp/monitor.py` | 26 |
+| `docs/ARCHITECTURE.md` | 0 |
+
+Three deliberate widening rules protect the guardrail: a change to `tests/conftest.py`, a manifest,
+the suite config or the selector itself selects **everything**; an unresolvable diff range (first
+push on a branch, force-push) selects **everything**; and the derived selection is always **unioned
+with the critical run-set** (`--affected-from build/changed.txt --union critical`), so a narrow
+answer can add tests but can never replace the release-blocking rules. The hop is shallow on purpose
+— a change three layers deep can escape it, which is why `backend-full` still runs on every push
+rather than only nightly.
+
+## 6. Evidence and mandatory checks (TASK-06)
+
+The `evidence` job downloads every junit artefact, writes `run.txt` (commit SHA, branch, event, run
+URL, dirty/untracked file counts, Python version, test-module count) and a parsed summary of each
+run-set, and retains the bundle for 90 days. It then fails if a mandatory job did not pass.
+
+What this file **cannot** do is make itself required: branch protection lives in the hosting
+settings, and `main` is unprotected (see §1). Until an owner enables it, a red build is advisory.
+The exact check names to require are printed by the run:
+
+```
+contract-smoke · critical-guard · backend-full · affected-cross-module · migrations · frontend · evidence
+```
+
+`dependency-advisories` is `continue-on-error: true` on purpose. `pip-audit` was run locally for
+LRAI-TST-007 (2026-12-20) and reported no known vulnerabilities (`pip-audit 2.10.1`,
+`.run/tst007_pip_audit_final.txt`), and `npm audit --omit=dev` reported 0 vulnerabilities, but the
+CI job has not yet run on a hosted runner; a blocking gate nobody has seen pass is a gate that gets
+deleted on its first red. The findings are uploaded, and turning it mandatory is a one-line change
+with a triaged `config/ci_audit_ignores.txt` behind it. Static scanner results are not proof of
+source-rights enforcement or prompt-injection resistance; those are evidenced by the fail-closed
+lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
+`13_SECURITY_THREAT_MODEL.md` §7).
+
+## 7. Honest limitations of this work package
+
+1. **The workflow has never executed.** Nothing here has been pushed; `origin/main` is at `b364cad`
+   and the remote has zero runs. Every green line above is a local measurement of the same commands,
+   on Windows, not a runner log. A Linux runner may surface path-, locale- or timing-dependent
+   differences; the first real run is the evidence for those.
+2. **No push, no protection change, no gate approval was performed.** Enabling required checks and
+   pushing `.github/workflows/ci.yml` are owner actions.
+3. **Type debt is frozen, not paid:** 746 mypy errors, comparable only across identical mypy 1.18.2.
+4. **No curated Python lockfile.** CI installs from range pins and uploads `pip freeze` as provenance
+   instead; reproducing an old build exactly therefore needs that artefact, not the manifest.
+5. Suite wall times are single-run numbers from one machine; they are stated as a ratio, and the
+   ceilings in `tests/test_ci_suites.py` are module counts rather than seconds, so the contract
+   cannot be broken by a slow disk.

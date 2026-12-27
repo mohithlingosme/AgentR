@@ -234,6 +234,42 @@ def test_one_failing_provider_leaves_the_other_intact_and_is_retried(env, monkey
     assert network.calls, "the failing adapter did reach the fake network"
 
 
+def test_a_provider_that_never_answers_is_still_recorded_as_a_search(env, monkeypatch):
+    """A missing search result must not become a research gap (LRAI-PRD-007, TASK-01).
+
+    Before this, a failed search left no `SearchQueryLog` row at all, so the coverage ledger could
+    not distinguish "we asked beta and it did not answer" from "beta was never asked" — and both
+    read as "nothing published", which is precisely how an outage turns into an unsupported novelty
+    claim. The failure is now recorded with status ERROR and `total_available` left NULL: zero there
+    would be the provider asserting an empty corpus, which it never said. The pair still is not
+    checkpointed, so a retry happens and is logged as a second attempt rather than replacing the
+    first.
+    """
+    _, project_id = env
+    network = _Network(fail_hosts=("beta",))
+    monkeypatch.setattr(http_module.requests, "get", network)
+    alpha = _Adapter("alpha")
+    beta = _Adapter("beta", fail=True)
+    state: dict = {"done": {}}
+
+    with session_scope() as db:
+        report = discovery.run_discovery(db, project_id, specs=_specs(1),
+                                         adapters=[alpha, beta], state=state)
+        assert report["errors"] == 1
+        logs = {row.provider: row for row in db.query(models.SearchQueryLog).all()}
+        assert set(logs) == {"alpha", "beta"}, "the failed search left no coverage record"
+        failed = logs["beta"]
+        assert failed.status == "ERROR" and failed.results_returned == 0
+        assert failed.total_available is None, "NULL means unknown; 0 would claim an empty corpus"
+        assert failed.query_text and failed.error
+        assert list(state["done"]) == ["alpha::Q0"], "a failure must not stop the retry"
+
+        discovery.run_discovery(db, project_id, specs=_specs(1),
+                                adapters=[alpha, beta], state=state)
+        attempts = [row for row in db.query(models.SearchQueryLog).all() if row.provider == "beta"]
+        assert len(attempts) == 2, "the retry must show as a second attempt, not overwrite the first"
+
+
 def test_the_per_run_ceiling_defers_without_losing_or_checkpointing(env, monkeypatch):
     settings, project_id = env
     settings = settings.model_copy(update={"discovery_workers": 1,

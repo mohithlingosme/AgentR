@@ -33,6 +33,7 @@ from legalresearch.ops import recovery as recovery_ops
 from legalresearch.ops import storage as storage_ops
 from legalresearch.scheduler import runner
 from legalresearch.services import projects as project_service
+from legalresearch.source_access.sarrie import RightsRefused
 
 router = APIRouter(tags=["operations"])
 
@@ -95,6 +96,9 @@ class PlatformJobCreate(BaseModel):
 def _guard(fn, request: Request, **kwargs) -> Any:
     try:
         return fn(**kwargs)
+    except RightsRefused as exc:
+        return deps.refuse(403, "rights_refused", str(exc), action=exc.action,
+                           dimension=exc.dimension, state=exc.state, request=request)
     except PermissionError as exc:
         return deps.refuse(403, "confirmation_required", str(exc), request=request)
     except (backup_ops.BackupError, bundle_ops.ImportError_,
@@ -113,18 +117,46 @@ def diagnostics(
     return diag_ops.collect(session, settings, request)
 
 
-@router.post("/ops/diagnostics/export", summary="Write a secret-free diagnostic report")
+@router.get("/ops/diagnostics/preview",
+            summary="Preview the diagnostic report without writing any file")
+def diagnostics_preview(
+    request: Request,
+    session: Session = Depends(deps.db_session),
+    settings=Depends(deps.settings_dep),
+) -> dict:
+    return diag_ops.preview_report(session, settings, request)
+
+
+@router.post("/ops/diagnostics/export",
+             summary="Write a secret-free diagnostic report after an explicit preview")
 def diagnostics_export(
     request: Request,
     body: dict | None = None,
     session: Session = Depends(deps.db_session),
     settings=Depends(deps.settings_dep),
-) -> dict:
+) -> Any:
     payload = body or {}
     actor, actor_kind = deps.actor_identity(payload.get("actor"), request)
-    result = diag_ops.export_report(session, settings, request)
+    token = str(payload.get("preview_sha256") or "").strip()
+    expected = diag_ops.preview_fingerprint()
+    if not token:
+        return deps.refuse(400, "preview_required",
+                           "preview the diagnostic report first and send its preview_sha256",
+                           request=request, preview_sha256=expected)
+    if token != expected:
+        return deps.refuse(400, "preview_mismatch",
+                           "preview_sha256 does not match this diagnostic build; preview again",
+                           request=request, preview_sha256=expected)
+    try:
+        result = diag_ops.export_report(session, settings, request, preview_sha256=token,
+                                        require_preview=True)
+    except ValueError as exc:
+        return deps.refuse(400, "preview_mismatch", str(exc), request=request,
+                           preview_sha256=expected)
     project_service.audit(session, None, "ops.diagnostic_exported", "diagnostic",
-                          str(result.get("path")), after={"sha256": result.get("sha256")},
+                          str(result.get("path")),
+                          after={"sha256": result.get("sha256"),
+                                 "preview_sha256": token},
                           actor=actor, actor_kind=actor_kind)
     return {"status": "written", **result}
 

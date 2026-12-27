@@ -17,11 +17,22 @@ const page = (load: () => Promise<{ [name: string]: unknown }>, name: string) =>
 
 const ApprovalCentre = page(() => import("@/pages/ApprovalCentre"), "ApprovalCentre");
 const Dashboard = page(() => import("@/pages/Dashboard"), "Dashboard");
+const EnvironmentConfiguration = page(() => import("@/pages/EnvironmentConfiguration"), "EnvironmentConfiguration");
 const NewProjectWizard = page(() => import("@/pages/NewProjectWizard"), "NewProjectWizard");
 const OperationsPage = page(() => import("@/pages/OperationsPage"), "OperationsPage");
 const PlatformSettings = page(() => import("@/pages/PlatformSettings"), "PlatformSettings");
 const ProjectWorkspace = page(() => import("@/pages/ProjectWorkspace"), "ProjectWorkspace");
 const ProjectsPage = page(() => import("@/pages/ProjectsPage"), "ProjectsPage");
+const OpportunityCentre = page(() => import("@/pages/OpportunityCentre"), "OpportunityCentre");
+const QualificationCentre = page(() => import("@/pages/QualificationCentre"), "QualificationCentre");
+const PortfolioPage = page(() => import("@/pages/PortfolioPage"), "PortfolioPage");
+const WorkspaceLauncher = page(() => import("@/pages/WorkspaceLauncher"), "WorkspaceLauncher");
+const LibraryPage = page(() => import("@/pages/LibraryPage"), "LibraryPage");
+const SourceAccessCentre = page(() => import("@/pages/SourceAccessCentre"), "SourceAccessCentre");
+const LegalAuthorityExplorer = page(() => import("@/pages/LegalAuthorityExplorer"), "LegalAuthorityExplorer");
+const ResearchCycleConsole = page(() => import("@/pages/ResearchCycleConsole"), "ResearchCycleConsole");
+const ManuscriptStudio = page(() => import("@/pages/ManuscriptStudio"), "ManuscriptStudio");
+const PublicationCentre = page(() => import("@/pages/PublicationCentre"), "PublicationCentre");
 
 export default function App() {
   return (
@@ -31,9 +42,20 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/new" element={<NewProjectWizard />} />
+          <Route path="/opportunities" element={<OpportunityCentre />} />
+          <Route path="/qualification" element={<QualificationCentre />} />
+          <Route path="/portfolio" element={<PortfolioPage />} />
+          <Route path="/workspace" element={<WorkspaceLauncher />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/source-access" element={<SourceAccessCentre />} />
+          <Route path="/legal" element={<LegalAuthorityExplorer />} />
+          <Route path="/research-cycles" element={<ResearchCycleConsole />} />
+          <Route path="/manuscript" element={<ManuscriptStudio />} />
+          <Route path="/publication" element={<PublicationCentre />} />
           <Route path="/approvals" element={<ApprovalCentre />} />
           <Route path="/operations" element={<OperationsPage />} />
           <Route path="/platform" element={<PlatformSettings />} />
+          <Route path="/platform/environment" element={<EnvironmentConfiguration />} />
           <Route path="/projects/:ident" element={<Navigate to="overview" replace />} />
           <Route path="/projects/:ident/:tab" element={<ProjectWorkspace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

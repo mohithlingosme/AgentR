@@ -72,6 +72,7 @@ carried forward as unverified until `legitimacy.py` reads the journal's own page
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import logging
@@ -85,6 +86,7 @@ from sqlalchemy.orm import Session
 from legalresearch.db import models
 from legalresearch.domain.enums import CostClass, VerificationStatus
 from legalresearch.domain.normalise import clean_ws, normalise_title, strip_accents
+from legalresearch.domain.timeutils import utc_now
 from legalresearch.journals.issn import is_valid_issn, normalise_issn
 from legalresearch.services import profile as profile_service
 from legalresearch.services.projects import audit, next_code
@@ -678,6 +680,36 @@ MATCH_WEIGHTS = {
 }
 
 
+def scorer_version() -> str:
+    """Fingerprint of the weighting in force: the same string means the same eight weights.
+
+    Stamped on every archived assessment so a ranking made under an older weighting can be told apart
+    from a new one instead of being quietly rescored into agreement. It detects a weight change only —
+    a change to how one factor is computed leaves it alone — which is why the weights themselves are
+    also asserted in `services/evaluation.py`.
+    """
+    payload = json.dumps(sorted(MATCH_WEIGHTS.items()))
+    return f"vw1-{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}"
+
+
+def assessment_text_hash(text: str) -> str:
+    """Fingerprint of the manuscript text a venue was scored against.
+
+    A caller that already holds a ranking passes this digest along instead of hashing its own copy of
+    the prose, so every stage of one run archives the same input and an archived score ties back to it.
+    """
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def manuscript_reference(manuscript: Any) -> str:
+    """How an archived assessment names what it scored: a stored draft, or the text it was handed."""
+    if manuscript is None:
+        return "text"
+    if isinstance(manuscript, str):
+        return manuscript[:64]
+    return f"manuscript:{manuscript.id} v{int(manuscript.version or 0)}"
+
+
 def score_journal(
     journal: models.Journal,
     *,
@@ -690,6 +722,8 @@ def score_journal(
     venue_signal: list[str] | None = None,
     preferences: dict | None = None,
     remaining: float = 0.0,
+    research_areas: list[dict] | None = None,
+    avoid_areas: list[str] | None = None,
 ) -> dict:
     """The single deterministic 8-factor scorer used by every caller, 0–100.
 
@@ -697,7 +731,8 @@ def score_journal(
     sum and cannot be overridden by a model. APC affordability is not one of the eight
     weights; it is reported as a supporting component and feeds the compliance and
     preference factors, because an unaffordable fee is a project constraint, not a
-    scholarly-quality signal.
+    scholarly-quality signal. Saved research areas are likewise a supporting component: they
+    feed ``preferences_fit`` and are reported, never added as a ninth weight.
     """
     flags: list[str] = []
     notes: list[str] = []
@@ -712,7 +747,9 @@ def score_journal(
     access = _open_access_fit(journal, style_hint)
     affordability = _affordability(journal, remaining)
     compliance = _compliance_fit(journal, length, affordability)
-    preference = _preferences_fit(journal, style_hint, preferences or {}, access, affordability)
+    area_fit = _research_area_fit(journal, research_areas, avoid_areas)
+    preference = _preferences_fit(journal, style_hint, preferences or {}, access, affordability,
+                                  area_fit)
     if affordability["flag"]:
         flags.append(affordability["flag"])
         notes.append(affordability["note"])
@@ -730,6 +767,7 @@ def score_journal(
         "apc_affordability": affordability,
         "length_tolerance": length,
         "open_access_policy": access,
+        "research_area_fit": area_fit,
     }
     weighted = sum(MATCH_WEIGHTS[name] * components[name]["score"] for name in MATCH_WEIGHTS)
 
@@ -768,6 +806,8 @@ def match_to_manuscript(
     *,
     min_score: float = 0.0,
     persist: bool = True,
+    actor: str = "journal_match",
+    actor_kind: str = "SYSTEM",
 ) -> list[dict]:
     """Score every Journal row for this project, 0–100, and return ranked dicts.
 
@@ -778,7 +818,8 @@ def match_to_manuscript(
 
     ``persist=False`` scores without writing ``match_score``/``match_rationale`` back to the
     journal rows. Read-only callers use it so a GET cannot collide with the single SQLite
-    writer while an autonomous run is mid-step.
+    writer while an autonomous run is mid-step. Because it writes nothing, it also archives
+    nothing: the history below exists to keep what a persisting call would otherwise overwrite.
     """
     journals = session.scalars(
         select(models.Journal).where(models.Journal.project_id == project_id)
@@ -803,8 +844,13 @@ def match_to_manuscript(
             models.ResearchSource.project_id == project_id)
     ).all() if v]
     remaining = remaining_budget_inr(session, project_id)
+    intelligence = profile_service.research_intelligence(session)
+    profile_ceiling = float(intelligence.get("budget_inr") or 0.0)
+    if profile_ceiling > 0:
+        remaining = min(remaining, profile_ceiling)
 
     results: list[dict] = []
+    input_digest = assessment_text_hash(text)
     for journal in journals:
         scored = score_journal(
             journal,
@@ -817,8 +863,14 @@ def match_to_manuscript(
             venue_signal=venue_signal,
             preferences=preferences,
             remaining=remaining,
+            research_areas=intelligence["research_areas"],
+            avoid_areas=intelligence["avoid_areas"],
         )
         if persist:
+            record_assessment(
+                session, journal, scored, project_id=project_id, stage="scored",
+                text_hash=input_digest, manuscript=manuscript,
+                actor=actor, actor_kind=actor_kind)
             journal.match_score = scored["score"]
             journal.match_rationale = scored["rationale"][:4000]
         results.append({
@@ -829,17 +881,251 @@ def match_to_manuscript(
             "issn": journal.issn_print or journal.issn_electronic,
             "score": scored["score"],
             "legitimacy_state": journal.legitimacy_state,
+            # Carried so weight sensitivity can re-rank the reading without undoing an integrity pen.
+            "penalty": scored["penalty"],
             "components": scored["components"],
             "weights": dict(MATCH_WEIGHTS),
             "flags": scored["flags"],
             "notes": scored["notes"],
             "rationale": scored["rationale"],
+            # Carried so a later stage recording the same reading archives the same input.
+            "text_hash": input_digest,
         })
 
     if persist:
         session.flush()
     results.sort(key=lambda r: (-r["score"], r["title"].lower()))
     return [r for r in results if r["score"] >= min_score]
+
+
+# ------------------------------------------------------------------- assessment history
+#: The three writers of ``Journal.match_score``/``match_rationale``, and the stage each records.
+#: A row here is what the live journal row said at the moment it was written, kept after the next
+#: caller replaces it — the columns are a current view, this table is the sequence.
+ASSESSMENT_STAGES = ("scored", "shortlisted", "agent_ranked")
+
+
+def record_assessment(
+    session: Session,
+    journal: models.Journal,
+    scored: dict,
+    *,
+    project_id: int,
+    stage: str,
+    text: str = "",
+    text_hash: str = "",
+    manuscript: Any = None,
+    position: int | None = None,
+    actor: str = "",
+    actor_kind: str = "",
+) -> models.VenueAssessment:
+    """Append the fit reading a caller is about to write over, then return the archived row.
+
+    ``scored`` is a `score_journal` result, or any dict carrying the same ``score``/``rationale``/
+    ``components``/``weights``/``flags`` keys. The stored row is never edited afterwards, so ``stage``
+    and ``scorer_version`` are what separate an eight-factor ranking from one made under a different
+    weighting. ``text_hash`` lets a later reader see whether the same manuscript genuinely scored
+    differently, rather than being shown a number whose input is gone; a caller that already has the
+    hash from the ranking it is recording passes that instead of the text.
+    """
+    score = scored.get("score")
+    if score is None:
+        # The journal_discovery agent hands over its own row shape, where the number is `match_score`.
+        score = scored.get("match_score")
+    digest = text_hash or assessment_text_hash(text)
+    row = models.VenueAssessment(
+        project_id=project_id, journal_id=journal.id, journal_code=journal.code,
+        stage=str(stage or "scored")[:24], scorer_version=scorer_version(),
+        score=round(float(score or 0.0), 1),
+        position=int(position) if position else None,
+        rationale=str(scored.get("rationale") or "")[:4000],
+        components=dict(scored.get("components") or {}),
+        weights={k: float(v) for k, v in dict(scored.get("weights") or MATCH_WEIGHTS).items()},
+        flags=[str(f) for f in (scored.get("flags") or [])],
+        manuscript_ref=manuscript_reference(manuscript),
+        text_hash=digest,
+        actor=str(actor or "journal_match")[:120],
+        actor_kind=str(actor_kind or "SYSTEM").upper()[:16],
+        assessed_at=utc_now(),
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def assessment_view(row: models.VenueAssessment) -> dict:
+    """One archived assessment, readable as it was scored."""
+    return {
+        "id": row.id,
+        "journal": row.journal_code,
+        "stage": row.stage,
+        "scorer_version": row.scorer_version,
+        "score": row.score,
+        "position": row.position,
+        "rationale": row.rationale,
+        "components": dict(row.components or {}),
+        "weights": dict(row.weights or {}),
+        "flags": list(row.flags or []),
+        "manuscript": row.manuscript_ref,
+        "text_hash": row.text_hash,
+        "actor": row.actor,
+        "actor_kind": row.actor_kind,
+        "assessed_at": row.assessed_at.isoformat() if row.assessed_at else "",
+    }
+
+
+def assessment_history(session: Session, project_id: int, code: str) -> list[dict]:
+    """Every recorded fit reading for one venue code, oldest first.
+
+    Looked up by ``journal_code`` rather than the journal's primary key so the sequence survives the
+    venue row being deleted: the assessment was made about that call sign, and it stays readable.
+    """
+    rows = session.scalars(
+        select(models.VenueAssessment)
+        .where(models.VenueAssessment.project_id == project_id,
+               models.VenueAssessment.journal_code == str(code or "").strip().upper())
+        .order_by(models.VenueAssessment.id)
+    ).all()
+    return [assessment_view(r) for r in rows]
+
+
+# ------------------------------------------------------------------- weight sensitivity
+#: How far each fit weight is nudged when a ranking is stress-tested.
+SENSITIVITY_DELTA = 0.05
+
+
+def _factor_readings(components: Any) -> dict[str, float]:
+    """The eight factor scores as plain numbers, from either row shape this module emits."""
+    out: dict[str, float] = {}
+    for name in MATCH_WEIGHTS:
+        raw = (components or {}).get(name)
+        value = raw.get("score") if isinstance(raw, dict) else raw
+        try:
+            out[name] = float(value or 0.0)
+        except (TypeError, ValueError):
+            out[name] = 0.0
+    return out
+
+
+def _perturb_weight(name: str, direction: int, weights: dict[str, float],
+                    delta: float) -> dict[str, float]:
+    """Move one weight by ``direction * delta`` and rescale the rest so they still sum to 1.
+
+    The other factors keep their proportions to each other, so the perturbation asks one question only:
+    what if this factor mattered slightly more, or slightly less, than the rubric currently says.
+    """
+    out = dict(weights)
+    current = float(out.get(name, 0.0))
+    moved = max(0.0, min(1.0, current + direction * delta))
+    remainder = 1.0 - current
+    out[name] = moved
+    if remainder <= 0:
+        return {k: (1.0 if k == name else 0.0) for k in out}
+    scale = (1.0 - moved) / remainder
+    for key in out:
+        if key != name:
+            out[key] = float(out[key]) * scale
+    return out
+
+
+def weight_sensitivity(rows: list[dict], *, delta: float = SENSITIVITY_DELTA,
+                       weights: dict[str, float] | None = None) -> dict:
+    """Re-rank the same readings after nudging each fit weight, and report what moved.
+
+    The eight weights are a judgement, not a measurement, so a shortlist that survives a small change to
+    them carries a different kind of authority from one that only holds at the exact numbers in
+    ``MATCH_WEIGHTS``. Nothing here is rescored from source text: the factor readings each row already
+    carries are recombined, so this is arithmetic on the ranking a researcher was shown rather than a
+    second opinion about the venues.
+
+    ``rows`` is any list carrying ``components`` plus a ``score`` and something to name the row by
+    (``code``, then the archived ``journal``, then ``title``, then the row's position). A recorded
+    ``penalty`` is used as given; otherwise it is divided back out of the score, because legitimacy pens
+    are applied after the weighted sum and re-weighting must not silently undo them.
+    """
+    base = dict(weights or MATCH_WEIGHTS)
+    named: list[tuple[str, dict, dict[str, float], float]] = []
+    for index, row in enumerate(rows or []):
+        factors = _factor_readings(row.get("components"))
+        label = str(row.get("code") or row.get("journal") or row.get("title") or f"row-{index}")
+        named.append((label, row, factors,
+                      _row_penalty(row, factors, base)))
+    empty = {"delta": delta, "weights": dict(base), "scorer_version": scorer_version(),
+            "venues": len(named), "tests": 0, "stable": True, "sensitive_factors": [],
+            "results": []}
+    if len(named) < 2:
+        return dict(empty, verdict="not tested",
+                    note="weight sensitivity needs at least two ranked venues to compare")
+
+    def order_of(weight_set: dict[str, float]) -> list[str]:
+        scored = [(label, _rescore(factors, weight_set, penalty),
+                   str((row.get("title") or label).lower()))
+                  for label, row, factors, penalty in named]
+        scored.sort(key=lambda t: (-t[1], t[2]))
+        return [t[0] for t in scored]
+
+    baseline = order_of(base)
+
+    def name_of(label: str) -> str:
+        for lab, row, _f, _p in named:
+            if lab == label:
+                return str(row.get("title") or label)
+        return label
+
+    results: list[dict] = []
+    for factor in MATCH_WEIGHTS:
+        for direction, word in ((1, "up"), (-1, "down")):
+            weight_set = _perturb_weight(factor, direction, base, delta)
+            ranking = order_of(weight_set)
+            shifts = [abs(ranking.index(label) - baseline.index(label)) for label in baseline]
+            results.append({
+                "factor": factor,
+                "direction": word,
+                "weight_before": round(float(base.get(factor, 0.0)), 4),
+                "weight_after": round(float(weight_set[factor]), 4),
+                "order_changed": ranking != baseline,
+                "venues_moved": sum(1 for s in shifts if s),
+                "max_positions_moved": max(shifts) if shifts else 0,
+                "leader": ranking[0],
+                "leader_title": name_of(ranking[0]),
+                "leader_changed": ranking[0] != baseline[0],
+            })
+    sensitive = sorted({r["factor"] for r in results if r["order_changed"]})
+    flips = sorted({r["factor"] for r in results if r["leader_changed"]})
+    stable = not sensitive
+    verdict = ("stable" if stable else
+               "leader-sensitive" if flips else "order-sensitive")
+    return {
+        "delta": delta,
+        "weights": dict(base),
+        "scorer_version": scorer_version(),
+        "venues": len(named),
+        "baseline_order": baseline,
+        "tests": len(results),
+        "stable": stable,
+        "sensitive_factors": sensitive,
+        "leader_flip_factors": flips,
+        "results": results,
+        "verdict": verdict,
+        "note": (f"each row re-ranks the same {len(named)} readings with one weight moved by "
+                 f"{delta:g}; 'stable' means no such nudge changed the order, which is a statement "
+                 "about the weighting, not a reason to treat a rank as an endorsement"),
+    }
+
+
+def _row_penalty(row: dict, factors: dict[str, float], weights: dict[str, float]) -> float:
+    """The integrity multiplier behind a recorded score, taken as given or divided back out of it."""
+    if row.get("penalty") is not None:
+        return max(0.0, min(1.0, float(row["penalty"])))
+    base = sum(weights.get(n, 0.0) * factors.get(n, 0.0) for n in MATCH_WEIGHTS) * 100
+    if base <= 0:
+        return 1.0
+    return max(0.0, min(1.0, float(row.get("score") or 0.0) / base))
+
+
+def _rescore(factors: dict[str, float], weights: dict[str, float], penalty: float) -> float:
+    weighted = sum(weights.get(name, 0.0) * factors.get(name, 0.0) for name in MATCH_WEIGHTS)
+    return round(max(0.0, min(100.0, weighted * 100 * penalty)), 1)
 
 
 # --------------------------------------------------------------------- matcher internals
@@ -1102,8 +1388,64 @@ def _compliance_fit(journal: models.Journal, length: dict, affordability: dict) 
     }
 
 
+def _area_phrase_in(blob: str, phrase: str) -> bool:
+    needle = clean_ws(phrase).lower()
+    if not needle:
+        return False
+    return re.search(r"(?<![a-z0-9])" + re.escape(needle) + r"(?![a-z0-9])", blob) is not None
+
+
+def _research_area_fit(journal: models.Journal, research_areas: list[dict] | None,
+                       avoid_areas: list[str] | None) -> dict:
+    """Supporting fit between a venue's recorded metadata and the profile's research areas.
+
+    It is not a ninth weight. It feeds ``preferences_fit`` and is reported beside APC
+    affordability so a reader sees why a venue was ranked up or down. Metadata only: the
+    function never fetches a page or claims a journal publishes in an area because it says so.
+    """
+    areas = [a for a in (research_areas or []) if isinstance(a, dict)]
+    avoid = [str(t) for t in (avoid_areas or []) if clean_ws(str(t))]
+    blob = " ".join([journal.title or "", journal.scope or "",
+                     " ".join(journal.subjects or []), journal.notes or ""]).lower()
+    avoided_hits = [t for t in avoid if _area_phrase_in(blob, t)]
+    if avoided_hits:
+        return {"score": 0.0, "configured": bool(areas), "matched": [], "avoided": avoided_hits[:4],
+                "note": ("journal metadata matches an area the saved profile asks to "
+                         "deprioritise: " + ", ".join(avoided_hits[:4]))}
+    if not areas:
+        return {"score": 0.5, "configured": False, "matched": [], "avoided": [],
+                "note": ("no research areas are configured in the profile; this supporting "
+                         "factor is neutral")}
+    matched: list[dict] = []
+    best = 0.0
+    for area in areas:
+        name = clean_ws(str(area.get("name") or ""))
+        try:
+            weight = max(0.0, min(10.0, float(area.get("weight", 5.0))))
+        except (TypeError, ValueError):
+            weight = 5.0
+        subs = [clean_ws(str(s)) for s in (area.get("sub_interests") or []) if clean_ws(str(s))]
+        sub_hits = [s for s in subs if _area_phrase_in(blob, s)]
+        name_hit = bool(name) and _area_phrase_in(blob, name)
+        if not sub_hits and not name_hit:
+            continue
+        factor = 1.0 if sub_hits else 0.8
+        matched.append({"area": name or str(area.get("key") or "area"), "weight": weight,
+                        "basis": "sub_interest" if sub_hits else "area_name",
+                        "terms": sub_hits[:4] or [name]})
+        best = max(best, (weight / 10.0) * factor)
+    if not matched:
+        return {"score": 0.25, "configured": True, "matched": [], "avoided": [],
+                "note": ("no configured research area appears in the journal's recorded "
+                         "title/scope/subjects; this is a low mismatch signal, not a judgement")}
+    return {"score": round(best, 3), "configured": True, "matched": matched[:4], "avoided": [],
+            "note": ("matches saved profile area(s) on recorded metadata: "
+                     + "; ".join(f"{m['area']} (weight {m['weight']:g}/10 via "
+                                 f"{', '.join(m['terms'])})" for m in matched[:4]))}
+
+
 def _preferences_fit(journal: models.Journal, style_hint: str, prefs: dict,
-                     access: dict, affordability: dict) -> dict:
+                     access: dict, affordability: dict, area_fit: dict | None = None) -> dict:
     """The researcher's explicit outlet preferences, where any are recorded."""
     checks: list[tuple[str, bool]] = []
     wants_oa = prefs.get("open_access")
@@ -1123,7 +1465,21 @@ def _preferences_fit(journal: models.Journal, style_hint: str, prefs: dict,
         verified = {str(c.get("index", "")).lower() for c in (journal.indexing_checks or [])
                     if c.get("verified")}
         checks.append(("required indexing verified", all(i in verified for i in indexes)))
+    area = area_fit or {}
+    area_configured = bool(area.get("configured"))
+    area_score = float(area.get("score") or 0.0)
+    area_note = str(area.get("note") or "")
     if not checks:
+        if area_configured:
+            blended = round(0.4 * access.get("score", 0.5)
+                            + 0.4 * affordability.get("score", 0.5)
+                            + 0.2 * area_score, 3)
+            note = ("no explicit journal preferences are recorded; this factor blends access "
+                    "policy (40%), budget fit (40%) and saved research-area fit (20%), not a "
+                    "preference" + (f"; the style hint {style_hint!r} is scored in the "
+                                    "access-policy factor" if style_hint else "")
+                    + (f"; research areas: {area_note}" if area_note else ""))
+            return {"score": blended, "checks": [], "note": note}
         blended = round(0.5 * access.get("score", 0.5) + 0.5 * affordability.get("score", 0.5), 3)
         return {"score": blended, "checks": [],
                 "note": ("no explicit journal preferences are recorded; this factor is a "
@@ -1132,10 +1488,16 @@ def _preferences_fit(journal: models.Journal, style_hint: str, prefs: dict,
                             "factor" if style_hint else ""))}
     satisfied = [name for name, ok in checks if ok]
     unmet = [name for name, ok in checks if not ok]
-    return {"score": round(len(satisfied) / len(checks), 3),
+    base = len(satisfied) / len(checks)
+    score = round(0.75 * base + 0.25 * area_score, 3) if area_configured else round(base, 3)
+    note = ("satisfied: " + (", ".join(satisfied) if satisfied else "none")
+            + ("; unmet: " + ", ".join(unmet) if unmet else ""))
+    if area_configured:
+        note += ("; saved research-area fit is 25% of this factor (supporting): "
+                 + (area_note or "no area matched"))
+    return {"score": score,
             "checks": [{"check": name, "satisfied": ok} for name, ok in checks],
-            "note": ("satisfied: " + (", ".join(satisfied) if satisfied else "none")
-                     + ("; unmet: " + ", ".join(unmet) if unmet else ""))}
+            "note": note}
 
 
 def _rationale(score: float, components: dict, flags: list[str], notes: list[str]) -> str:
@@ -1146,6 +1508,9 @@ def _rationale(score: float, components: dict, flags: list[str], notes: list[str
     affordability = components.get("apc_affordability") or {}
     if affordability:
         lines.append(f"APC (supporting, not weighted): {affordability.get('note', '')}")
+    area_fit = components.get("research_area_fit") or {}
+    if area_fit:
+        lines.append(f"Research areas (supporting, not weighted): {area_fit.get('note', '')}")
     if flags:
         lines.append("Flags: " + ", ".join(flags))
     for note in notes:

@@ -23,6 +23,7 @@ researcher far more than a bad API call does.
 """
 from __future__ import annotations
 
+from datetime import timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -46,6 +47,7 @@ from legalresearch.journals.issn import (
 )
 from legalresearch.manuscript import assembly
 from legalresearch.services import projects as project_service
+from legalresearch.services import versioning
 
 router = APIRouter(tags=["journals"])
 
@@ -54,6 +56,13 @@ AUTOMATED_STATES = tuple(journal_legitimacy.AUTOMATED_STATES)
 #: States only a named human may record.
 HUMAN_ONLY_STATES = tuple(journal_legitimacy.HUMAN_ONLY_STATES)
 VERDICT_STATES = AUTOMATED_STATES + HUMAN_ONLY_STATES
+
+#: States a row may already be in when someone writes a verdict, on top of the verdicts themselves.
+#: ``UNCHECKED`` is the column default (``models_output.Journal.legitimacy_state``) and ``""`` what
+#: a row created before it carried a state holds. Neither is something a caller may record, but both
+#: are things a researcher can truthfully say they read — and a precondition is a claim about the
+#: past, so refusing the spelling of it would turn an honest stale write into a bogus 400.
+PRECONDITION_STATES = VERDICT_STATES + ("UNCHECKED",)
 
 #: Mirrors ``legitimacy._STATE_TO_STATUS`` so the guarded enum matches the recorded verdict.
 VERDICT_STATUS = {
@@ -145,6 +154,11 @@ class VerdictBody(BaseModel):
         default_factory=list, max_length=12,
         description="per-index findings the person recorded: index, verified, status, "
                     "evidence_url, checked_on, note")
+    expected_verdict: str = Field(
+        default="",
+        description="optional precondition: the legitimacy state the caller believes the row "
+                    "still carries. A mismatch answers 409 stale_version rather than replacing a "
+                    "verdict the caller never saw. ``If-Match`` carries the same value.")
 
 
 class AssessBody(BaseModel):
@@ -273,6 +287,10 @@ def journal_row(journal: models.Journal, *, include_checks: bool = True) -> dict
         "editorial_board_notes": journal.editorial_board_notes,
         "indexing_claims_as_stated_by_the_venue": list(journal.indexing_claims or []),
         "legitimacy_state": str(journal.legitimacy_state or ""),
+        # The state a verdict write may name as its precondition. Same convention as the gates and
+        # the project stage: the value a human read *is* the version, so no column is needed.
+        "state_version": str(journal.legitimacy_state or ""),
+        "etag": f'"{journal.legitimacy_state}"',
         "legitimacy_states_a_machine_may_reach": list(AUTOMATED_STATES),
         "legitimacy_states_only_a_human_may_record": list(HUMAN_ONLY_STATES),
         "verification_status": str(journal.verification_status or ""),
@@ -630,7 +648,9 @@ def get_shortlist(
     order computed from the eight transparent fit factors (scope, topic/contribution,
     method/type, audience, jurisdiction, recent comparables, compliance and preferences) with
     APC affordability reported as a supporting constraint. It is not an endorsement, and
-    ``REJECTED`` venues are dropped rather than ranked.
+    ``REJECTED`` venues are dropped rather than ranked. ``weight_sensitivity`` re-ranks the same
+    readings with each factor's weight nudged by 0.05, so a shortlist that only holds at the exact
+    weights in ``MATCH_WEIGHTS`` reports that about itself.
     """
     deps.stamp_project(request, project.id)
     if assign_ranks:
@@ -664,6 +684,7 @@ def get_shortlist(
                                                "title": (ms.title or "")[:200],
                                                "words": int(ms.word_count or 0)},
         "remaining_budget_inr": journal_discovery.remaining_budget_inr(session, project.id),
+        "weight_sensitivity": journal_discovery.weight_sensitivity(ranked),
         "auto_submission": journal_shortlist.NO_AUTO_SUBMISSION,
         "columns_written": (["shortlisted_rank", "match_score", "match_rationale"]
                             if assign_ranks else ["match_score", "match_rationale"]),
@@ -702,6 +723,40 @@ def get_requirements(
         "compliance": compliance,
         "note": ("requirements are immutable snapshots; a missing snapshot means compliance "
                  "is measured against the journal row, which is not the venue's own page"),
+    }
+
+
+@router.get("/projects/{ident}/journals/{journal_id}/assessments",
+            summary="Every fit assessment recorded for one venue, oldest first")
+def get_assessments(
+    journal_id: int,
+    request: Request,
+    project: models.ResearchProject = Depends(deps.get_project),
+    session: Session = Depends(deps.db_session),
+) -> dict:
+    """The readings behind the live ``match_score``/``match_rationale``, kept as they were scored.
+
+    Runs no scoring and writes nothing: an operator asking how a venue got its rank must not change the
+    rank by asking. Each archived row carries the eight component scores, the weights in force and the
+    scorer version that produced it, so a ranking made under an earlier weighting is visible as one.
+    """
+    deps.stamp_project(request, project.id)
+    journal = deps.row_or_404(session.get(models.Journal, journal_id), "journal", journal_id)
+    if journal.project_id != project.id:
+        return deps.refuse(404, "journal_not_in_project",
+                           f"journal {journal_id} belongs to another project")
+    versions = journal_discovery.assessment_history(session, project.id, journal.code)
+    return {
+        "status": "ok", "project": project.code,
+        "journal": journal_row(journal), "journal_code": journal.code,
+        "count": len(versions),
+        "scorer_version_now": journal_discovery.scorer_version(),
+        "weights_now": dict(journal_discovery.MATCH_WEIGHTS),
+        "assessments": versions,
+        "note": ("each row is one write to the live columns, kept after the next one replaced it; "
+                 "`position` is a reading order, not an endorsement, and a row whose scorer_version "
+                 "differs from `scorer_version_now` was scored under different weights"),
+        "guarantee": NO_SUBMISSION_TEXT,
     }
 
 
@@ -925,6 +980,14 @@ def record_verdict(
         return deps.refuse(400, "unknown_verdict",
                            f"verdict must be one of: {', '.join(VERDICT_STATES)}; got "
                            f"{body.verdict!r}", allowed=list(VERDICT_STATES))
+    # Validated with the other payload errors: a precondition outside the states a row can hold
+    # could never have matched anything, so it is a typo to fix, not a conflict to re-read for.
+    # The union with the row's current state keeps a write honest after the column gains a value
+    # this module has never heard of.
+    want = deps.version_precondition(
+        request, body.expected_verdict,
+        allowed=list(dict.fromkeys(list(PRECONDITION_STATES) + [str(journal.legitimacy_state or "")])),
+        field="expected_verdict")
     note = body.note.strip()
     if wanted in HUMAN_ONLY_STATES and len(note) < 10:
         return deps.refuse(400, "note_required",
@@ -976,6 +1039,10 @@ def record_verdict(
     before = {"legitimacy_state": str(journal.legitimacy_state or ""),
               "verification_status": str(journal.verification_status or ""),
               "indexing_checks": len(checks)}
+    # The last gate before the overwrite. A legitimacy verdict is a person's finding about a real
+    # venue; two tabs open on the same journal must not silently disagree, so the caller names the
+    # state it read and a mismatch raises 409 stale_version instead of replacing it.
+    versioning.check_state(journal.legitimacy_state, want, resource="journal", identity=journal.code)
     journal.legitimacy_state = wanted
     journal.verification_status = VERDICT_STATUS[wanted]
     journal.indexing_checks = merged
@@ -1004,6 +1071,7 @@ def record_verdict(
                     "checked_indexes": body.checked_indexes, "recorded_checks": recorded,
                     "still_unrecorded": still_open},
         "before": before,
+        "expected_verdict": want,
         "machine_may_not_record": list(HUMAN_ONLY_STATES),
         "note": "the verdict, the reason and the name are on the row and in the audit trail. "
                 "Rows whose basis is human_check are what this person says they saw on an "
@@ -1272,20 +1340,79 @@ def record_submission(
                            "record the confirmation/reference the venue gave you, so the entry "
                            "can be checked later against the journal's own record")
 
-    gate = session.scalar(
+    # A project may hold several historical SUBMIT_PAPER records (e.g. a rejected one followed by
+    # an approved one), so pick the newest APPROVED record that is actually valid for this
+    # submission: bound to it when the gate names a submission subject, not expired, and not
+    # already consumed by an earlier recorded submission.
+    now = utc_now()
+    candidates = list(session.scalars(
         select(models.ApprovalRecord)
         .where(models.ApprovalRecord.project_id == project.id,
-               models.ApprovalRecord.gate == ApprovalGate.SUBMIT_PAPER)
-        .order_by(models.ApprovalRecord.id.desc()))
-    state = str(gate.state) if gate is not None else str(submission.submission_approval_state or "")
-    if state != ApprovalState.APPROVED.value:
+               models.ApprovalRecord.gate == ApprovalGate.SUBMIT_PAPER,
+               models.ApprovalRecord.state == ApprovalState.APPROVED)
+        .order_by(models.ApprovalRecord.decided_at.desc(), models.ApprovalRecord.id.desc())))
+
+    def _expired(row: models.ApprovalRecord) -> bool:
+        expires = row.expires_at
+        if expires is None:
+            return False
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return expires <= now
+
+    def _bound_to_submission(row: models.ApprovalRecord) -> bool:
+        subject_type = str(row.subject_type or "").strip().lower()
+        subject_id = str(row.subject_id or "").strip()
+        if subject_type in ("submission", "publication_submission"):
+            return bool(subject_id) and subject_id in (str(submission.id),
+                                                       str(submission.code or ""))
+        return True
+
+    gate = None
+    blocked = ""
+    for candidate in candidates:
+        if not _bound_to_submission(candidate):
+            blocked = blocked or "gate_subject_mismatch"
+            continue
+        if _expired(candidate):
+            blocked = blocked or "gate_expired"
+            continue
+        if candidate.consumed_at is not None:
+            blocked = blocked or "approval_consumed"
+            continue
+        gate = candidate
+        break
+    if gate is None:
+        latest_id = candidates[0].id if candidates else None
+        if blocked == "approval_consumed":
+            return deps.refuse(
+                409, "approval_consumed",
+                "the approved SUBMIT_PAPER gate was already consumed by an earlier recorded "
+                "submission; a new human decision is required before another submission can be "
+                "recorded",
+                gate=ApprovalGate.SUBMIT_PAPER.value, approval_id=latest_id,
+                note="an approval authorises one recorded submission; it cannot be replayed")
+        if blocked == "gate_expired":
+            return deps.refuse(
+                409, "gate_expired",
+                "the approved SUBMIT_PAPER gate has expired and cannot authorise a submission",
+                gate=ApprovalGate.SUBMIT_PAPER.value, approval_id=latest_id,
+                note="an expired approval is not consent; ask a named person to decide a new gate")
+        if blocked == "gate_subject_mismatch":
+            return deps.refuse(
+                409, "gate_subject_mismatch",
+                "the approved SUBMIT_PAPER gate is bound to a different submission; it cannot "
+                "authorise this one",
+                gate=ApprovalGate.SUBMIT_PAPER.value, approval_id=latest_id,
+                note="a subject-scoped approval covers only the object it names")
+        state = str(submission.submission_approval_state or "")
         return deps.refuse(
             409, "gate_not_approved",
             "the SUBMIT_PAPER gate is not APPROVED by a named person, so this platform will not "
             f"mark a submission complete (gate state: {state or 'no record'}). Decide it first at "
             "POST /api/v1/approvals/{approval_id}/decision.",
             gate=ApprovalGate.SUBMIT_PAPER.value,
-            approval_id=gate.id if gate else None,
+            approval_id=latest_id,
             note="approving the gate records the decision only; it still submits nothing")
 
     before = {"status": str(submission.status or ""),
@@ -1295,18 +1422,32 @@ def record_submission(
     submission.submission_reference = body.reference.strip()[:128]
     submission.status = (body.status.strip().upper() or "SUBMITTED_BY_AUTHOR")[:48]
     submission.approved_by = actor[:64]
-    submission.approved_at = utc_now()
+    submission.approved_at = now
     submission.submission_approval_state = ApprovalState.APPROVED
     if body.note.strip():
         submission.notes = f"{submission.notes} | {body.note.strip()}"[:4000]
+    gate.consumed_at = now
+    gate_payload = dict(gate.payload or {})
+    gate_payload["consumed_by_name"] = actor[:200]
+    gate_payload["consumed_for"] = "submission_recorded"
+    gate_payload["consumed_submission"] = str(submission.code)
+    gate.payload = gate_payload
     session.flush()
     verdict = journal_shortlist.assert_not_submitted(session, submission.id, action="verify")
+    project_service.audit(
+        session, project.id, "approval.consumed", "approval_record", gate.id,
+        before={"consumed_at": ""},
+        after={"gate": ApprovalGate.SUBMIT_PAPER.value, "consumed_at": _iso(gate.consumed_at),
+               "consumed_by_name": actor, "consumed_for": "submission_recorded",
+               "submission": submission.code},
+        actor=actor, actor_kind="USER")
     project_service.audit(
         session, project.id, "submission.recorded_by_author", "publication_submission",
         submission.id, before=before,
         after={"reference": submission.submission_reference, "status": submission.status,
                "submitted_manually_on": _iso(submission.submitted_manually_on),
-               "performed_by": actor, "transmitted_by_platform": False},
+               "performed_by": actor, "transmitted_by_platform": False,
+               "approval_id": gate.id},
         actor=actor, actor_kind="USER")
     return {
         "status": "recorded", "project": project.code,

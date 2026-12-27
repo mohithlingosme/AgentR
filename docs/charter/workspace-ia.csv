@@ -1,0 +1,36 @@
+kind,identifier,label,stages,nav_group,duplicate_of,disposition,unique_purpose
+workspace-tab,overview,Overview,TOPIC_DISCOVERY PROBLEM_FORMULATION METHODOLOGY_SELECTION,Research overview,,PRESERVE,"the only place the 16-stage track, per-stage counts and the runner are read together; no centre reproduces it"
+workspace-tab,topics,Topic discovery,TOPIC_DISCOVERY PROBLEM_FORMULATION,Brief and protocol,,PRESERVE,candidate problems scored against recorded signals; the TOPIC_SELECTION human decision lands here
+workspace-tab,protocol,Research protocol,METHODOLOGY_SELECTION,Brief and protocol,,PRESERVE,"the fifteen fields a person approves; protocol approval is enforced from directed.py phase state, not from a gate row (DISC-016)"
+workspace-tab,questions,Research questions,PROBLEM_FORMULATION,Brief and protocol,,PRESERVE,"what the project undertakes to answer; distinct from the protocol, which says how"
+workspace-tab,literature,Literature,LITERATURE_DISCOVERY LITERATURE_SCREENING CITATION_NETWORK,Research library,Literature library (/library),PRESERVE,project-scoped screening state (found / screened / read / verified) which the cross-project library deliberately does not show per project
+workspace-tab,authorities,Legal authorities,STATUTORY_RESEARCH LEGAL_ANALYSIS,Legal knowledge,Legal authority explorer (/legal),PRESERVE,per-project binding weight; /legal answers the as-of question across projects
+workspace-tab,caselaw,Case law,CASE_LAW_ANALYSIS COMPARATIVE_RESEARCH,Legal knowledge,,PRESERVE,"holdings, treatment and conflicts for this project's authorities"
+workspace-tab,comparative,Comparative research,COMPARATIVE_RESEARCH,Legal knowledge,,PRESERVE,the only surface for convergence/divergence across comparators
+workspace-tab,gaps,Research gaps,,Evidence and claims,,PRESERVE,what the corpus cannot yet carry; feeds the originality argument
+workspace-tab,ledger,Evidence ledger,,Evidence and claims,,PRESERVE,claim-to-evidence rows with locators and verification state; the evidentiary spine the charter requires
+workspace-tab,synthesis,Research synthesis,LITERATURE_SYNTHESIS,Research analytics,,PRESERVE,"themes, coverage and methodology spread"
+workspace-tab,agents,AI agent monitor,(cross-stage),AI agent monitor,,PRESERVE,"per-call provenance, model-answered flag and cost; no other view attributes spend to a call"
+workspace-tab,manuscript,Manuscript,MANUSCRIPT_DRAFTING,Manuscripts,Manuscript studio (/manuscript),PRESERVE,"this project's draft, integrity markers and originality finding; /manuscript is the cross-project production view"
+workspace-tab,peer-review,Peer review,PEER_REVIEW,Peer review,,PRESERVE,simulated reviewer reports labelled machine-derived
+workspace-tab,journals,Journal discovery,JOURNAL_DISCOVERY,Journal discovery,,PRESERVE,venue legitimacy and indexing claims for this project; JOURNAL_SELECTION opens here
+workspace-tab,publication,Publication,PUBLICATION_PREPARATION,Publication packages,Publication / CFP centre (/publication),PRESERVE,"package for this project plus the guard demonstration that submission, email and payment are refused"
+workspace-tab,readiness,Readiness & gates,PUBLICATION_PREPARATION,Readiness & gates,Approval centre (/approvals),COMBINE-WITH-CANDIDATE,"overlaps the Approval centre most of any tab: both present gate state. Keep, but the readiness tab is project-scoped four-state readiness while /approvals is machine-wide signing; any merge must not move signing into a project tab"
+workspace-tab,settings,Project settings,(project control),Project settings,,PRESERVE,"scope, budget, switches and deletion for this project"
+top-level-route,/,Dashboard / Command centre,,,,PRESERVE,"project list, money and gates for the whole machine"
+top-level-route,/projects,Projects,,,,PRESERVE,the full list with stage and budget
+top-level-route,/projects/new,New research intake,,,,PRESERVE,the guided five-step brief
+top-level-route,/workspace,Project research workspace,,,,PRESERVE,project picker that lands inside the 18 tabs
+top-level-route,/opportunities,Opportunity centre,,,,PRESERVE,three intake engines and the Opportunity Register
+top-level-route,/qualification,Qualification centre,,,,PRESERVE,"ROQE gates, weighted criteria, ECI, human decision"
+top-level-route,/portfolio,Portfolio and opportunity tracking,,,,PRESERVE,"verified records, typed value, opt-in monitoring"
+top-level-route,/library,Literature library,,,,PRESERVE,cross-project identifier-first records and dedup
+top-level-route,/source-access,Source access centre,,,,PRESERVE,"SARRE rights, ten-step waterfall, tool register"
+top-level-route,/legal,Legal authority explorer,,,,PRESERVE,"cross-project as-of snapshots, contrary authority"
+top-level-route,/research-cycles,Research cycle console,,,,PRESERVE,"ARCS charters, iterations, change requests, staleness"
+top-level-route,/manuscript,Manuscript studio,,,,PRESERVE,"cross-project OOXML footnote maps, adaptations, readiness"
+top-level-route,/publication,Publication / CFP centre,,,,PRESERVE,"package manifest, human approval, calls for papers"
+top-level-route,/approvals,Approval centre,,,,PRESERVE,every gate on this machine waiting on a named person
+top-level-route,/operations,Operations centre,,,,PRESERVE,"diagnostics, storage, backups, recovery"
+top-level-route,/platform,Settings,,,,PRESERVE,"providers, switches, budget defaults, database"
+top-level-route,/platform/environment,Environment configuration,,,,PRESERVE,supported settings; secrets write-only

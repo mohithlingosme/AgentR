@@ -41,15 +41,18 @@ from starlette.responses import Response
 
 from legalresearch import __version__
 from legalresearch.api.deps import (
-    MUTATING_METHODS, actor_identity, error_state, looks_secret, redact, settings_dep,
+    MUTATING_METHODS, RejectedValue, actor_identity, begin_request, error_state, looks_secret,
+    redact, settings_dep,
 )
 from legalresearch.api.routes import ALL_ROUTERS
 from legalresearch.config import (
     PROJECT_ROOT, Settings, activate_settings, effective_bind, get_settings,
 )
 from legalresearch.db import models
+from legalresearch.source_access.sarrie import RightsRefused
 from legalresearch.db.base import get_session_factory
 from legalresearch.services import projects as project_service
+from legalresearch.services import versioning
 
 log = logging.getLogger(__name__)
 
@@ -360,6 +363,7 @@ def create_app(settings: Settings | None = None, *,
         lifespan=lifespan,
         openapi_tags=[
             {"name": "system", "description": "Health, redacted settings, providers, stats."},
+            {"name": "environment", "description": "Allowlisted environment configuration; secrets are write-only."},
             {"name": "projects", "description": "Research projects, stages, overview."},
             {"name": "questions", "description": "Research questions and research gaps."},
             {"name": "pipeline", "description": "The 47-step workflow, runs and checkpoints."},
@@ -406,6 +410,7 @@ def create_app(settings: Settings | None = None, *,
     async def audit_and_guard(request: Request, call_next):
         request_id = str(request.headers.get("x-request-id") or "").strip() or uuid.uuid4().hex[:16]
         request.state.request_id = request_id
+        begin_request(request_id)
         actor, actor_kind = actor_identity(request.headers.get("x-actor"), request)
 
         if _key_required_but_missing(request):
@@ -450,6 +455,16 @@ def create_app(settings: Settings | None = None, *,
         return error_state(code, message, kind=kind, request=request,
                            request_id=getattr(request.state, "request_id", ""), **extra)
 
+    def _safe_text(text: str, limit: int = 600) -> str:
+        from legalresearch.ops.logsetup import literal_secrets, redact_text
+
+        raw = str(text)
+        try:
+            cleaned = redact_text(raw, literal_secrets(get_settings()))
+        except Exception:
+            cleaned = redact_text(raw)
+        return cleaned[:limit]
+
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         # Covers fastapi.HTTPException *and* the plain Starlette 404/405 that routing itself
@@ -464,7 +479,7 @@ def create_app(settings: Settings | None = None, *,
                    for name, value in (exc.headers or {}).items()} or None
         return JSONResponse(status_code=exc.status_code,
                             content=_payload(request, code,
-                                             detail or f"HTTP {exc.status_code}",
+                                             _safe_text(detail or f"HTTP {exc.status_code}"),
                                              "http_error", headers=headers),
                             headers=dict(exc.headers or {}))
 
@@ -476,23 +491,60 @@ def create_app(settings: Settings | None = None, *,
             fields=redact([{"location": list(e.get("loc") or []), "msg": e.get("msg"),
                             "type": e.get("type")} for e in exc.errors()][:20])))
 
+    @app.exception_handler(RightsRefused)
+    async def rights_refused(request: Request, exc: RightsRefused) -> JSONResponse:
+        return JSONResponse(status_code=403, content=_payload(
+            request, "rights_refused", _safe_text(str(exc) or "source rights refused this action"),
+            "rights_refused", action=exc.action, dimension=exc.dimension, state=exc.state))
+
     @app.exception_handler(PermissionError)
     async def permission_error(request: Request, exc: PermissionError) -> JSONResponse:
         # VerificationDenied and the no-submission / no-payment guards all land here.
         return JSONResponse(status_code=403, content=_payload(
-            request, "refused_by_policy", str(exc) or "the platform refused this action",
+            request, "refused_by_policy", _safe_text(str(exc) or "the platform refused this action"),
             type(exc).__name__))
+
+    @app.exception_handler(versioning.ApprovalExpired)
+    async def approval_expired(request: Request, exc: versioning.ApprovalExpired) -> JSONResponse:
+        extra = dict(exc.extra or {})
+        return JSONResponse(status_code=409, content=_payload(
+            request, "approval_expired", _safe_text(str(exc)), "conflict",
+            resource=exc.resource, identity=exc.identity,
+            expected_state=exc.expected, current_state=exc.actual,
+            expired_at=extra.pop("expired_at", ""), **extra))
+
+    @app.exception_handler(versioning.StalePrecondition)
+    async def stale_precondition(request: Request, exc: versioning.StalePrecondition) -> JSONResponse:
+        # The caller named a state the row no longer held, or lost a race to reach it. Neither is a
+        # bad request (it was valid when read) and neither is a success (its write did not land), so
+        # both are 409 with the state that won — the client can re-read and decide again knowingly.
+        return JSONResponse(status_code=409, content=_payload(
+            request, "stale_version", _safe_text(str(exc)), "conflict",
+            resource=exc.resource, identity=exc.identity,
+            expected_state=exc.expected, current_state=exc.actual, **exc.extra))
 
     @app.exception_handler(ValueError)
     async def value_error(request: Request, exc: ValueError) -> JSONResponse:
         return JSONResponse(status_code=400, content=_payload(
-            request, "invalid_value", str(exc) or "invalid value", type(exc).__name__))
+            request, "invalid_value", _safe_text(str(exc) or "invalid value"), type(exc).__name__))
+
+    @app.exception_handler(RejectedValue)
+    async def rejected_value(request: Request, exc: RejectedValue) -> JSONResponse:
+        # The same 400 a service's ValueError gets, with the two parts a route knows and a service
+        # does not: which field was rejected and what it could have been. A closed vocabulary names
+        # its members instead of describing the miss, so a client can show the choices rather than
+        # read a sentence. Starlette dispatches on the most specific class, so this wins over the
+        # ValueError handler above for every raise of this one.
+        return JSONResponse(status_code=400, content=_payload(
+            request, "invalid_value", str(exc), "validation",
+            fields=[{"location": ["body", exc.field], "field": exc.field, "msg": str(exc),
+                     "value": exc.value, "allowed": exc.allowed[:64]}]))
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse(status_code=500, content=_payload(
-            request, "internal_error", f"{type(exc).__name__}: {exc}"[:600], "server_error",
+            request, "internal_error", _safe_text(f"{type(exc).__name__}: {exc}"), "server_error",
             note="the exception text is truncated deliberately; no stack trace is returned"))
 
     # ----------------------------------------------------------------------- routers

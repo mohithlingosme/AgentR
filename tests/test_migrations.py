@@ -80,9 +80,10 @@ def test_run_sql_refuses_before_touching_the_database(engine):
 
 def test_migrate_records_each_step_once(bare):
     out = mig.migrate(bare)
-    assert [s["version"] for s in out["applied_steps"]] == [1, 2, 3, 4, 5, 6]
+    expected = list(range(1, 17))
+    assert [s["version"] for s in out["applied_steps"]] == expected
     rows = mig.applied(bare)
-    assert {int(r["version"]) for r in rows} == {1, 2, 3, 4, 5, 6}
+    assert {int(r["version"]) for r in rows} == set(expected)
     assert all(r["checksum"] for r in rows)
     assert out["after"]["up_to_date"] is True
 
@@ -91,7 +92,7 @@ def test_migrate_is_idempotent(bare):
     mig.migrate(bare)
     again = mig.migrate(bare)
     assert again["applied_steps"] == [], "a recorded step must never run a second time"
-    assert again["after"]["version"] == 6
+    assert again["after"]["version"] == 16
     assert again["repair"]["tables_missing"] == []
     assert again["missing_columns"] == {}
 
@@ -121,6 +122,29 @@ def test_an_edited_step_is_reported_not_rerun(bare):
 
 
 # -------------------------------------------------------------------- the drift
+
+def test_a_table_added_by_a_release_needs_no_new_ledger_step(bare):
+    """`cfp_capture_snapshots` and `venue_assessments` ship as models only: repair creates them.
+
+    This is the deliberate route for an append-only table with no existing rows to backfill. Cutting a
+    17th step would describe a change the ledger never had to make, and it would collide with the
+    checksum guard once released.
+    """
+    new_tables = ("cfp_capture_snapshots", "venue_assessments")
+    mig.migrate(bare)
+    assert mig.plan(bare)["head_version"] == 16
+    assert set(new_tables) <= set(inspect(bare).get_table_names())
+
+    with bare.begin() as conn:
+        for table in new_tables:
+            conn.execute(text(f'DROP TABLE "{table}"'))
+    assert set(new_tables) <= set(mig.missing_tables(bare))
+
+    out = mig.migrate(bare)
+    assert out["applied_steps"] == [], "no pending step should be needed to land a new table"
+    assert set(new_tables) <= set(out["repair"]["tables_recreated"])
+    assert out["after"]["version"] == 16, "the schema head stayed where the tests pin it"
+
 
 def test_a_missing_table_is_recreated_and_other_rows_survive(engine):
     from legalresearch.db import models
@@ -182,7 +206,13 @@ def test_the_new_tables_are_part_of_every_database_made_here(bare):
     mig.migrate(bare)
     present = set(inspect(bare).get_table_names())
     assert {"schema_migrations", "topic_candidates", "research_protocols", "scheduled_jobs"} <= present
-    assert len(present) >= 50, "the ledger must not quietly build a smaller schema than the models"
+    assert len(present) >= 85, "the ledger must not quietly build a smaller schema than the models"
+    assert {"research_profile_versions", "opportunities", "research_candidates",
+            "source_access_cases", "qualification_assessments", "research_charter_versions",
+            "research_iterations", "research_change_requests", "stale_output_marks",
+            "legal_snapshots", "contrary_authority_reports", "manuscript_adaptations",
+            "readiness_assessments", "submission_packages", "footnote_maps",
+            "portfolio_items", "value_estimates"} <= present
 
 
 def test_indexes_are_added_without_rebuilding_a_table(engine):
@@ -224,9 +254,55 @@ def test_a_v4_database_upgrades_to_v6_and_keeps_its_rows(bare):
             conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
     out = mig.migrate(bare)
-    assert [s["version"] for s in out["applied_steps"]] == [5, 6]
-    assert out["after"]["version"] == 6
+    assert [s["version"] for s in out["applied_steps"]] == list(range(5, 17))
+    assert out["after"]["version"] == 16
     with bare.connect() as conn:
         codes = [r[0] for r in conn.execute(text("SELECT code FROM research_projects")).all()]
     assert codes == [kept], "an upgrade may add objects, never lose a research row"
     assert models.RunQueue.__tablename__ in set(inspect(bare).get_table_names())
+
+
+def test_the_novelty_outcome_columns_arrive_in_place(bare):
+    """Step 16 has to work on the install that already holds reports, not only on a fresh file.
+
+    A new database builds both columns from the models, which proves nothing about the operator's
+    live file. So this rewinds exactly what step 16 owns — its ledger row and its two columns — and
+    checks the upgrade restores them while leaving the stored finding alone, and that a report which
+    predates the vocabulary reads as unclassified rather than being quietly promoted to a claim.
+    """
+    from legalresearch.db import models
+    from legalresearch.services import projects as project_service
+
+    mig.migrate(bare)
+    with db_base.session_scope() as session:
+        project = project_service.create_project(session, title="A report from before the vocabulary")
+        row = models.OriginalityReport(
+            project_id=project.id, code="ORG-OLD", version=1,
+            finding="STRONGLY_DIFFERENTIATED",
+            existing_landscape="written while the schema head was 15",
+        )
+        session.add(row)
+        session.flush()
+        stored_id = row.id
+
+    with bare.begin() as conn:
+        conn.execute(text(f"DELETE FROM {mig.SCHEMA_VERSION_TABLE} WHERE version = 16"))
+        for column in ("novelty_class", "novelty_basis"):
+            conn.execute(text(f'ALTER TABLE originality_reports DROP COLUMN "{column}"'))
+    assert {"novelty_class", "novelty_basis"} & {
+        c["name"] for c in inspect(bare).get_columns("originality_reports")} == set()
+
+    out = mig.migrate(bare)
+    assert [s["version"] for s in out["applied_steps"]] == [16]
+    assert out["after"]["version"] == 16
+    assert {"novelty_class", "novelty_basis"} <= {
+        c["name"] for c in inspect(bare).get_columns("originality_reports")}
+
+    with db_base.session_scope() as session:
+        again = session.get(models.OriginalityReport, stored_id)
+        assert again.existing_landscape == "written while the schema head was 15"
+        assert str(again.novelty_class) == "UNCERTAIN", (
+            "a report nobody classified at the time must not gain a novelty claim in retrospect")
+        assert dict(again.novelty_basis or {}) == {}
+
+    assert mig.migrate(bare)["applied_steps"] == [], "step 16 must be idempotent like every other"

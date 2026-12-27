@@ -548,12 +548,15 @@ def _run_phase(session: Session, project: models.ResearchProject, settings, *,
     gate = _waiting_gate(session, project.id, codes)
     if wait_gates and gate is not None:
         return None, gate
-    engine = Orchestrator(
-        session, project.id, _phase_steps(codes), run_name=f"directed-{phase}",
-        settings=settings, max_steps=max(1, min(int(max_steps), MAX_STEPS_PER_ADVANCE)),
-        halt_on_block=wait_gates, actor=actor)
-    engine.plan(release_approved=True)
-    summary = engine.run(max_steps=max(1, min(int(max_steps), MAX_STEPS_PER_ADVANCE)))
+    from legalresearch.orchestration.engine import project_lock
+
+    with project_lock(project.id):
+        engine = Orchestrator(
+            session, project.id, _phase_steps(codes), run_name=f"directed-{phase}",
+            settings=settings, max_steps=max(1, min(int(max_steps), MAX_STEPS_PER_ADVANCE)),
+            halt_on_block=wait_gates, actor=actor)
+        engine.plan(release_approved=True)
+        summary = engine.run(max_steps=max(1, min(int(max_steps), MAX_STEPS_PER_ADVANCE)))
     project_service.audit(session, project.id, "directed_flow.phase_run", "workflow_runs",
                           summary.get("run_id") or "", after={
                               "phase": phase, "steps_done": summary.get("steps_done"),
@@ -830,6 +833,10 @@ def review_evidence(session: Session, project: models.ResearchProject, *,
     """Record that a person read the ledger. It verifies no claim and approves nothing."""
     if actor_kind.upper() != "USER":
         raise PermissionError("reviewing the evidence requires a named human actor")
+    from legalresearch.services import approval_packet
+
+    approval_packet.record_evidence_review(session, project, actor=actor, actor_kind="USER",
+                                           note=note)
     _save_state(session, project, evidence_reviewed_by=actor,
                 evidence_reviewed_at=utc_now().isoformat(),
                 evidence_review_note=note[:2000])

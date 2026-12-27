@@ -114,7 +114,8 @@ def cfp_discover(
                            f"only http(s) URLs are fetched; rejected {bad[:3]}")
     report = cfp_service.discover(
         session, project, settings, urls=body.urls, source_name=body.source_name,
-        opportunity_type=body.opportunity_type, actor=actor or "cfp-discovery")
+        opportunity_type=body.opportunity_type, actor=actor or "cfp-discovery",
+        actor_kind=actor_kind or "SYSTEM")
     return {"status": "discovered" if report.get("attempted") else "not_attempted",
             "project": project.code, "report": report,
             "actor_kind": actor_kind, "policy": POLICY}
@@ -163,8 +164,9 @@ def check_watch_route(
     project = _project(session, ident)
     deps.stamp_project(request, project.id)
     watch = _watch(session, project.id, watch_id)
-    actor, _ = deps.actor_identity(request.headers.get("x-actor"), request)
-    report = cfp_service.check_watch(session, watch, settings, actor=actor or "cfp-check")
+    actor, actor_kind = deps.actor_identity(request.headers.get("x-actor"), request)
+    report = cfp_service.check_watch(session, watch, settings, actor=actor or "cfp-check",
+                                     actor_kind=actor_kind or "SYSTEM")
     return {"status": "checked" if report.get("ok") else "failed", "project": project.code,
             "report": report, "watch": cfp_service.watch_view(watch), "policy": POLICY}
 
@@ -199,6 +201,20 @@ def get_cfp(ident: str, code: str, session: Session = Depends(deps.db_session)) 
     deps.row_or_404(row, "cfp opportunity", code)
     return {"status": "ok", "project": project.code,
             "opportunity": cfp_service.row_view(row), "policy": POLICY}
+
+
+@router.get("/projects/{ident}/cfp/{code}/history",
+            summary="The versions of one call that later checks superseded, oldest first")
+def cfp_history(ident: str, code: str, session: Session = Depends(deps.db_session)) -> dict:
+    project = _project(session, ident)
+    row = cfp_service.get(session, project.id, code)
+    deps.row_or_404(row, "cfp opportunity", code)
+    return {"status": "ok", "project": project.code, "code": code,
+            "current": cfp_service.row_view(row),
+            "versions": cfp_service.history(session, project.id, code),
+            "note": ("each version is a state a later check replaced, with the fit that was scored "
+                     "from it; `current` is what the page says now. No archived version is rewritten"),
+            "policy": POLICY}
 
 
 @router.post("/projects/{ident}/cfp/{code}/score",

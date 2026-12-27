@@ -82,3 +82,6 @@ def test_a_cancelled_step_is_blocked_not_failed_and_burns_no_retries(session):
     assert task.attempts == 1
     assert "cancelled" in (task.last_error or "")
     assert not (task.checkpoint or {}).get("retry_at")
+    cancellation_state = (task.checkpoint or {}).get("cancellation") or {}
+    assert cancellation_state.get("state") == "cancelled"
+    assert "cancelled" in str(cancellation_state.get("reason") or "")

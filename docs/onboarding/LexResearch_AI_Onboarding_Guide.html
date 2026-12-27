@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LexResearch AI — Onboarding Guide</title>
+<style>
+:root{--paper:#f7f3e9;--paper-deep:#efe8d8;--ink:#1c242b;--muted:#5b5a53;--navy:#17293f;--navy-soft:#2b4058;--verdigris:#1f6f5f;--amber:#7d500a;--oxblood:#7b2d26;--rule:#d9d0bd;--white:#fffdf7}
+@page{size:A4;margin:15mm 17mm 16mm}
+@page cover{size:A4;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff;color:var(--ink);font-family:"Segoe UI",Arial,sans-serif;font-size:10pt;line-height:1.5;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{page-break-after:always;break-after:page;position:relative}
+.flow{padding:0}
+h1,h2,h3,h4{font-family:Georgia,"Times New Roman",serif;color:var(--navy);line-height:1.2}
+h1{font-size:24pt;margin:0 0 4mm}
+h2{font-size:17pt;margin:0 0 3mm;padding-bottom:2mm;border-bottom:2px solid var(--navy);break-after:avoid;page-break-after:avoid}
+h2 .num{color:var(--verdigris);margin-right:3mm}
+h3{font-size:12.5pt;margin:6mm 0 2mm;break-after:avoid;page-break-after:avoid}
+h4{font-size:10.5pt;margin:4mm 0 1.5mm;break-after:avoid}
+p{margin:0 0 2.5mm}
+ul,ol{margin:0 0 3mm;padding-left:6mm}
+li{margin:0 0 1mm}
+code,kbd{font-family:Consolas,"Courier New",monospace;font-size:8.8pt;background:var(--paper-deep);padding:0 1.2mm;border-radius:2px}
+pre{font-family:Consolas,"Courier New",monospace;font-size:8.5pt;background:var(--navy);color:#eef2f5;padding:3mm 4mm;border-radius:3px;white-space:pre-wrap;margin:0 0 3mm;break-inside:avoid}
+table{width:100%;border-collapse:collapse;margin:0 0 4mm;font-size:9pt;break-inside:auto}
+th{background:var(--navy);color:var(--white);text-align:left;padding:1.6mm 2.2mm;font-weight:600}
+td{border-bottom:1px solid var(--rule);padding:1.5mm 2.2mm;vertical-align:top}
+tr{break-inside:avoid}
+tr:nth-child(even) td{background:var(--paper)}
+td code{white-space:nowrap}
+figure{margin:3mm 0 5mm;break-inside:avoid;page-break-inside:avoid}
+figure img{display:block;max-width:100%;border:1px solid var(--rule);box-shadow:0 1px 3px rgba(0,0,0,.12);background:#fff}
+figure.half img{max-width:62%}
+figure.tab img{max-width:80%;margin:0 auto}
+figure.tab figcaption{max-width:80%;margin-left:auto;margin-right:auto}
+figure.narrow img{max-width:38%}
+figcaption{font-size:8.6pt;color:var(--muted);margin-top:1.5mm;font-style:italic}
+figcaption b{font-style:normal;color:var(--navy)}
+.callout{border-left:4px solid var(--verdigris);background:var(--paper);padding:2.5mm 4mm;margin:0 0 4mm;break-inside:avoid}
+.callout.warn{border-color:var(--amber)}
+.callout.stop{border-color:var(--oxblood)}
+.callout b.t{display:block;font-family:Georgia,serif;color:var(--navy);margin-bottom:1mm}
+.lead{font-size:11pt;color:var(--navy-soft)}
+.pill{display:inline-block;padding:0 2mm;border-radius:8px;font-size:8.5pt;font-weight:600;color:#fff}
+.g{background:var(--verdigris)}.a{background:var(--amber)}.o{background:var(--oxblood)}.n{background:var(--navy-soft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:6mm}
+.side{display:grid;grid-template-columns:48mm 1fr;gap:6mm;align-items:start;break-inside:avoid;page-break-inside:avoid;break-before:page;page-break-before:always}
+.side figure img{max-height:200mm;width:auto}
+.avoid{break-inside:avoid;page-break-inside:avoid}
+.brk{break-before:page;page-break-before:always}
+/* cover */
+.cover{page:cover;width:210mm;height:296mm;overflow:hidden;background:var(--navy);color:var(--white);padding:0;display:flex;flex-direction:column}
+.cover .band{padding:26mm 20mm 0}
+.cover img.icon{width:34mm;height:34mm;border-radius:7mm;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.cover h1{color:var(--white);font-size:38pt;margin:12mm 0 3mm}
+.cover .sub{font-family:Georgia,serif;font-size:17pt;color:#d6dde4;margin:0 0 10mm}
+.cover .rule{height:3px;width:60mm;background:var(--verdigris);margin:0 0 10mm}
+.cover .meta{font-size:10.5pt;color:#c4ccd4;line-height:1.7}
+.cover .shot{margin:12mm 20mm 0;width:150mm;border:1px solid #3b5068;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.cover .shot{height:100mm;overflow:hidden}
+.cover .shot img{display:block;width:100%}
+.cover .foot{margin-top:auto;padding:0 20mm 14mm;font-size:8.5pt;color:#9fb0c0}
+/* toc */
+.toc{columns:2;column-gap:10mm;font-size:10pt}
+.toc div{break-inside:avoid;padding:1.2mm 0;border-bottom:1px dotted var(--rule)}
+.toc span{color:var(--verdigris);font-weight:600;display:inline-block;width:8mm}
+</style>
+</head>
+<body>
+
+<section class="page cover">
+  <div class="band">
+    <img class="icon" src="images/app-icon.png" alt="LexResearch AI icon">
+    <h1>LexResearch AI</h1>
+    <p class="sub">User Onboarding Guide: every screen, decision and safeguard</p>
+    <div class="rule"></div>
+    <p class="meta">Version 1.3.0 &nbsp;·&nbsp; Local-first legal research workbench<br>
+    For researchers, supervisors and operators using the app for the first time<br>
+    Web interface at <b>http://127.0.0.1:8030</b></p>
+  </div>
+  <div class="shot"><img src="images/full-01-dashboard.png" alt="Dashboard screenshot"></div>
+  <p class="foot">Screenshots come from a disposable demonstration database with sample data. Names, projects and figures in the images are illustrative only, not real research output.</p>
+</section>
+
+<section class="page">
+  <h1>Contents</h1>
+  <p class="lead">Read chapters 1–5 before your first session. Later chapters work as reference.</p>
+  <div class="toc">
+    <div><span>1</span>What LexResearch AI is</div>
+    <div><span>2</span>Install and launch</div>
+    <div><span>3</span>First-run checklist</div>
+    <div><span>4</span>Screen anatomy</div>
+    <div><span>5</span>Dashboard</div>
+    <div><span>6</span>New project intake</div>
+    <div><span>7</span>Projects and workspace launcher</div>
+    <div><span>8</span>The project workspace (18 tabs)</div>
+    <div><span>9</span>The guided research flow</div>
+    <div><span>10</span>Opportunity centre</div>
+    <div><span>11</span>Qualification centre (ROQE)</div>
+    <div><span>12</span>Portfolio</div>
+    <div><span>13</span>Literature library</div>
+    <div><span>14</span>Source access (SARRE)</div>
+    <div><span>15</span>Legal authority explorer</div>
+    <div><span>16</span>Research cycles</div>
+    <div><span>17</span>Manuscript studio</div>
+    <div><span>18</span>Publication &amp; CFP centre</div>
+    <div><span>19</span>Approvals centre</div>
+    <div><span>20</span>Operations</div>
+    <div><span>21</span>Settings &amp; environment configuration</div>
+    <div><span>22</span>Offline mode, budget and models</div>
+    <div><span>23</span>Human-only decisions and stop rules</div>
+    <div><span>24</span>Outputs and exports</div>
+    <div><span>25</span>Optional extras</div>
+    <div><span>26</span>Command-line reference</div>
+    <div><span>27</span>Troubleshooting</div>
+    <div><span>28</span>Glossary</div>
+    <div><span>29</span>Known limitations</div>
+  </div>
+  <div class="callout" style="margin-top:8mm"><b class="t">Reading the colours</b>
+  The interface uses colour consistently, and so does this guide:
+  <span class="pill g">green</span> human-verified or passed &nbsp;
+  <span class="pill a">amber</span> machine-produced, pending or needs attention &nbsp;
+  <span class="pill o">oxblood</span> refused, blocked or failed &nbsp;
+  <span class="pill n">navy</span> neutral or informational.</div>
+</section>
+
+<div class="flow">
+<h2 class="brk"><span class="num">1</span>What LexResearch AI is</h2>
+<p class="lead">LexResearch AI is a local-first workbench for legal research. It guides a project from first question to a submission-ready package. The software does the clerical and analytical groundwork, and every consequential decision stays with a named human.</p>
+<h3>What it does</h3>
+<ul>
+<li><b>Finds and qualifies topics.</b> It discovers candidate research topics from your profile, from calls for papers and from your own intake, then scores them with a transparent rubric (ROQE).</li>
+<li><b>Runs a 47-step research workflow</b> across 16 stages: protocol, questions, literature, authorities, case law, comparative analysis, gap analysis, an evidence ledger, synthesis, drafting, peer review, journal selection and the publication package.</li>
+<li><b>Keeps an evidence ledger.</b> Each claim in a draft links to its supporting sources. Citations are never invented: an unsupported claim stays flagged until a human verifies it.</li>
+<li><b>Respects access rights.</b> The SARRE engine checks whether a source may be read, retrieved, processed, text-mined, retained or exported before anything happens to it.</li>
+<li><b>Prepares publication.</b> It assesses readiness, matches journals, checks venue legitimacy and builds a 16-artifact submission package, but never submits, emails or pays.</li>
+</ul>
+<h3>Founding principles</h3>
+<table>
+<tr><th style="width:30%">Principle</th><th>What it means for you</th></tr>
+<tr><td><b>Local-first</b></td><td>The app, its SQLite database and its default AI model (Ollama, <code>qwen2.5:7b-instruct</code>) all run on your computer. Network providers are optional, and offline mode turns them off.</td></tr>
+<tr><td><b>Human-only decisions</b></td><td>Approving a thesis, a manuscript, a journal choice, contacting an editor, submitting or paying all need a named human operator. The machine cannot approve its own work; it gets <code>403 human_actor_required</code>.</td></tr>
+<tr><td><b>No invented evidence</b></td><td>Claims without sources are flagged, never filled in. Deterministic fallbacks, used when no model is available, are labelled as such.</td></tr>
+<tr><td><b>Lawful access only</b></td><td>Paywalls, captchas, logins and rate limits are never bypassed. A source whose rights are unknown is blocked, not used.</td></tr>
+<tr><td><b>Spend is capped</b></td><td>The paid-API budget is ₹0 by default, so paid calls are refused. A separate small budget covers free-tier usage.</td></tr>
+<tr><td><b>Honest readiness</b></td><td>The machine can rate a manuscript at best <i>Minor revisions</i>. Only a human can move it to <i>Submission ready</i>, and only when the mandatory checks pass.</td></tr>
+</table>
+<div class="callout warn"><b class="t">Readiness is not a prediction</b>A "Submission ready" status means the mandatory integrity checks passed and a human approved the result. It says nothing about whether a journal will accept the paper.</div>
+
+<h2 class="brk"><span class="num">2</span>Install and launch</h2>
+<h3>Requirements</h3>
+<ul>
+<li>Windows 10/11 with PowerShell. The scripts are Windows-centric.</li>
+<li>Python 3.11 (the installer creates a <code>.venv</code>), plus Node.js if you build the web interface.</li>
+<li>Optional: Ollama with <code>qwen2.5:7b-instruct</code> for local AI drafting (about 7 tokens/s on a CPU).</li>
+</ul>
+<h3>One-command install</h3>
+<p>From the project folder, run:</p>
+<pre>powershell -ExecutionPolicy Bypass -File .\install_and_launch.ps1</pre>
+<p>The script creates the virtual environment, installs dependencies, builds the web interface, initialises the database and opens <b>http://127.0.0.1:8030</b> in your browser.</p>
+<h3>Installer switches</h3>
+<table>
+<tr><th style="width:38%">Switch</th><th>Effect</th></tr>
+<tr><td><code>-Test</code></td><td>Run the test suite after installing.</td></tr>
+<tr><td><code>-Offline</code></td><td>Start with network providers disabled.</td></tr>
+<tr><td><code>-SkipInstall</code> / <code>-SkipWeb</code></td><td>Skip dependency installation, or skip the web build.</td></tr>
+<tr><td><code>-ForceInstall</code> / <code>-ForceBuild</code></td><td>Reinstall dependencies, or rebuild the web interface, even if they look current.</td></tr>
+<tr><td><code>-Dashboard</code></td><td>Open the dashboard page directly.</td></tr>
+<tr><td><code>-NoBrowser</code></td><td>Start the server without opening a browser.</td></tr>
+<tr><td><code>-Stop</code> / <code>-Restart</code> / <code>-Status</code></td><td>Control or inspect the running server.</td></tr>
+<tr><td><code>-Diagnose</code></td><td>Print an environment and health report for support.</td></tr>
+<tr><td><code>-Backup</code></td><td>Make a safe copy of the database and data folders.</td></tr>
+<tr><td><code>-Update</code></td><td>Update dependencies and apply additive database migrations.</td></tr>
+<tr><td><code>-Port &lt;n&gt;</code> / <code>-PythonExe &lt;path&gt;</code></td><td>Use another port, or a specific Python interpreter.</td></tr>
+</table>
+<h3>Desktop shortcut and packaged app</h3>
+<ul>
+<li><b>Shortcut:</b> <code>scripts\install_desktop_shortcut.ps1</code> adds a desktop icon (use <code>-Remove</code> to delete it). The launcher writes to <code>logs\desktop.log</code>.</li>
+<li><b>Packaged executable:</b> <code>dist_app\LexResearchAI.exe</code> runs without a Python setup. It is <b>unsigned</b>, so Windows SmartScreen may warn you; choose "More info → Run anyway" only if you obtained the file from your own build.</li>
+<li><b>Data location:</b> the packaged app stores its data in <code>%LOCALAPPDATA%\LexResearch AI</code>. Set <code>LRP_HOME</code> to put it somewhere else.</li>
+</ul>
+<div class="callout"><b class="t">Stopping the app</b>Run <code>install_and_launch.ps1 -Stop</code> or close the launcher window. Runs in progress are durable: after a restart they show <b>PAUSED</b>, and you press <b>Resume</b> to continue.</div>
+
+<h2><span class="num">3</span>First-run checklist</h2>
+<p>Complete these five steps before starting real research.</p>
+<ol>
+<li><b>Set your operator name.</b> Use the actor field in the header or in Settings. Every approval, verification and decision is recorded under this name. Without it, decisions are refused with <code>human_actor_required</code>.</li>
+<li><b>Fill in your researcher profile</b> (Settings → Profile): fields of expertise, jurisdictions, languages, methods and publication goals. Topic discovery and ROQE profile-fit scoring depend on it. Saving the profile also needs a named human (otherwise <code>/profile</code> returns 403).</li>
+<li><b>Review the environment configuration</b> (Settings → Environment). Confirm the local-LLM URL, offline mode, budget and any provider keys. Keys are write-only.</li>
+<li><b>Check Operations.</b> Confirm the database schema shows <b>15/15</b> and the model status is healthy, or note that drafting will use labelled deterministic fallbacks.</li>
+<li><b>Create your first project</b> with <b>New intake</b> (Chapter 6), or explore the sample project if you loaded demo data.</li>
+</ol>
+<div class="callout warn"><b class="t">Sample data</b>The <code>seed</code> command loads demonstration projects. Treat their content as illustrative and never cite it. Delete or ignore demo projects before real work, and keep backups.</div>
+</div>
+<div class="flow">
+<h2 class="brk"><span class="num">4</span>Screen anatomy</h2>
+<p>Every page has the same three parts: a header with live status pills, a sidebar grouped by activity, and the main working area.</p>
+<figure><img src="images/header-strip.png" alt="Header strip"><figcaption><b>Figure 4.1 — Header and status pills.</b> At the top right: the count of gates waiting, a link to the API docs and the <b>Actor</b> field ("unnamed" until you set an operator name). Below them, a row of pills reports the system state at a glance.</figcaption></figure>
+<table>
+<tr><th style="width:25%">Pill</th><th>Meaning</th><th style="width:30%">Typical values</th></tr>
+<tr><td>backend</td><td>Whether the API server answers.</td><td>up / down</td></tr>
+<tr><td>database</td><td>Whether the SQLite file can be read and written.</td><td>readable / writable / error</td></tr>
+<tr><td>local AI</td><td>Status of the local model (Ollama).</td><td>not tested / ok / unavailable</td></tr>
+<tr><td>providers</td><td>How many of the 21 source adapters are switched on.</td><td>0/21 on … 21/21 on</td></tr>
+<tr><td>offline</td><td>Whether offline mode is enforced.</td><td>on / off</td></tr>
+<tr><td>paid APIs</td><td>Whether chargeable calls are possible.</td><td>blocked (default) / allowed</td></tr>
+<tr><td>gates waiting</td><td>Human decisions outstanding across all projects.</td><td>a number</td></tr>
+<tr><td>api key</td><td>Whether the local API requires a key.</td><td>not needed / required</td></tr>
+</table>
+<div class="side">
+<figure class="avoid" style="margin-top:0"><img src="images/sidebar.png" alt="Sidebar"><figcaption><b>Figure 4.2 — Sidebar.</b></figcaption></figure>
+<div>
+<h4>Sidebar groups</h4>
+<ul>
+<li><b>Dashboard / Command centre</b>: every project on this machine, with its money and its gates.</li>
+<li><b>Opportunities</b>: Opportunity centre, Qualification centre, Portfolio and opportunity tracking.</li>
+<li><b>Projects</b>: Projects, New research intake, Project research workspace.</li>
+<li><b>Research intelligence</b>: Literature library, Source access centre, Legal authority explorer, Research cycle console.</li>
+<li><b>Manuscripts &amp; publication</b>: Manuscript studio, Publication / CFP centre.</li>
+<li><b>Approvals</b>: Approval centre. Its badge counts the open gates.</li>
+<li><b>Operations</b>: Operations centre (health, jobs, schema, backups).</li>
+<li><b>Settings</b>: Settings, Environment configuration.</li>
+</ul>
+<div class="callout"><b class="t">Tip</b>Set the <b>Actor</b> name in the header first. Pages that record a decision show "no operator name — set one in the header" until you do.</div>
+</div>
+</div>
+
+<h2 class="brk"><span class="num">5</span>Dashboard (command centre)</h2>
+<p>The dashboard is your home page. It shows every project on the machine, a one-step way to start a paper, the evidence and budget state, and the gates waiting on a person.</p>
+<figure><img src="images/dash-start.png" alt="Start a research paper"><figcaption><b>Figure 5.1 — "Start a research paper".</b> Enter a working title (at least three characters), the research problem, the jurisdiction and optional comparators, then press <b>Start research</b>. On the right: who you are acting as, your profile, the local model, providers, spend and gates waiting. The notes underneath restate the safeguards: paid APIs are off, the machine may raise a gate but never answer one, and an unusable model is recorded honestly instead of being silently replaced.</figcaption></figure>
+<p>Starting research opens a <b>durable run</b>. It discovers topics, investigates gaps and stops at the first decision that belongs to you: approving the topic. There is no step-by-step continue button. Approving a gate is what wakes the run.</p>
+<figure><img src="images/dash-state.png" alt="Dashboard counters and charts"><figcaption><b>Figure 5.2 — Counters, evidence state and budget state.</b> Projects, recorded sources (with how many a named human verified), spend in INR and gates waiting. The evidence chart compares recorded, human-verified and full-text sources; a bar that stays grey means the claim cannot be carried yet. The budget chart shows spent against remaining per project (default ceiling ₹200 per paper; the paid-API budget starts at zero).</figcaption></figure>
+<figure><img src="images/dash-gates.png" alt="Gates waiting on a person"><figcaption><b>Figure 5.3 — Gates waiting on a person.</b> Each row shows the gate, the project, what is being asked, the estimated cost, who requested it and when. Approving a gate <i>records a decision</i>; it never carries out the gated act. Nothing is submitted, paid or sent from here.</figcaption></figure>
+
+<h2 class="brk"><span class="num">6</span>New project intake</h2>
+<p><b>Projects → New research intake</b> opens a five-step wizard. Nothing runs until the last step, and that step writes exactly one project row and starts nothing.</p>
+<figure><img src="images/intake-steps.png" alt="Intake wizard step 1"><figcaption><b>Figure 6.1 — Step 1, Research brief.</b> State the problem as you would in a proposal. Later steps never rewrite this text, and the manuscript cites it.</figcaption></figure>
+<table>
+<tr><th style="width:24%">Step</th><th>What you provide</th></tr>
+<tr><td><b>1. Research brief</b></td><td><i>The question, in the researcher's words</i>: working title, research problem and primary jurisdiction.</td></tr>
+<tr><td><b>2. Research design</b></td><td>Scope, comparator jurisdictions and the cut-off date when reading stops.</td></tr>
+<tr><td><b>3. Research sources</b></td><td>What this project may read and what it may pay for, chosen from 21 source adapters (academic, legal and open-access).</td></tr>
+<tr><td><b>4. AI configuration</b></td><td>The model on this machine and the money ceiling for the project.</td></tr>
+<tr><td><b>5. Review and create</b></td><td>One summary page, then one request: the project is created and waits for you.</td></tr>
+</table>
+<figure><img src="images/page-06-new-intake.png" alt="New intake page"><figcaption><b>Figure 6.2 — The intake page in context.</b> Use <b>back</b> and <b>continue</b> to move between steps; the step indicator shows where you are.</figcaption></figure>
+
+<h2 class="brk"><span class="num">7</span>Projects and workspace launcher</h2>
+<figure><img src="images/page-05-projects.png" alt="Research projects"><figcaption><b>Figure 7.1 — Research projects.</b> Every project in the local SQLite file, with its stage, status, spend against ceiling and paid-API state. Each card links to <b>open workspace</b>, <b>evidence ledger</b> and <b>agent monitor</b>. Sample projects carry a <span class="pill a">sample</span> label and are kept apart from live research.</figcaption></figure>
+<figure><img src="images/page-07-workspace-launcher.png" alt="Workspace launcher"><figcaption><b>Figure 7.2 — Project research workspace launcher.</b> Open a project, or jump straight to one of its eighteen research sections.</figcaption></figure>
+</div>
+<div class="flow">
+<h2 class="brk"><span class="num">8</span>The project workspace (18 tabs)</h2>
+<p>Opening a project shows its title, jurisdictions, current stage (out of 16) and five counters: recorded sources, claims, gates waiting, spend and readiness. Below them is a tab bar with the eighteen research sections.</p>
+<figure><img src="images/page-18-project-overview.png" alt="Project overview"><figcaption><b>Figure 8.1 — Project header and Overview tab.</b> The stage ribbon tracks progress through the 16 stages. The <b>Guided research flow</b> panel (Chapter 9) shows the seven phases and the next action. A banner at the top marks sample projects as illustrative and unverified.</figcaption></figure>
+
+<h3>8.1 Overview and topic discovery</h3>
+<figure class="tab"><img src="images/crop-tab-01-overview.png" alt="Overview tab"><figcaption><b>Tab 1 — Overview.</b> Stage, counts, gates and the pipeline runner. Start the autonomous run from here, resume a paused run, or see what the run is waiting for.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-02-topics.png" alt="Topics tab"><figcaption><b>Tab 2 — Topic discovery.</b> Candidate problems scored against recorded signals: significance 25%, feasibility 20%, originality room 20%, data access 15% and profile fit 20%, with a floor of 10. Approving a topic is a human decision.</figcaption></figure>
+
+<h3>8.2 Protocol and questions</h3>
+<figure class="tab"><img src="images/crop-tab-03-protocol.png" alt="Protocol tab"><figcaption><b>Tab 3 — Research protocol.</b> The fifteen-field plan a researcher approves before work starts. Protocols are versioned, and a person accepts the method of record.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-04-questions.png" alt="Questions tab"><figcaption><b>Tab 4 — Research questions.</b> What the project undertakes to answer. Each question is traced through to the evidence and the manuscript.</figcaption></figure>
+
+<h3>8.3 Literature, authorities and case law</h3>
+<figure class="tab"><img src="images/crop-tab-05-literature.png" alt="Literature tab"><figcaption><b>Tab 5 — Literature.</b> Records, screening, full text, deduplication and the citation network. Deduplication uses DOI, ISBN, URL or OpenAlex id, never title alone.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-06-authorities.png" alt="Authorities tab"><figcaption><b>Tab 6 — Legal authorities.</b> Statutes and provisions, with what may be cited as binding. An authority counts as confirmed only after human verification.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-07-caselaw.png" alt="Case law tab"><figcaption><b>Tab 7 — Case law.</b> Holdings, treatment (followed, distinguished, overruled) and conflicts between decisions. A conflict raises the disputed-interpretation gate.</figcaption></figure>
+
+<h3>8.4 Comparative analysis, gaps and the ledger</h3>
+<figure class="tab"><img src="images/crop-tab-08-comparative.png" alt="Comparative tab"><figcaption><b>Tab 8 — Comparative research.</b> Convergence and divergence across the primary jurisdiction and its comparators.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-09-gaps.png" alt="Gaps tab"><figcaption><b>Tab 9 — Research gaps.</b> What the literature and the ledger cannot yet carry. These gaps feed the originality conclusion.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-10-ledger.png" alt="Ledger tab"><figcaption><b>Tab 10 — Evidence ledger.</b> Every claim with its support, locator (page or paragraph) and verification state. A claim without human-verified support cannot appear in the final manuscript as an established statement.</figcaption></figure>
+
+<h3>8.5 Synthesis and agents</h3>
+<figure class="tab"><img src="images/crop-tab-11-synthesis.png" alt="Synthesis tab"><figcaption><b>Tab 11 — Research synthesis.</b> Themes, coverage and the spread of methodologies across the evidence base.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-12-agents.png" alt="Agents tab"><figcaption><b>Tab 12 — AI agent monitor.</b> Which agent ran, whether a model answered (or a labelled deterministic fallback was used) and what each call cost.</figcaption></figure>
+
+<h3>8.6 Manuscript, peer review and journals</h3>
+<figure class="tab"><img src="images/crop-tab-13-manuscript.png" alt="Manuscript tab"><figcaption><b>Tab 13 — Manuscript.</b> Assembly, integrity checks, originality, citations and exports (DOCX and Markdown always; PDF only with the optional extra).</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-14-peer-review.png" alt="Peer review tab"><figcaption><b>Tab 14 — Peer review.</b> Simulated reviewer reports, stored and labelled as machine-derived. They help with revision but do not replace real peer review.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-15-journals.png" alt="Journals tab"><figcaption><b>Tab 15 — Journal discovery.</b> Venues with verified indexing claims and legitimacy checks. Fit is scored on eight factors (Chapter 18). Offline, add venues manually.</figcaption></figure>
+
+<h3>8.7 Publication, readiness and settings</h3>
+<figure class="tab"><img src="images/crop-tab-16-publication.png" alt="Publication tab"><figcaption><b>Tab 16 — Publication.</b> The submission package and outcomes recorded by a human (submitted, accepted, rejected). The app never submits on your behalf.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-17-readiness.png" alt="Readiness tab"><figcaption><b>Tab 17 — Readiness &amp; gates.</b> Four-state readiness, human approval, evidence review, unified evidence packets and feedback. Section 9.3 explains the checks.</figcaption></figure>
+<figure class="tab"><img src="images/crop-tab-18-settings.png" alt="Project settings tab"><figcaption><b>Tab 18 — Project settings.</b> Scope, budget, provider switches and deletion, for this project only.</figcaption></figure>
+
+<h2 class="brk"><span class="num">9</span>The guided research flow</h2>
+<p>The Overview tab drives the whole project through seven phases. Press <b>start autonomous research</b> once. The run then works through each phase and <b>parks at every human decision</b>, showing the next action.</p>
+<table>
+<tr><th style="width:6%">#</th><th style="width:30%">Phase</th><th>What happens / your decision</th></tr>
+<tr><td>1</td><td>Choose the research topic</td><td>Candidate topics are scored from the project's own records. You approve one.</td></tr>
+<tr><td>2</td><td>Approve the research protocol</td><td>The fifteen-field versioned plan. You accept the method of record.</td></tr>
+<tr><td>3</td><td>Approve the publication target</td><td>Candidate venues from free registers are listed with their provenance. You choose.</td></tr>
+<tr><td>4</td><td>Research (30 steps)</td><td>The pipeline collects, screens, checks and synthesises, stopping at each gate (thesis, originality, disputes).</td></tr>
+<tr><td>5</td><td>Review the evidence</td><td>You acknowledge what the ledger can and cannot support before drafting starts.</td></tr>
+<tr><td>6</td><td>Manuscript, peer review and revision (7 steps)</td><td>The draft is checked, refereed and revised. You decide when a version is final.</td></tr>
+<tr><td>7</td><td>Publication package (7 steps)</td><td>Files and the run report are written locally. Submission stays a human act.</td></tr>
+</table>
+<h3>9.1 Run behaviour</h3>
+<ul>
+<li><b>Durable:</b> runs survive restarts. After a restart a run shows <b>PAUSED</b>; press <b>Resume</b>.</li>
+<li><b>One active run per project:</b> pressing start again returns <code>created=false</code> and shows the existing run.</li>
+<li><b>Request ceiling:</b> a run that reaches its per-run request ceiling pauses. Resume it to continue.</li>
+<li><b>Stale outputs are kept:</b> reframing a project never deletes earlier outputs; they are marked stale.</li>
+</ul>
+<h3>9.2 Gates in a project</h3>
+<table>
+<tr><th style="width:10%">ID</th><th style="width:32%">Gate</th><th>When it is raised</th></tr>
+<tr><td>A01</td><td>FINAL_THESIS</td><td>The working thesis is ready to become the project's position.</td></tr>
+<tr><td>A02</td><td>ORIGINALITY_CONCLUSION</td><td>The gap analysis supports an originality claim.</td></tr>
+<tr><td>A03</td><td>DISPUTES</td><td>Only when a conflict between authorities or cases is found.</td></tr>
+<tr><td>A04</td><td>FINAL_MANUSCRIPT</td><td>The manuscript is a candidate for final.</td></tr>
+<tr><td>A05</td><td>JOURNAL_CHOICE</td><td>A target venue must be selected.</td></tr>
+<tr><td>A06</td><td>CONTACT_EDITOR</td><td>Before any contact with an editor (the app does not send it).</td></tr>
+<tr><td>A07</td><td>SUBMIT_PAPER</td><td>Records the author's own decision to submit.</td></tr>
+<tr><td>A08</td><td>MAKE_PAYMENT</td><td>Approves any publication fee (the app never pays).</td></tr>
+</table>
+<h3>9.3 Readiness</h3>
+<p>Readiness moves through <span class="pill o">NOT_READY</span> → <span class="pill a">MAJOR_REVISIONS</span> → <span class="pill a">MINOR_REVISIONS</span> → <span class="pill g">SUBMISSION_READY</span>. The machine can reach at most <b>MINOR_REVISIONS</b>. Each check is PASS, FAIL, UNKNOWN or NOT_RUN. These checks block readiness:</p>
+<div class="two avoid">
+<ul><li>citation_integrity</li><li>claims_have_evidence</li><li>claims_human_verified</li><li>authorities_confirmed</li><li>peer_review_on_file</li></ul>
+<ul><li>journal_selected</li><li>journal_legitimacy</li><li>venue_requirements</li><li>submission_package</li><li>exports_delivered</li></ul>
+</div>
+<p>A human approval while any check fails is refused with <code>409 readiness_not_approvable</code>. Unified evidence packets summarise everything a reviewer needs. They carry <code>is_approval=false</code> and <code>performs_action=false</code>: reading a packet never approves anything.</p>
+</div>
+<div class="flow">
+<h2 class="brk"><span class="num">10</span>Opportunity centre</h2>
+<p>The Opportunity centre collects anything that could become research: topics, calls for papers, conferences, grants, consultancies, fellowships and publication calls. Opportunities arrive through three engines.</p>
+<table>
+<tr><th style="width:24%">Engine</th><th>Source</th><th style="width:34%">Notes</th></tr>
+<tr><td><b>A: Profile discovery</b></td><td>Generated from your researcher profile and recorded signals.</td><td>Better profile data gives better candidates.</td></tr>
+<tr><td><b>B: External items</b></td><td>JSON items imported from external feeds or registers.</td><td>Each item needs an identifier.</td></tr>
+<tr><td><b>C: User intake</b></td><td>Anything you enter by hand.</td><td>Types: RESEARCH_TOPIC, CFP, CONFERENCE, GRANT, CONSULTANCY, FELLOWSHIP, PUBLICATION_CALL.</td></tr>
+</table>
+<p><b>Lifecycle:</b> register → generate candidates → <i>human qualification decision</i> → <i>human topic approval</i> → commit to a project.</p>
+<figure><img src="images/page-02-opportunity-centre.png" alt="Opportunity centre"><figcaption><b>Figure 10.1 — Opportunity centre.</b> Register opportunities, review candidates, and send them on to qualification. The machine proposes; a person qualifies and approves.</figcaption></figure>
+
+<h2 class="brk"><span class="num">11</span>Qualification centre (ROQE)</h2>
+<p>ROQE, the Research Opportunity Qualification Engine, decides whether a candidate topic is worth pursuing. It uses rubric <code>roqe-rubric-1.0</code> with pilot thresholds <code>roqe-thresholds-1.0-pilot</code>. The thresholds are <b>not yet calibrated</b>, so treat scores as structured advice.</p>
+<h3>11.1 Hard gates (G1–G8)</h3>
+<p>A FAIL on any gate fails the candidate. HOLD or INDETERMINATE can never be outweighed by a high merit score.</p>
+<div class="two avoid">
+<ul><li><b>G1</b> Profile fit</li><li><b>G2</b> Originality not pre-empted</li><li><b>G3</b> Identifiable gap</li><li><b>G4</b> Critical evidence lawfully accessible</li></ul>
+<ul><li><b>G5</b> Method feasible without fabrication</li><li><b>G6</b> Legal grounding locatable and verifiable</li><li><b>G7</b> Scope feasible in time and budget</li><li><b>G8</b> No disqualifying integrity, ethics or funding issue</li></ul>
+</div>
+<h3>11.2 Merit criteria (weights out of 100)</h3>
+<table>
+<tr><th>Criterion</th><th>Weight</th><th>Criterion</th><th>Weight</th></tr>
+<tr><td>Originality</td><td>12</td><td>Scholarly contribution</td><td>10</td></tr>
+<tr><td>Research gap</td><td>18</td><td>Timeliness</td><td>8</td></tr>
+<tr><td>Evidence accessibility</td><td>18</td><td>Researcher fit</td><td>7</td></tr>
+<tr><td>Methodological feasibility</td><td>14</td><td>Venue fit</td><td>5</td></tr>
+<tr><td>Legal significance</td><td>8</td><td></td><td></td></tr>
+</table>
+<h3>11.3 Evidence Confidence Index (ECI)</h3>
+<table>
+<tr><th>Component</th><th>Weight</th><th>Component</th><th>Weight</th></tr>
+<tr><td>Legal authority quality</td><td>25</td><td>Method rigour</td><td>15</td></tr>
+<tr><td>Evidence strength</td><td>25</td><td>Lawful accessibility</td><td>10</td></tr>
+<tr><td>Jurisdiction fit</td><td>15</td><td>Originality support</td><td>10</td></tr>
+</table>
+<div class="callout"><b class="t">Pass floors</b>Merit ≥ 85, ECI ≥ 80, stability ≥ 0.8, and each of the four critical criteria scored at least 4. Scores are computed by the engine. A score supplied by the caller is refused with <code>422</code>.</div>
+<figure><img src="images/page-03-qualification-centre.png" alt="Qualification centre"><figcaption><b>Figure 11.1 — Qualification centre.</b> Each candidate shows gate results, merit, ECI and stability. The qualification decision itself is recorded by a named human.</figcaption></figure>
+
+<h2 class="brk"><span class="num">12</span>Portfolio and opportunity tracking</h2>
+<p>The portfolio records your research outputs and their value.</p>
+<ul>
+<li><b>Item types:</b> RESEARCH_RECORD, PUBLICATION, GRANT, FELLOWSHIP, CONSULTANCY, AWARD, OTHER.</li>
+<li><b>Value types:</b> ACTUAL, CONFIRMED, PENDING, ESTIMATED, HYPOTHETICAL. These are never mixed in totals without a label.</li>
+<li><b>Verification:</b> a new item starts as <span class="pill a">PENDING_VERIFICATION</span>. Only a named human can verify it; a machine verifier gets <code>403</code>.</li>
+</ul>
+<figure><img src="images/page-04-portfolio.png" alt="Portfolio"><figcaption><b>Figure 12.1 — Portfolio and opportunity tracking.</b> Items grouped by type and value status, with verification state.</figcaption></figure>
+
+<h2 class="brk"><span class="num">13</span>Literature library</h2>
+<p>The library holds every literature record across projects. Records are deduplicated by DOI, ISBN, URL or OpenAlex id, <b>never by title</b>, so different works with similar titles stay separate.</p>
+<ul>
+<li>Screen records (include or exclude, with reasons), attach full text where rights allow, and follow the citation network.</li>
+<li><b>Integration status:</b> Zotero is loopback-only and must run on this machine. Consensus needs a key (KEY_REQUIRED). Sider Scholar is UNAVAILABLE_NOT_VERIFIED.</li>
+</ul>
+<figure><img src="images/page-08-library.png" alt="Literature library"><figcaption><b>Figure 13.1 — Literature library.</b> Records with identifiers, screening state and full-text availability.</figcaption></figure>
+
+<h2 class="brk"><span class="num">14</span>Source access centre (SARRE)</h2>
+<p>SARRE decides what may lawfully be done with each source. It rates six dimensions: <b>read, retrieve, process, tdm</b> (text and data mining), <b>retain</b> and <b>export</b>. <span class="pill o">UNKNOWN</span> blocks the action until rights are clarified.</p>
+<h3>Access waterfall</h3>
+<p>SARRE tries lawful routes in this order and stops at the first that works:</p>
+<ol>
+<li>Open URL fetch</li><li>Open-access location lookup</li><li>Institutional or licensed access</li><li>Repository</li><li>Provider API full text</li><li>Provider API abstract</li><li>User upload</li><li>Interlibrary loan or author request</li><li>Manual library visit</li><li>Rights review</li>
+</ol>
+<div class="callout stop"><b class="t">Never attempted</b>Captcha bypass or solving, credential sharing, login or paywall bypass, proxy rotation to evade limits, rate-limit bypass, ignoring robots.txt, scraping behind authentication and session-cookie injection. These are refused by design.</div>
+<figure><img src="images/page-09-source-access.png" alt="Source access centre"><figcaption><b>Figure 14.1 — Source access centre.</b> Per-source rights across the six dimensions and the waterfall step that succeeded or is pending.</figcaption></figure>
+
+<h2 class="brk"><span class="num">15</span>Legal authority explorer</h2>
+<p>A cross-project view of statutes, provisions and cases: what each says, where it was found, its treatment, and whether a human has confirmed it. Only confirmed authorities satisfy the <code>authorities_confirmed</code> readiness check.</p>
+<figure><img src="images/page-10-legal-authority.png" alt="Legal authority explorer"><figcaption><b>Figure 15.1 — Legal authority explorer.</b> Authorities with jurisdiction, citation, treatment and verification state.</figcaption></figure>
+
+<h2 class="brk"><span class="num">16</span>Research cycle console</h2>
+<p>Research proceeds in cycles. At the end of each cycle the engine records one outcome:</p>
+<table>
+<tr><th style="width:36%">Outcome</th><th>Meaning</th></tr>
+<tr><td>CONTINUE</td><td>Proceed to the next cycle.</td></tr>
+<tr><td>REFRAME_MINOR</td><td>Small adjustment to scope or questions.</td></tr>
+<tr><td>CHANGE_REVIEW_REQUIRED</td><td>A material change needs human review.</td></tr>
+<tr><td>HOLD_CRITICAL_EVIDENCE</td><td>Critical evidence is missing or inaccessible. Work holds.</td></tr>
+<tr><td>SUFFICIENT_WITH_LIMITATIONS</td><td>Enough to proceed, with stated limitations.</td></tr>
+<tr><td>STOP_NO_GO</td><td>The project should not continue.</td></tr>
+<tr><td>COMPLETED</td><td>Research complete.</td></tr>
+</table>
+<figure><img src="images/page-11-research-cycles.png" alt="Research cycles"><figcaption><b>Figure 16.1 — Research cycle console.</b> Each cycle's outcome and reasons. Stale outputs from earlier cycles are kept, never deleted.</figcaption></figure>
+</div>
+<div class="flow">
+<h2 class="brk"><span class="num">17</span>Manuscript studio</h2>
+<p>The studio runs a manuscript through ten review passes before anyone can call it final.</p>
+<div class="two avoid">
+<ol><li>Legal correctness</li><li>Citation integrity</li><li>Evidence quality</li><li>Literature coverage</li><li>Methodology</li></ol>
+<ol start="6"><li>Originality</li><li>Adversarial review</li><li>Editorial quality</li><li>Ethics &amp; authorship</li><li>Rights &amp; confidentiality</li></ol>
+</div>
+<p>Each finding is rated <span class="pill n">CLEAR</span> <span class="pill n">INFORMATION</span> <span class="pill a">WARNING</span> or <span class="pill o">BLOCKING</span>. If any pass is missing, the manuscript is NOT_READY. Only a human can set <span class="pill g">HUMAN_APPROVED_FINAL</span>.</p>
+<figure><img src="images/page-12-manuscript-studio.png" alt="Manuscript studio"><figcaption><b>Figure 17.1 — Manuscript studio.</b> Versions, pass results and findings by severity. Unpublished manuscript text never leaves the machine without explicit permission.</figcaption></figure>
+
+<h2 class="brk"><span class="num">18</span>Publication &amp; CFP centre</h2>
+<p>This centre matches manuscripts to venues and calls for papers, and assembles the submission package.</p>
+<h3>18.1 Venue fit (weights out of 100)</h3>
+<table>
+<tr><th>Factor</th><th>Weight</th><th>Factor</th><th>Weight</th></tr>
+<tr><td>Scope</td><td>25</td><td>Jurisdiction</td><td>10</td></tr>
+<tr><td>Topic</td><td>20</td><td>Comparables</td><td>10</td></tr>
+<tr><td>Method</td><td>15</td><td>Compliance</td><td>5</td></tr>
+<tr><td>Audience</td><td>10</td><td>Preferences</td><td>5</td></tr>
+</table>
+<h3>18.2 Package manifest (16 artifacts)</h3>
+<table>
+<tr><th>Artifact</th><th>Artifact</th></tr>
+<tr><td>neutral_master_docx</td><td>data_availability</td></tr>
+<tr><td>venue_derivative_docx <i>(conditional)</i></td><td>ethics_statement <i>(conditional)</i></td></tr>
+<tr><td>cover_letter</td><td>figures_and_tables</td></tr>
+<tr><td>title_page_anonymised</td><td>supplementary_material <i>(conditional)</i></td></tr>
+<tr><td>abstract</td><td>reviewer_response <i>(conditional)</i></td></tr>
+<tr><td>keywords</td><td>footnote_map</td></tr>
+<tr><td>author_contributions (CRediT)</td><td>package_manifest</td></tr>
+<tr><td>conflicts_of_interest</td><td>funding_statement</td></tr>
+</table>
+<p>Text whose rights forbid export is reported as <span class="pill o">REFUSED_RIGHTS</span> and left out, never silently included.</p>
+<figure><img src="images/page-13-publication-cfp.png" alt="Publication and CFP centre"><figcaption><b>Figure 18.1 — Publication &amp; CFP centre.</b> Venue candidates with fit and legitimacy, and the package checklist. Submission, editor contact and payment are always done by you, outside the app.</figcaption></figure>
+
+<h2 class="brk"><span class="num">19</span>Approvals centre</h2>
+<p>All open gates across all projects in one place. The catalogue explains each gate type, including <b>what approving does and what it does not do</b>.</p>
+<table>
+<tr><th style="width:36%">Gate</th><th>Purpose</th></tr>
+<tr><td>TOPIC_SELECTION</td><td>Approve a candidate topic for the project.</td></tr>
+<tr><td>RESEARCH_PROTOCOL</td><td>Accept the method of record.</td></tr>
+<tr><td>FINAL_THESIS</td><td>Adopt the working thesis.</td></tr>
+<tr><td>ORIGINALITY_CONCLUSION</td><td>Confirm the originality claim.</td></tr>
+<tr><td>DISPUTED_INTERPRETATION_SETTLED</td><td>Settle a conflict between authorities.</td></tr>
+<tr><td>HUMAN_SUBJECTS</td><td>Confirm ethics handling where people are involved.</td></tr>
+<tr><td>FINAL_MANUSCRIPT</td><td>Approve the manuscript as final.</td></tr>
+<tr><td>JOURNAL_SELECTION</td><td>Select the submission venue.</td></tr>
+<tr><td>CONTACT_EDITOR</td><td>Approve contacting an editor (you send it).</td></tr>
+<tr><td>SUBMIT_PAPER</td><td>Record your own decision to submit.</td></tr>
+<tr><td>MAKE_PAYMENT</td><td>Approve a fee (you pay it).</td></tr>
+<tr><td>SHARE_CONFIDENTIAL</td><td>Allow confidential material to be shared.</td></tr>
+<tr><td>PAID_API_SPEND</td><td>Allow chargeable API calls.</td></tr>
+<tr><td>EXTERNAL_MODEL_UPLOAD</td><td>Allow text to go to an external model.</td></tr>
+</table>
+<figure><img src="images/page-14-approvals.png" alt="Approvals centre"><figcaption><b>Figure 19.1 — Approvals centre.</b> Approve or reject with a reason. Decisions are recorded under your operator name and cannot be made by the machine.</figcaption></figure>
+
+<h2 class="brk"><span class="num">20</span>Operations centre</h2>
+<p>Use this page to check that the app is healthy: backend and database status, schema version (expect <b>15/15</b>), background jobs and workers, model status, provider status, and backups. Use it when something looks wrong, or before a long run.</p>
+<figure><img src="images/page-15-operations.png" alt="Operations centre"><figcaption><b>Figure 20.1 — Operations centre.</b> Health, jobs and schema. Migrations are additive only; the app never resets or deletes your data.</figcaption></figure>
+
+<h2 class="brk"><span class="num">21</span>Settings &amp; environment configuration</h2>
+<h3>21.1 Settings</h3>
+<p>Your operator name, researcher profile (expertise, jurisdictions, languages, methods, goals) and interface preferences. Saving the profile needs a named human.</p>
+<figure><img src="images/page-16-settings.png" alt="Settings"><figcaption><b>Figure 21.1 — Settings.</b> Profile and operator settings that discovery and scoring depend on.</figcaption></figure>
+<h3>21.2 Environment configuration</h3>
+<p>A safe editor for the 93 <code>LRP_*</code> variables, in eight groups: general, local LLM, AI provider credentials, academic providers, legal providers, storage and directories, network and security, and budget and spending.</p>
+<ul>
+<li><b>Secrets are write-only.</b> You can replace a key, or clear it after confirming, but never read it back.</li>
+<li><b>Save statuses:</b> <span class="pill g">Applied</span> <span class="pill a">Saved — restart required</span> <span class="pill o">Validation failed</span> <span class="pill n">Not configured</span>.</li>
+<li><b>No in-app restart.</b> Run <code>install_and_launch.ps1 -Restart</code> when a restart is required.</li>
+<li>A variable set in the process environment shows <code>managed_by_environment</code> and cannot be edited here.</li>
+<li>The local LLM URL must be a loopback address (127.0.0.1 or localhost).</li>
+</ul>
+<figure><img src="images/page-17-environment.png" alt="Environment configuration"><figcaption><b>Figure 21.2 — Environment configuration.</b> Grouped variables with validation and status. Key values are masked and never displayed.</figcaption></figure>
+</div>
+<div class="flow">
+<h2 class="brk"><span class="num">22</span>Offline mode, budget, paid APIs and models</h2>
+<h3>22.1 Offline mode</h3>
+<p>Set <code>LRP_OFFLINE_MODE</code> (or launch with <code>-Offline</code>) to switch off all network providers. Local work still functions: the ledger, drafting with the local model, manual venues and exports. Provider-dependent steps report OFFLINE instead of failing silently.</p>
+<h3>22.2 Budget</h3>
+<table>
+<tr><th style="width:38%">Setting</th><th>Value</th></tr>
+<tr><td>Per-paper ceiling (compiled default)</td><td>₹200</td></tr>
+<tr><td>Per-paper ceiling in <code>.env.example</code></td><td>₹500</td></tr>
+<tr><td>Paid-API budget</td><td>₹0. Paid-class calls are refused.</td></tr>
+</table>
+<p>Paid spending needs both a non-zero paid budget and an approved <b>PAID_API_SPEND</b> gate.</p>
+<h3>22.3 Models</h3>
+<ul>
+<li><b>Default:</b> Ollama <code>qwen2.5:7b-instruct</code>, local, about 7 tokens/s on a CPU. Expect long drafting steps.</li>
+<li><b>Optional:</b> an OpenAI-compatible free-tier endpoint. Sending text to it needs <b>EXTERNAL_MODEL_UPLOAD</b> approval.</li>
+<li><b>Fallbacks:</b> when no model is usable, deterministic processing runs and is labelled. Another model is never silently substituted.</li>
+<li>All model output needs human review before it is relied on.</li>
+</ul>
+
+<h2><span class="num">23</span>Human-only decisions and stop rules</h2>
+<div class="callout stop"><b class="t">The app never does these</b>
+<ul style="margin:0">
+<li>Approve any gate on its own behalf.</li>
+<li>Submit a paper, email an editor or make a payment.</li>
+<li>Invent a citation, authority or claim.</li>
+<li>Bypass access controls or use a source with UNKNOWN rights.</li>
+<li>Make paid API calls while the paid budget is ₹0.</li>
+<li>Send unpublished manuscript text off the machine without permission.</li>
+<li>Delete earlier outputs or reset your database.</li>
+</ul></div>
+<p><b>Stop rules:</b> a run stops at every gate, at HOLD_CRITICAL_EVIDENCE, at STOP_NO_GO, at its request ceiling and on restart (PAUSED). Each stop names the next human action.</p>
+
+<h2><span class="num">24</span>Outputs and exports</h2>
+<ul>
+<li><b>Manuscript:</b> DOCX and Markdown always work. PDF export needs the optional <code>agpl-pdf</code> extra and is otherwise refused with a clear message.</li>
+<li><b>Submission package:</b> the 16-artifact manifest (Chapter 18).</li>
+<li><b>Run report and evidence ledger exports</b>, written locally.</li>
+<li><b>Backups:</b> <code>install_and_launch.ps1 -Backup</code>.</li>
+</ul>
+
+<h2><span class="num">25</span>Optional extras</h2>
+<table>
+<tr><th style="width:22%">Extra</th><th>Adds</th></tr>
+<tr><td><code>dev</code></td><td>Test and development tools.</td></tr>
+<tr><td><code>local-llm</code></td><td>Client libraries for local model integration.</td></tr>
+<tr><td><code>legacy-ui</code></td><td>The deprecated Streamlit interface (pulls in pyarrow).</td></tr>
+<tr><td><code>agpl-pdf</code></td><td>PDF export. AGPL-licensed, so it is not shipped by default; install it yourself if its licence suits you.</td></tr>
+</table>
+
+<h2 class="brk"><span class="num">26</span>Command-line reference</h2>
+<p>Run the CLI from the activated <code>.venv</code>. Use <code>--help</code> on any command for its options.</p>
+<table>
+<tr><th style="width:22%">Command</th><th>Purpose</th></tr>
+<tr><td><code>init</code></td><td>Create the data folders and database.</td></tr>
+<tr><td><code>migrate</code></td><td>Apply additive schema migrations.</td></tr>
+<tr><td><code>seed</code></td><td>Load labelled sample data (illustrative only).</td></tr>
+<tr><td><code>projects</code></td><td>List and manage projects.</td></tr>
+<tr><td><code>status</code></td><td>Show project and system status.</td></tr>
+<tr><td><code>run</code> / <code>resume</code></td><td>Start or resume a durable run.</td></tr>
+<tr><td><code>pipeline</code> / <code>workflow</code></td><td>Inspect pipeline steps and workflow stages.</td></tr>
+<tr><td><code>topics</code> / <code>protocol</code></td><td>Topic candidates and the research protocol.</td></tr>
+<tr><td><code>ledger</code></td><td>Inspect the evidence ledger.</td></tr>
+<tr><td><code>approvals</code></td><td>List gates. Decisions still need a named human.</td></tr>
+<tr><td><code>export</code></td><td>Export manuscripts and packages.</td></tr>
+<tr><td><code>costs</code></td><td>Spend against budget.</td></tr>
+<tr><td><code>jobs</code> / <code>worker</code></td><td>Background jobs and the job worker.</td></tr>
+<tr><td><code>ops</code></td><td>Operational diagnostics.</td></tr>
+<tr><td><code>serve api|web</code></td><td>Start the API or the web interface (<code>ui-deprecated</code> starts the legacy UI).</td></tr>
+</table>
+
+<h2><span class="num">27</span>Troubleshooting</h2>
+<table>
+<tr><th style="width:38%">Symptom</th><th>What to do</th></tr>
+<tr><td>Run shows PAUSED</td><td>Press <b>Resume</b>. Runs pause after a restart.</td></tr>
+<tr><td>Per-run request ceiling reached</td><td>Resume the run.</td></tr>
+<tr><td>Steps report OFFLINE</td><td>Check <code>LRP_OFFLINE_MODE</code> and the provider switches.</td></tr>
+<tr><td>HTTP 429 from a provider</td><td>Temporary rate limit. Wait and retry.</td></tr>
+<tr><td>Start returns <code>created=false</code></td><td>A run is already active for this project. Open it.</td></tr>
+<tr><td>NOT_READY or 409 on approval</td><td>Mandatory readiness checks fail. Fix them first.</td></tr>
+<tr><td>No venues while offline</td><td>Add venues manually.</td></tr>
+<tr><td><code>/profile</code> returns 403</td><td>Set a named human operator.</td></tr>
+<tr><td>"Saved — restart required"</td><td>Restart with <code>-Restart</code>.</td></tr>
+<tr><td><code>human_actor_required</code></td><td>Enter an operator name in the header.</td></tr>
+<tr><td><code>managed_by_environment</code></td><td>Remove the variable from the process environment to edit it in the app.</td></tr>
+<tr><td>"Validation failed"</td><td>Repair <code>.env</code> from a known-good copy.</td></tr>
+<tr><td>Local LLM URL rejected</td><td>Use a loopback address only.</td></tr>
+<tr><td><code>cross_origin_refused</code></td><td>Open the app from the same origin it is served on.</td></tr>
+<tr><td>Anything else</td><td>Run <code>install_and_launch.ps1 -Diagnose</code> and check <code>logs\</code>.</td></tr>
+</table>
+
+<h2 class="brk"><span class="num">28</span>Glossary</h2>
+<table>
+<tr><th style="width:26%">Term</th><th>Meaning</th></tr>
+<tr><td>Actor / operator</td><td>The named human whose decisions are recorded.</td></tr>
+<tr><td>Gate</td><td>A decision that only a human may make. Approving records it but does not carry it out.</td></tr>
+<tr><td>Durable run</td><td>A research run that survives restarts and parks at gates.</td></tr>
+<tr><td>Evidence ledger</td><td>Each claim with its sources, locators and verification state.</td></tr>
+<tr><td>ROQE</td><td>Research Opportunity Qualification Engine: gates, merit and ECI scoring.</td></tr>
+<tr><td>ECI</td><td>Evidence Confidence Index, a six-component evidence quality score.</td></tr>
+<tr><td>SARRE</td><td>The source-access and rights engine: six rights dimensions and a ten-step lawful waterfall.</td></tr>
+<tr><td>Readiness</td><td>Four-state manuscript status. The machine ceiling is MINOR_REVISIONS.</td></tr>
+<tr><td>Unified evidence packet</td><td>A read-only bundle for a reviewer; never an approval.</td></tr>
+<tr><td>Deterministic fallback</td><td>Labelled non-AI processing used when no model is usable.</td></tr>
+<tr><td>Sample / seed data</td><td>Labelled demonstration content. Never cite it.</td></tr>
+</table>
+
+<h2><span class="num">29</span>Known limitations</h2>
+<ol>
+<li>Commercial research tools are not API-integrated.</li>
+<li>Zotero is loopback-only and disabled by default.</li>
+<li>PDF export depends on AGPL-licensed PyMuPDF, which is not shipped.</li>
+<li>No end-to-end tests against live networks.</li>
+<li>Paid provider paths have not been exercised.</li>
+<li>Scripts and packaging are Windows-centric.</li>
+<li>The executable is unsigned.</li>
+<li>Single-user trust model with no multi-user authentication.</li>
+<li>SQLite allows a single writer, so avoid concurrent heavy jobs.</li>
+<li>The legacy Streamlit UI is deprecated.</li>
+<li>pyarrow is pulled in only by the legacy UI.</li>
+<li>Agent coverage is 12 agent classes.</li>
+<li>ROQE thresholds are pilot values, not calibrated.</li>
+<li>No submission, email or payment, by design.</li>
+<li>LLM output requires human review.</li>
+<li>Browser verification was done only at 1440×1100 in Microsoft Edge.</li>
+<li>Some older artifacts have not been rebuilt.</li>
+</ol>
+<div class="callout warn" style="margin-top:6mm"><b class="t">About the screenshots</b>All screenshots were taken from a disposable server with a throwaway database holding the labelled sample project <code>PRJ-SAMPLE-AGAI-DL</code>. Its titles, counts and gates are illustrative. None of its sources are verified, and it must not be cited as research.</div>
+</div>
+</body>
+</html>

@@ -35,10 +35,27 @@ import {
   formatNumber,
   formatTime,
 } from "@/components/ui";
+import type { Tone } from "@/components/ui";
 import { useApi } from "@/hooks/useApi";
 import type { TabProps } from "@/tabs/types";
 
 const TEXT_FORMATS = ["markdown", "bibliography", "ris", "bibtex", "ledger", "network"];
+/** The proximity grade, not the claim grade: these words describe how close the corpus looks. */
+const FINDING_TONES: Record<string, Tone> = {
+  STRONGLY_DIFFERENTIATED: "ok",
+  DIFFERENTIATED_WITH_QUALIFICATIONS: "info",
+  PARTIALLY_OVERLAPPING: "warn",
+  SUBSTANTIALLY_DUPLICATED: "bad",
+  INSUFFICIENT_EVIDENCE: "neutral",
+};
+/** LRAI-PRD-007: whether the researcher's gap survives that reading. */
+const NOVELTY_TONES: Record<string, Tone> = {
+  SUPPORTED: "ok",
+  PROBABLE: "info",
+  UNCERTAIN: "warn",
+  PRE_EMPTED: "bad",
+  NO_GAP: "neutral",
+};
 const DIMENSIONS = [
   ["topic_similarity", "topic"],
   ["question_similarity", "question"],
@@ -213,7 +230,7 @@ function Notes({ ident }: { ident: string }) {
   );
 }
 
-function Originality({ ident, onChanged }: { ident: string; onChanged: () => void }) {
+export function Originality({ ident, onChanged }: { ident: string; onChanged: () => void }) {
   const view = useApi<OriginalityView>(() => api.originality.list(ident), [ident]);
   const overlap = useApi<OverlapView>(() => api.originality.overlap(ident, { limit: 12 }), [ident]);
   const actor = getActor().name;
@@ -252,12 +269,39 @@ function Originality({ ident, onChanged }: { ident: string; onChanged: () => voi
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <code className="text-slate">{report.code}</code>
             <Pill tone="neutral">v{report.version}</Pill>
-            <Pill tone={report.finding === "DISTINCT" ? "ok" : report.finding === "OVERLAPPING" ? "bad" : "warn"}>
-              {String(report.finding).toLowerCase().replace(/_/g, " ")}
+            <Pill tone={FINDING_TONES[String(report.finding)] ?? "warn"}>
+              corpus: {String(report.finding).toLowerCase().replace(/_/g, " ")}
+            </Pill>
+            <Pill tone={NOVELTY_TONES[String(report.novelty_class)] ?? "warn"}>
+              gap claim: {String(report.novelty_class || "uncertain").toLowerCase().replace(/_/g, " ")}
             </Pill>
             <StatePill state={report.approval_state} />
             <span className="label-caps ml-auto">model {report.model_used || "—"}</span>
             {report.is_sample_data && <Pill tone="warn">sample data</Pill>}
+          </div>
+
+          <div className="mt-2">
+            <p className="label-caps">what a gap claim rests on</p>
+            <p className="text-[12px] text-ink-soft">
+              {report.novelty_basis?.reason ||
+                "no basis was recorded for this report: it was written before the gap-outcome vocabulary " +
+                "arrived with schema step 16, so the outcome shown is the stored default, not a derivation."}
+            </p>
+            {Object.keys(report.novelty_basis?.legs ?? {}).length ? (
+              <ul className="mt-1 grid gap-1 text-[12px] sm:grid-cols-2 lg:grid-cols-3">
+                {Object.entries(report.novelty_basis?.legs ?? {}).map(([leg, met]) => (
+                  <li key={leg} className="flex items-center gap-2">
+                    <Pill tone={met ? "ok" : "warn"}>{met ? "on record" : "absent"}</Pill>
+                    <span className="text-ink-faint">{leg.replace(/_/g, " ")}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {report.novelty_basis?.provisional_until ? (
+              <p className="mt-1 text-[11.5px] text-ink-faint">
+                provisional until {report.novelty_basis.provisional_until}
+              </p>
+            ) : null}
           </div>
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

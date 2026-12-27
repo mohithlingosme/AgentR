@@ -7,6 +7,10 @@ monkeypatched into ``tmp_path``.
 """
 from __future__ import annotations
 
+import io
+import os
+import struct
+import zipfile
 from pathlib import Path
 
 import pymupdf
@@ -16,8 +20,10 @@ import pytest
 from legalresearch.db import models
 from legalresearch.db.base import init_schema, session_scope, set_engine_for_url
 from legalresearch.extraction import bibtex as bibtex_module
+from legalresearch.extraction import isolated as isolated_module
 from legalresearch.extraction import ris as ris_module
 from legalresearch.extraction import safe_files
+from legalresearch.extraction import text as text_module
 from legalresearch.extraction.chunking import (
     build_locator, chunk_text, find_locators, format_locator, looks_like_heading_line,
     parse_locator,
@@ -726,3 +732,260 @@ def test_delete_document_keeps_bytes_by_default(session, project, tmp_path):
     assert document_service.delete_document(session, document.id) is True
     assert stored.exists(), "the source bytes are evidence; deleting the row must not delete them"
     assert document_service.get_chunks(session, document.id) == []
+
+
+# ------------------------------------------------------- SEC-004 hostile uploads
+
+
+def _docx_with_active_content(tmp_path: Path) -> Path:
+    base_bytes = make_docx(tmp_path / "base_active.docx").read_bytes()
+    out = tmp_path / "active.docx"
+    external = (
+        '<Relationship Id="rId999" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+        'attachedTemplate" Target="http://example.invalid/t.dotm" TargetMode="External"/>'
+    )
+    with zipfile.ZipFile(io.BytesIO(base_bytes)) as src, \
+            zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        rels_written = False
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "word/_rels/document.xml.rels":
+                text = data.decode("utf-8").replace("</Relationships>", external + "</Relationships>")
+                data = text.encode("utf-8")
+                rels_written = True
+            dst.writestr(info, data)
+        if not rels_written:
+            dst.writestr(
+                "word/_rels/document.xml.rels",
+                '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+                'package/2006/relationships">' + external + "</Relationships>",
+            )
+        dst.writestr("word/vbaProject.bin", b"OLE-MACRO-STUB")
+        dst.writestr("word/embeddings/oleObject1.bin", b"EMBEDDED-STUB")
+    return out
+
+
+def _patch_central_file_size(raw: bytes, suffix: str, new_size: int) -> bytes:
+    buf = bytearray(raw)
+    position = 0
+    while True:
+        index = buf.find(b"PK\x01\x02", position)
+        if index < 0:
+            raise AssertionError("central directory entry not found")
+        name_len = struct.unpack_from("<H", buf, index + 28)[0]
+        extra_len = struct.unpack_from("<H", buf, index + 30)[0]
+        comment_len = struct.unpack_from("<H", buf, index + 32)[0]
+        name = bytes(buf[index + 46:index + 46 + name_len]).decode("utf-8", "replace")
+        if name.endswith(suffix):
+            struct.pack_into("<I", buf, index + 24, new_size)
+            return bytes(buf)
+        position = index + 46 + name_len + extra_len + comment_len
+
+
+def test_archive_entries_with_traversal_symlinks_nesting_and_macros_are_controlled(tmp_path):
+    def zip_docx(extra: list[tuple[str, bytes, int]]):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml",
+                             '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                             'package/2006/content-types"/>')
+            archive.writestr("word/document.xml", "<w:document/>")
+            for name, data, attr in extra:
+                info = zipfile.ZipInfo(name)
+                info.external_attr = attr
+                archive.writestr(info, data)
+        return buf.getvalue()
+
+    traversal = validate_upload("a.docx", zip_docx([("../evil.txt", b"x", 0)]))
+    assert traversal.ok is False and traversal.code == "ARCHIVE_UNSAFE_PATH"
+
+    symlink = validate_upload("b.docx", zip_docx([("word/link.xml", b"x", 0o120777 << 16)]))
+    assert symlink.ok is False and symlink.code == "ARCHIVE_SYMLINK"
+
+    deep_name = "word/" + "a/" * 14 + "deep.xml"
+    nested = validate_upload("c.docx", zip_docx([(deep_name, b"x", 0)]))
+    assert nested.ok is False and nested.code == "ARCHIVE_NESTING"
+
+    active = _docx_with_active_content(tmp_path)
+    verdict = validate_upload("active.docx", active.read_bytes())
+    assert verdict.ok is True, verdict.reason
+    assert any(label.startswith("vba_macro_part:") for label in verdict.active_content)
+    assert any(label.startswith("embedded_object:") for label in verdict.active_content)
+    assert any(label.startswith("external_relationship:") for label in verdict.active_content)
+    assert any("never executed" in warning for warning in verdict.warnings)
+    extracted = text_module.extract_payload(active.read_bytes(), ".docx")
+    assert extracted.status in (STATUS_EXTRACTED, STATUS_PARTIAL)
+    assert extracted.chunks, "active parts must not prevent reading ordinary document text"
+    assert any(label.startswith("vba_macro_part:") for label in extracted.meta["active_content"])
+    assert any("never executed" in warning for warning in extracted.warnings)
+
+
+def test_deceptive_zip_headers_are_caught_by_the_streaming_probe(tmp_path):
+    bomb = tmp_path / "liar.docx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml",
+                         '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                         'package/2006/content-types"/>')
+        archive.writestr("word/document.xml", "<w:document/>" + "A" * 8_000_000)
+    patched = _patch_central_file_size(bomb.read_bytes(), "word/document.xml", 100)
+    verdict = validate_upload("liar.docx", patched)
+    assert verdict.ok is False and verdict.code in ("ZIP_BOMB", "CORRUPT_ARCHIVE"), verdict.code
+
+
+def test_pdf_and_docx_size_page_object_block_and_time_limits(tmp_path, monkeypatch):
+    base = dict(safe_files.DEFAULT_EXTRACTION_LIMITS)
+    base["isolate"] = False
+
+    monkeypatch.setattr(text_module, "extraction_limits",
+                        lambda: {**base, "pdf_max_pages": 2})
+    pages = text_module.extract_payload(make_pdf(tmp_path / "pages.pdf").read_bytes(), ".pdf")
+    assert pages.status == STATUS_FAILED and "page limit" in pages.error.lower()
+
+    monkeypatch.setattr(text_module, "extraction_limits",
+                        lambda: {**base, "pdf_max_objects": 1})
+    objects = text_module.extract_payload(make_pdf(tmp_path / "obj.pdf").read_bytes(), ".pdf")
+    assert objects.status == STATUS_FAILED and "object limit" in objects.error.lower()
+
+    monkeypatch.setattr(text_module, "extraction_limits",
+                        lambda: {**base, "docx_max_blocks": 2})
+    blocks = text_module.extract_payload(make_docx(tmp_path / "blocks.docx").read_bytes(), ".docx")
+    assert blocks.status == STATUS_FAILED and "block limit" in blocks.error.lower()
+
+    monkeypatch.setattr(text_module, "extraction_limits",
+                        lambda: {**base, "time_limit_s": 5.0})
+    calls = {"count": 0}
+
+    def fake_monotonic() -> float:
+        calls["count"] += 1
+        return 0.0 if calls["count"] == 1 else 10_000.0
+
+    monkeypatch.setattr(text_module.time, "monotonic", fake_monotonic)
+    timed = text_module.extract_payload(make_pdf(tmp_path / "slow.pdf").read_bytes(), ".pdf")
+    assert timed.status == STATUS_PARTIAL and "time limit" in timed.error.lower()
+    assert timed.chunks == []
+
+
+def test_isolated_parser_timeout_and_crash_are_contained(tmp_path, monkeypatch):
+    timed = isolated_module.run_isolated(
+        make_pdf(tmp_path / "tiny.pdf").read_bytes(), ".pdf",
+        limits={"time_limit_s": 0.05, "kill_grace_s": 0.0})
+    assert timed["status"] == STATUS_FAILED
+    assert "time limit" in timed["error"].lower()
+
+    class FakeCompleted:
+        returncode = 9
+        stdout = b""
+        stderr = b"boom\n"
+
+    monkeypatch.setattr(isolated_module.subprocess, "run",
+                        lambda *args, **kwargs: FakeCompleted())
+    crashed = isolated_module.run_isolated(b"%PDF-1.4\n", ".pdf", limits={})
+    assert crashed["status"] == STATUS_FAILED
+    assert "crashed" in crashed["error"].lower() and "exit code 9" in crashed["error"]
+
+    class BadOutput:
+        returncode = 0
+        stdout = b"not json"
+        stderr = b""
+
+    monkeypatch.setattr(isolated_module.subprocess, "run",
+                        lambda *args, **kwargs: BadOutput())
+    unreadable = isolated_module.run_isolated(b"%PDF-1.4\n", ".pdf", limits={})
+    assert unreadable["status"] == STATUS_FAILED and "unreadable" in unreadable["error"].lower()
+
+
+def test_malformed_pdfs_degrade_to_visible_failures(tmp_path):
+    payloads = [
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog",
+        b"%PDF-1.4\n" + b"\x00\xff\x13\x37" * 512,
+        b"%PDF-\n%%EOF\n",
+    ]
+    for index, payload in enumerate(payloads):
+        result = text_module.extract_payload(payload, ".pdf")
+        assert result.status in (STATUS_FAILED, STATUS_PARTIAL), result.status
+        assert result.error, f"case {index} must explain why it failed"
+        assert result.verify_verbatim() == []
+
+
+def test_stored_path_cannot_escape_upload_root_even_from_tampered_rows(
+        session, project, tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("TOP SECRET VICTIM CONTENT", encoding="utf-8")
+    with pytest.raises(ValueError):
+        text_module.resolve_stored_path("../victim.txt")
+    with pytest.raises(ValueError):
+        text_module.resolve_stored_path(str(victim))
+    with pytest.raises(ValueError):
+        text_module.resolve_stored_path("bad\x00name.txt")
+
+    document = models.Document(
+        project_id=project.id, original_filename="victim.txt",
+        stored_path=str(victim), sha256="a" * 64, extension=".txt",
+        is_confidential=True, external_upload_allowed=False,
+    )
+    session.add(document)
+    session.flush()
+    result = extract_document(session, document.id)
+    assert result.status == STATUS_FAILED
+    assert "TOP SECRET" not in result.full_text
+    assert "TOP SECRET" not in " ".join(chunk.text for chunk in result.chunks)
+    assert document_service.delete_document(session, document.id, keep_file=False) is True
+    assert victim.exists(), "a tampered stored_path must never delete a file outside uploads"
+
+    assert safe_files.project_token("CON").startswith("_")
+    token = safe_files.project_token("../../escape")
+    assert "/" not in token and "\\" not in token and ".." not in token
+
+    link = safe_files.upload_root() / "escape-link.txt"
+    safe_files.upload_root().mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(victim, link)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        with pytest.raises(ValueError):
+            text_module.resolve_stored_path("escape-link.txt")
+
+
+def test_interrupted_write_failed_extraction_and_tampering_are_retryable(
+        session, project, tmp_path, monkeypatch):
+    payload = make_pdf(tmp_path / "retry.pdf").read_bytes()
+
+    def broken_replace(*args, **kwargs):
+        raise OSError("simulated disk full during replace")
+
+    monkeypatch.setattr(safe_files.os, "replace", broken_replace)
+    with pytest.raises(OSError):
+        safe_files.store_upload(project.id, "retry.pdf", payload)
+    project_dir = safe_files.upload_root() / f"project-{project.id}"
+    assert not list(project_dir.glob("*")) if project_dir.exists() else True
+    monkeypatch.undo()
+    stored = safe_files.store_upload(project.id, "retry.pdf", payload)
+    assert Path(stored.path).read_bytes() == payload
+
+    monkeypatch.setattr(safe_files, "get_settings",
+                        lambda: _FakeSettings(tmp_path / "uploads"))
+    document = document_service.ingest_file(session, project.id, "retry.pdf", payload)
+    session.commit()
+    assert document.extraction_status == STATUS_EXTRACTED
+
+    original_replace = text_module._replace_chunks
+
+    def crash_replace(*args, **kwargs):
+        raise RuntimeError("simulated crash while replacing chunks")
+
+    monkeypatch.setattr(text_module, "_replace_chunks", crash_replace)
+    failed = document_service.reextract(session, document.id)
+    assert failed.status == STATUS_FAILED
+    assert "persistence failed" in failed.error.lower()
+    monkeypatch.setattr(text_module, "_replace_chunks", original_replace)
+    recovered = document_service.reextract(session, document.id)
+    assert recovered.status == STATUS_EXTRACTED, recovered.error
+    assert document_service.get_chunks(session, document.id), "retry must rebuild the chunks"
+
+    stored_file = Path(safe_files.upload_root() / document.stored_path)
+    stored_file.write_bytes(b"MZ\x90\x00tampered-after-validation")
+    tampered = document_service.reextract(session, document.id)
+    assert tampered.status == STATUS_FAILED
+    assert "revalidation" in tampered.error.lower()

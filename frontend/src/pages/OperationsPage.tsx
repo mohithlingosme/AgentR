@@ -68,6 +68,7 @@ export function OperationsPage() {
   const [actorName, setActorName] = useState(getActor().name);
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState<{ label: string; data: unknown } | null>(null);
+  const [diagPreview, setDiagPreview] = useState<Dict | null>(null);
   const [failure, setFailure] = useState("");
   const [restoreName, setRestoreName] = useState("");
   const [restoreConfirm, setRestoreConfirm] = useState("");
@@ -109,7 +110,7 @@ export function OperationsPage() {
 
   const rememberActor = (name: string) => {
     setActorName(name);
-    setActor(name, "user");
+    setActor(name, "USER");
   };
 
   const diag = diagnostics.data ?? {};
@@ -262,7 +263,26 @@ export function OperationsPage() {
             <>
               <Button
                 disabled={busy !== ""}
-                onClick={() => run("diagnostic report", () => api.ops.exportDiagnostics({ actor }))}
+                onClick={() =>
+                  run("diagnostic preview", async () => {
+                    const data = obj(await api.ops.previewDiagnostics());
+                    setDiagPreview(data);
+                    return data;
+                  })
+                }
+              >
+                preview report
+              </Button>
+              <Button
+                disabled={busy !== "" || !diagPreview || !text(diagPreview.preview_sha256)}
+                onClick={() =>
+                  run("diagnostic report", () =>
+                    api.ops.exportDiagnostics({
+                      actor,
+                      preview_sha256: text(diagPreview?.preview_sha256),
+                    }),
+                  )
+                }
               >
                 export report
               </Button>
@@ -284,6 +304,9 @@ export function OperationsPage() {
               ["configured model", text(model.configured_model)],
               ["model present", text(model.configured_present)],
               ["offline mode", text(obj(diag.settings).offline_mode)],
+              ["export preview", diagPreview
+                ? `${text(diagPreview.preview_sha256).slice(0, 16)}… · writes file ${text(diagPreview.writes_file)}`
+                : "not previewed yet"],
               ["timer switch", text(timer.switch_value)],
               ["timer running", text(timer.running)],
               ["definition count", `${formatNumber(num(scheduler.count))} (${formatNumber(num(scheduler.enabled))} enabled)`],

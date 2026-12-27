@@ -2,21 +2,28 @@
 
 This is the only gate through which a potentially billable call may pass. Rules:
 
-* project budget (default INR 200) is enforced on **committed** spend, not settled
-  spend, so in-flight estimates are counted;
+* project budget (₹500 in the shipped `.env.example`; ₹200 compiled fallback — the
+  authoritative value is pending owner decision DEC-006, recorded here rather than guessed)
+  is enforced on **committed** spend: settled estimates release their reservation and are
+  replaced by the actual SPEND row;
 * paid-API budget defaults to INR 0 and a paid provider needs three independent things
   before a request goes out: the environment switch, the project flag, and a human
-  approval record that covers the amount;
+  approval record that covers the provider, amount and scope; an approval is single-use;
+* pricing must be established: an unknown (``None``/non-finite/negative) estimate, or a
+  non-positive estimate for a chargeable class, is refused rather than treated as zero;
+* per-call, per-project, optional per-run and optional global ceilings are enforced here,
+  before dispatch, not only in the UI;
 * refusals are recorded, so the audit trail shows what the platform declined to do.
 """
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from legalresearch.config import get_settings
@@ -46,6 +53,7 @@ class SpendDecision:
     estimated_inr: float = 0.0
     remaining_inr: float = 0.0
     requires_approval: bool = False
+    pricing_known: bool = True
     audit: dict[str, Any] = field(default_factory=dict)
 
 
@@ -110,18 +118,53 @@ class CostController:
         buckets = {r[0]: float(r[1] or 0.0) for r in rows}
         spend = buckets.get("SPEND", 0.0) + buckets.get("COMMIT", 0.0)
         refunds = buckets.get("REFUND", 0.0) + buckets.get("REVERSAL", 0.0)
+        open_estimates = self.session.execute(
+            select(func.coalesce(func.sum(models.CostEntry.amount_inr), 0.0)).where(
+                models.CostEntry.project_id == self.project_id,
+                models.CostEntry.direction == "ESTIMATE",
+                models.CostEntry.settled.is_(False),
+            )
+        ).scalar()
         return {
             "spent": max(0.0, spend - refunds),
             "committed": buckets.get("COMMIT", 0.0),
-            "estimated": buckets.get("ESTIMATE", 0.0),
+            "estimated": float(open_estimates or 0.0),
             "refunded": refunds,
         }
+
+    def _ledger_usage(self, *, run_queue_id: int | None = None,
+                      global_scope: bool = False) -> float:
+        """Settled spend plus open estimates, optionally for one run or all projects."""
+        conditions = []
+        if not global_scope:
+            conditions.append(models.CostEntry.project_id == self.project_id)
+        if run_queue_id is not None:
+            conditions.append(models.CostEntry.run_queue_id == run_queue_id)
+        rows = self.session.execute(
+            select(models.CostEntry.direction, func.coalesce(func.sum(models.CostEntry.amount_inr), 0.0))
+            .where(*conditions).group_by(models.CostEntry.direction)
+        ).all()
+        buckets = {r[0]: float(r[1] or 0.0) for r in rows}
+        spend = buckets.get("SPEND", 0.0) + buckets.get("COMMIT", 0.0)
+        refunds = buckets.get("REFUND", 0.0) + buckets.get("REVERSAL", 0.0)
+        open_estimates = self.session.execute(
+            select(func.coalesce(func.sum(models.CostEntry.amount_inr), 0.0)).where(
+                *conditions,
+                models.CostEntry.direction == "ESTIMATE",
+                models.CostEntry.settled.is_(False),
+            )
+        ).scalar()
+        return max(0.0, spend - refunds) + float(open_estimates or 0.0)
 
     def paid_spent(self) -> float:
         stmt = select(func.coalesce(func.sum(models.CostEntry.amount_inr), 0.0)).where(
             models.CostEntry.project_id == self.project_id,
             models.CostEntry.cost_class.in_([CostClass.PAID, CostClass.OPTIONAL_PAID]),
-            models.CostEntry.direction.in_(["SPEND", "COMMIT"]),
+            or_(
+                models.CostEntry.direction.in_(["SPEND", "COMMIT"]),
+                and_(models.CostEntry.direction == "ESTIMATE",
+                     models.CostEntry.settled.is_(False)),
+            ),
         )
         return float(self.session.execute(stmt).scalar() or 0.0)
 
@@ -168,28 +211,94 @@ class CostController:
 
     # ---------------------------------------------------------------- gates
 
+    @staticmethod
+    def _read_estimate(estimated_inr: Any) -> tuple[float | None, str]:
+        if estimated_inr is None:
+            return None, "no estimate was supplied"
+        try:
+            value = float(estimated_inr)
+        except (TypeError, ValueError):
+            return None, "the estimate is not a number"
+        if not math.isfinite(value):
+            return None, "the estimate is not finite"
+        if value < 0:
+            return None, "the estimate is negative"
+        return value, ""
+
+    @staticmethod
+    def _run_id_from(scope: dict | None, run_id: Any) -> int | None:
+        candidate = run_id if run_id is not None else (scope or {}).get("run_id")
+        try:
+            value = int(candidate)
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    def _cap_block(self, provider: str, cls: CostClass, estimate: float, increment: float,
+                   purpose: str, run_id: int | None,
+                   summary: BudgetSummary) -> SpendDecision | None:
+        """Optional per-run and platform-wide money ceilings (0 disables the extra cap)."""
+        run_cap = float(getattr(self.settings, "max_run_spend_inr", 0.0) or 0.0)
+        if run_cap > 0:
+            if run_id is None:
+                reason = "per-run spend ceiling configured without run attribution"
+                self._log_block(provider, cls, estimate, purpose, reason)
+                return SpendDecision(
+                    False, "a per-run spend ceiling is configured but this call is not "
+                    "attributed to a run, so the ceiling cannot be enforced",
+                    estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+            used = self._ledger_usage(run_queue_id=run_id)
+            if used + increment > run_cap:
+                reason = "per-run spend ceiling exceeded"
+                self._log_block(provider, cls, estimate, purpose, reason)
+                return SpendDecision(
+                    False, f"per-run spend ceiling exceeded: {used:,.2f} committed, "
+                    f"{increment:,.2f} requested, ceiling {run_cap:,.2f}",
+                    estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+        global_cap = float(getattr(self.settings, "global_spend_ceiling_inr", 0.0) or 0.0)
+        if global_cap > 0:
+            used = self._ledger_usage(global_scope=True)
+            if used + increment > global_cap:
+                reason = "global spend ceiling exceeded"
+                self._log_block(provider, cls, estimate, purpose, reason)
+                return SpendDecision(
+                    False, f"global spend ceiling exceeded: {used:,.2f} committed across "
+                    f"projects, {increment:,.2f} requested, ceiling {global_cap:,.2f}",
+                    estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+        return None
+
     def precheck(
         self,
         provider: str,
         *,
         cost_class: CostClass | str = CostClass.FREE,
-        estimated_inr: float = 0.0,
+        estimated_inr: float | None = 0.0,
         purpose: str = "",
         scope: dict | None = None,
         create_approval: bool = True,
+        run_id: int | None = None,
+        dry_run: bool = False,
     ) -> SpendDecision:
-        """Decide whether an outbound call may proceed. Never raises for budget."""
+        """Decide whether an outbound call may proceed. Never raises for budget.
+
+        ``dry_run=True`` answers the same question without consuming an approval, for the
+        read-only precheck endpoint. ``estimated_inr=None`` means the price is unknown and is
+        refused for network classes; for a chargeable class a zero estimate is refused too.
+        """
         project = self.project()
         cls = CostClass.coerce(cost_class, CostClass.FREE) or CostClass.FREE
-        estimate = max(0.0, float(estimated_inr or 0.0))
+        raw_estimate, pricing_problem = self._read_estimate(estimated_inr)
+        estimate = raw_estimate if raw_estimate is not None else 0.0
         summary = self.summary()
 
         if self.settings.offline_mode:
             return SpendDecision(False, "offline_mode enabled — all network calls blocked",
-                                 estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+                                 estimated_inr=estimate, remaining_inr=summary.remaining_inr,
+                                 pricing_known=raw_estimate is not None)
         if not project.allow_network:
             return SpendDecision(False, "project has network access disabled",
-                                 estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+                                 estimated_inr=estimate, remaining_inr=summary.remaining_inr,
+                                 pricing_known=raw_estimate is not None)
         if cls == CostClass.LOCAL or cls == CostClass.HUMAN:
             return SpendDecision(True, "local/human work has no cash cost",
                                  estimated_inr=0.0, remaining_inr=summary.remaining_inr)
@@ -201,9 +310,25 @@ class CostController:
                 f"project budget exhausted ({summary.currency} {summary.spent_inr:,.2f} of "
                 f"{summary.budget_max_inr:,.2f} used)",
                 estimated_inr=estimate, remaining_inr=max(0.0, summary.remaining_inr),
+                pricing_known=raw_estimate is not None,
             )
 
+        attributed_run = self._run_id_from(scope, run_id)
+
         if cls not in PAID_CLASSES:
+            if raw_estimate is None:
+                self._log_block(provider, cls, 0.0, purpose,
+                                "pricing unknown — cost could not be established")
+                return SpendDecision(
+                    False,
+                    f"pricing for {provider} ({cls.value}) could not be established "
+                    f"({pricing_problem}); an unknown cost is refused rather than treated as zero",
+                    estimated_inr=0.0, remaining_inr=summary.remaining_inr,
+                    pricing_known=False)
+            capped = self._cap_block(provider, cls, estimate, 0.0, purpose,
+                                     attributed_run, summary)
+            if capped is not None:
+                return capped
             return SpendDecision(True, "free provider within budget", estimated_inr=estimate,
                                  remaining_inr=summary.remaining_inr)
 
@@ -213,12 +338,14 @@ class CostController:
             return SpendDecision(False,
                                  "paid APIs are disabled (LRP_ALLOW_PAID_APIS is false)",
                                  estimated_inr=estimate, remaining_inr=summary.remaining_inr,
-                                 requires_approval=True)
+                                 requires_approval=True,
+                                 pricing_known=raw_estimate is not None)
         if not project.paid_api_approved:
             self._log_block(provider, cls, estimate, purpose, "project paid-API budget not approved")
             return SpendDecision(False, "project has not approved any paid API spend",
                                  estimated_inr=estimate, remaining_inr=summary.remaining_inr,
-                                 requires_approval=True)
+                                 requires_approval=True,
+                                 pricing_known=raw_estimate is not None)
         if summary.paid_api_remaining_inr <= 0:
             # An approval authorises one call; it cannot conjure an envelope that is zero.
             self._log_block(provider, cls, estimate, purpose, "paid-API budget is zero")
@@ -227,8 +354,19 @@ class CostController:
                 "paid-API budget is zero — a human approval cannot fund it; raise the "
                 "project's paid-API budget first",
                 estimated_inr=estimate, remaining_inr=summary.remaining_inr,
-                requires_approval=False,
+                requires_approval=False, pricing_known=raw_estimate is not None,
             )
+        if raw_estimate is None or estimate <= 0:
+            detail = (pricing_problem if raw_estimate is None
+                      else "a chargeable call cannot be gated on a zero estimate")
+            self._log_block(provider, cls, 0.0, purpose,
+                            "pricing unknown — cost could not be established")
+            return SpendDecision(
+                False,
+                f"pricing for {provider} ({cls.value}) could not be established ({detail}); "
+                "a call of unknown cost is refused rather than treated as zero",
+                estimated_inr=0.0, remaining_inr=summary.remaining_inr,
+                requires_approval=False, pricing_known=False)
         if estimate > self.settings.max_single_paid_call_inr:
             self._log_block(provider, cls, estimate, purpose, "single-call ceiling exceeded")
             return SpendDecision(
@@ -240,7 +378,7 @@ class CostController:
         if estimate > summary.paid_api_remaining_inr:
             self._log_block(provider, cls, estimate, purpose, "paid-API budget insufficient")
             approval_id = None
-            if create_approval:
+            if create_approval and not dry_run:
                 approval = self._request_approval(provider, cls, estimate, purpose, scope=scope)
                 approval_id = approval.id
             return SpendDecision(
@@ -250,12 +388,26 @@ class CostController:
                 approval_id=approval_id, estimated_inr=estimate,
                 remaining_inr=summary.remaining_inr, requires_approval=True,
             )
+        if estimate > summary.remaining_inr:
+            self._log_block(provider, cls, estimate, purpose, "project budget insufficient")
+            return SpendDecision(
+                False,
+                f"project budget insufficient for this paid call: {estimate:,.2f} requested, "
+                f"{summary.remaining_inr:,.2f} remaining in the project envelope",
+                estimated_inr=estimate, remaining_inr=max(0.0, summary.remaining_inr),
+                requires_approval=False,
+            )
+        capped = self._cap_block(provider, cls, estimate, estimate, purpose,
+                                 attributed_run, summary)
+        if capped is not None:
+            return capped
 
-        approval = self._find_covering_approval(provider, estimate, scope=scope)
+        approval = self._find_covering_approval(provider, estimate, scope=scope,
+                                                claim=not dry_run)
         if approval is None:
             self._log_block(provider, cls, estimate, purpose, "no human approval for paid call")
             created = (self._request_approval(provider, cls, estimate, purpose, scope=scope)
-                       if create_approval else None)
+                       if create_approval and not dry_run else None)
             return SpendDecision(
                 False,
                 "paid call needs explicit human approval before any request is sent",
@@ -272,17 +424,19 @@ class CostController:
     def record_estimate(self, provider: str, amount_inr: float, *, purpose: str = "",
                         cost_class: CostClass | str = CostClass.FREE,
                         api_usage_id: int | None = None, task_id: int | None = None,
-                        approval_id: int | None = None) -> models.CostEntry:
+                        approval_id: int | None = None,
+                        run_queue_id: int | None = None) -> models.CostEntry:
         return self._entry(
             "ESTIMATE", amount_inr, provider=provider, purpose=purpose, cost_class=cost_class,
             api_usage_id=api_usage_id, task_id=task_id, approval_id=approval_id,
-            item=f"estimate:{provider}",
+            run_queue_id=run_queue_id, item=f"estimate:{provider}",
         )
 
     def record_spend(self, provider: str, amount_inr: float, *, purpose: str = "",
                      cost_class: CostClass | str = CostClass.FREE, receipt: str = "",
                      api_usage_id: int | None = None, task_id: int | None = None,
-                     approved_by: str = "", approval_id: int | None = None) -> models.CostEntry:
+                     approved_by: str = "", approval_id: int | None = None,
+                     run_queue_id: int | None = None) -> models.CostEntry:
         amount = max(0.0, float(amount_inr or 0.0))
         cls = CostClass.coerce(cost_class, CostClass.FREE) or CostClass.FREE
         if amount > 0 and cls in PAID_CLASSES and not approved_by:
@@ -295,19 +449,34 @@ class CostController:
             "SPEND", amount, provider=provider, purpose=purpose, cost_class=cls,
             api_usage_id=api_usage_id, task_id=task_id, approval_id=approval_id,
             approved_by=approved_by, receipt=receipt, item=f"spend:{provider}",
+            run_queue_id=run_queue_id,
         )
 
     def record_manual_cost(self, *, item: str, amount_inr: float, purpose: str = "",
                            approved_by: str, provider: str = "", receipt: str = "",
                            cost_class: CostClass | str = CostClass.PAID,
-                           category: str = "MANUAL") -> models.CostEntry:
-        """Operator-entered cost (e.g. a library scan fee they already paid)."""
+                           category: str = "MANUAL", effect_key: str = "") -> models.CostEntry:
+        """Operator-entered cost (e.g. a library scan fee they already paid).
+
+        When ``effect_key`` is supplied, a repeated call for the same effect returns the row
+        already written instead of double-booking the spend.
+        """
         if float(amount_inr or 0.0) > 0 and not approved_by:
             raise PermissionError("manual costs must name the approving researcher")
+        notes = ""
+        if effect_key:
+            marker = f"effect_key:{effect_key[:120]}"
+            existing = self.session.scalar(select(models.CostEntry).where(
+                models.CostEntry.project_id == self.project_id,
+                models.CostEntry.notes == marker,
+            ).order_by(models.CostEntry.id.asc()))
+            if existing is not None:
+                return existing
+            notes = marker
         return self._entry(
             "SPEND", float(amount_inr or 0.0), provider=provider, purpose=purpose,
             cost_class=cost_class, approved_by=approved_by, receipt=receipt, item=item,
-            category=category,
+            category=category, notes=notes,
         )
 
     def _settle_estimates(self, provider: str, actual: float) -> None:
@@ -319,15 +488,25 @@ class CostController:
                 models.CostEntry.settled.is_(False),
             )
         ).all()
+        currency = self.project().currency
         for est in open_estimates:
+            estimate = float(est.amount_inr or 0.0)
             est.settled = True
-            est.notes = (est.notes + " | settled").strip()
+            est.notes = (
+                est.notes
+                + f" | settled: estimate {estimate:.4f} {currency} -> actual "
+                f"{actual:.4f} {currency} (variance {actual - estimate:+.4f})"
+            ).strip()
 
     def _entry(self, direction: str, amount: float, **kw) -> models.CostEntry:
         # Callers say ``receipt``; the column is ``receipt_or_reference`` because a manual
         # entry usually carries a receipt number and an API entry only a reference.
         if "receipt" in kw:
             kw["receipt_or_reference"] = kw.pop("receipt")
+        approval_id = kw.get("approval_id")
+        kw.setdefault("settled", direction != "ESTIMATE")
+        if approval_id and "approval_state" not in kw:
+            kw["approval_state"] = ApprovalState.APPROVED
         entry = models.CostEntry(
             project_id=self.project_id,
             entry_code=f"COST-{uuid.uuid4().hex[:10].upper()}",
@@ -378,12 +557,14 @@ class CostController:
         return approval
 
     def _find_covering_approval(self, provider: str, amount: float, *,
-                                scope: dict | None = None) -> models.ApprovalRecord | None:
+                                scope: dict | None = None,
+                                claim: bool = True) -> models.ApprovalRecord | None:
         """Claim one unconsumed approval that covers this provider, amount and scope.
 
         The claim is a conditional UPDATE (``consumed_at IS NULL``), so two calls racing for the
         same approval cannot both succeed: SQLite serialises the writers and only the first sees
         ``rowcount == 1``. An approval is a single authorisation, not a reusable ceiling.
+        ``claim=False`` answers the same coverage question for a dry run without consuming it.
         """
         stmt = select(models.ApprovalRecord).where(
             models.ApprovalRecord.project_id == self.project_id,
@@ -400,6 +581,8 @@ class CostController:
                 continue
             if (approval.estimated_cost_inr or 0.0) < amount:
                 continue
+            if not claim:
+                return approval
             claimed = self.session.execute(
                 update(models.ApprovalRecord)
                 .where(
@@ -479,6 +662,10 @@ class CostController:
                 "cost_class": str(r.cost_class),
                 "amount_inr": round(r.amount_inr, 4),
                 "approved_by": r.approved_by,
+                "approval_id": r.approval_id,
+                "approval_state": str(r.approval_state),
+                "settled": bool(r.settled),
+                "run_queue_id": r.run_queue_id,
                 "receipt_or_reference": r.receipt_or_reference,
                 "notes": r.notes,
             }

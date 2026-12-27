@@ -8,9 +8,11 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { api, getActor } from "@/api/client";
+import { actorKindLabel, api, getActor } from "@/api/client";
+import type { ApprovalPacketView } from "@/api/types";
 import { ActionButton } from "@/components/Action";
-import { Button, EmptyState, Panel, Pill, StatePill, formatMoney, formatTime } from "@/components/ui";
+import { Button, EmptyState, KeyValue, Panel, Pill, StatePill, formatMoney, formatTime } from "@/components/ui";
+import { useApi } from "@/hooks/useApi";
 
 /**
  * A full gate row, or the lighter summary the project overview answers with. Declared structurally so
@@ -33,6 +35,10 @@ export interface GateLike {
   effect_of_approving?: string;
   does_not_do?: string;
   payload?: Record<string, unknown>;
+  state_version?: string;
+  subject_version?: string;
+  scope?: Record<string, unknown>;
+  consumed_at?: string;
 }
 
 function payloadText(gate: GateLike, key: string): string {
@@ -42,9 +48,28 @@ function payloadText(gate: GateLike, key: string): string {
 
 function GateCard({ gate, onDecided }: { gate: GateLike; onDecided: () => void }) {
   const [open, setOpen] = useState(false);
+  const [showPacket, setShowPacket] = useState(false);
   const [note, setNote] = useState("");
   const actor = getActor();
   const pending = String(gate.state).toUpperCase() === "PENDING";
+  const decidedBy = String(
+    gate.decided_by_user_id ?? payloadText(gate, "decided_by_name") ?? "",
+  );
+  const decisionBody = (decision: "APPROVED" | "REJECTED") => ({
+    decision,
+    actor: actor.name,
+    note,
+    expected_state: gate.state,
+    ...(gate.subject_version ? { expected_subject_version: gate.subject_version } : {}),
+    ...(gate.scope && Object.keys(gate.scope).length ? { expected_scope: gate.scope } : {}),
+  });
+  const packet = useApi<ApprovalPacketView | null>(
+    () => (showPacket ? api.intelligence.approvalPacket(gate.id) : Promise.resolve(null)),
+    [showPacket, gate.id],
+  );
+  const packetBody = packet.data?.packet;
+  const gateInfo = (packetBody?.gate ?? {}) as Record<string, unknown>;
+  const evidence = (packetBody?.evidence ?? {}) as Record<string, unknown>;
 
   return (
     <li className="surface p-3">
@@ -64,6 +89,9 @@ function GateCard({ gate, onDecided }: { gate: GateLike; onDecided: () => void }
         <span>· opened {formatTime(gate.created_at)}</span>
         {gate.subject_type && <span>· subject {gate.subject_type} {gate.subject_id}</span>}
         {gate.decided_by_user_id != null && <span>· decided at {formatTime(gate.decided_at)}</span>}
+        {!pending && decidedBy && (
+          <span>· signed by <code>{decidedBy}</code></span>
+        )}
       </div>
 
       {gate.effect_of_approving && (
@@ -92,6 +120,47 @@ function GateCard({ gate, onDecided }: { gate: GateLike; onDecided: () => void }
         </p>
       )}
 
+      <div className="mt-2">
+        <Button onClick={() => setShowPacket((v) => !v)} title="unified provisional evidence packet for this gate">
+          {showPacket ? "hide evidence packet" : "view evidence packet"}
+        </Button>
+        {showPacket && (
+          <div className="mt-2 rounded-sm border border-rule p-2">
+            {packet.loading && !packet.data && (
+              <p className="text-[12px] text-ink-faint">reading the packet…</p>
+            )}
+            {packet.error && (
+              <p className="text-[12px] text-oxblood">could not read the packet: {packet.error.message}</p>
+            )}
+            {packetBody && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Pill tone="neutral">{String(packetBody.packet_version ?? "packet")}</Pill>
+                  <Pill tone="info">provisional: {String(packetBody.provisional ?? true)}</Pill>
+                  <Pill tone={packetBody.is_approval ? "bad" : "ok"}>
+                    is an approval: {String(packetBody.is_approval ?? false)}
+                  </Pill>
+                </div>
+                <div className="mt-2">
+                  <KeyValue
+                    entries={[
+                      ["decidable by", String(gateInfo.decidable_by ?? "named human only")],
+                      ["ledger hash", String(evidence.ledger_hash ?? "—")],
+                      ["claims", `${String(evidence.claims ?? 0)} (${String(evidence.claims_verified ?? 0)} verified, ${String(evidence.claims_missing_evidence ?? 0)} missing evidence)`],
+                      ["authorities", `${String(evidence.authorities ?? 0)} (${String(evidence.unconfirmed_authorities ?? 0)} unconfirmed)`],
+                      ["unknowns", String(packetBody.unknowns ?? "—")],
+                    ]}
+                  />
+                </div>
+                <p className="mt-1 text-[11.5px] text-ink-faint">
+                  {String(packetBody.note ?? "the packet is evidence for a decision, never the decision itself")}
+                </p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       {pending ? (
         <>
           <div className="mt-2 flex gap-2">
@@ -100,7 +169,7 @@ function GateCard({ gate, onDecided }: { gate: GateLike; onDecided: () => void }
             </Button>
             <span className="self-center text-[11.5px] text-ink-faint">
               {actor.name
-                ? `signed as ${actor.name} (${actor.kind})`
+                ? `signed as ${actor.name} (${actorKindLabel(actor.kind)})`
                 : "set an operator name in the header first"}
             </span>
           </div>
@@ -119,14 +188,14 @@ function GateCard({ gate, onDecided }: { gate: GateLike; onDecided: () => void }
                   humanOnly
                   label="approve"
                   onDone={onDecided}
-                  run={() => api.approvals.decide(gate.id, { decision: "APPROVED", actor: actor.name, note })}
+                  run={() => api.approvals.decide(gate.id, decisionBody("APPROVED"))}
                 />
                 <ActionButton
                   tone="danger"
                   humanOnly
                   label="reject"
                   onDone={onDecided}
-                  run={() => api.approvals.decide(gate.id, { decision: "REJECTED", actor: actor.name, note })}
+                  run={() => api.approvals.decide(gate.id, decisionBody("REJECTED"))}
                 />
               </div>
             </div>

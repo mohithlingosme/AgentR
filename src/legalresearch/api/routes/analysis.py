@@ -91,7 +91,7 @@ def _review_row(r: models.ResearchReview) -> dict:
         "unsupported_propositions": list(r.unsupported_propositions or []),
         "major_revisions": list(r.major_revisions or []),
         "minor_revisions": list(r.minor_revisions or []),
-        "backend": r.llm_backend,
+        "backend": r.model_used,
         "created_at": "" if r.created_at is None else r.created_at.isoformat(),
         "is_sample_data": bool(r.is_sample_data),
     }
@@ -264,8 +264,13 @@ def run_one_agent(
         return deps.refuse(404, "unknown_agent", f"no agent named {name!r}",
                            known=list(agents.ORDER))
     actor, actor_kind = deps.actor_identity(body.actor, request)
-    output = agents.run_agent(name, session, project.id, dict(body.payload or {}),
-                              settings=settings, attended=True)
+    try:
+        output = agents.run_agent(name, session, project.id, dict(body.payload or {}),
+                                  settings=settings, attended=True)
+    except agents.AgentScopeViolation as denied:
+        return deps.refuse(403, "agent_scope_denied", str(denied),
+                           request=request, agent=denied.agent, table=denied.table,
+                           operation=denied.operation)
     project_service.audit(session, project.id, "api.agent_ran", "agent", name,
                           after={"status": output.status,
                                  "backend": output.model.get("backend", "none"),

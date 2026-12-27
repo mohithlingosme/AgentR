@@ -285,6 +285,45 @@ def test_seeded_data_is_labelled_as_sample(seeded):
     assert "sample" in text.lower(), "sample rows are surfaced without saying they are sample data"
 
 
+def _drive_originality(project_id: int) -> None:
+    """Run the real assessment, persist it, then render the view that has to report it."""
+    import streamlit as st
+
+    from legalresearch.originality import engine as orig_engine
+    from legalresearch.services import projects as project_svc
+    from legalresearch.ui import common, tab_originality
+
+    session = common.open_session()
+    try:
+        project = project_svc.get_project(session, project_id)
+        orig_engine.assess(session, project_id, persist=True)
+        ok, err = common.commit(session)
+        assert ok, err
+        st.title("drive originality")
+        tab_originality.render_originality(session, project)
+    finally:
+        common.release_session(session)
+
+
+def test_originality_view_shows_the_gap_outcome_beside_the_finding(seeded):
+    """LRAI-PRD-007 TASK-04, display half.
+
+    Corpus proximity and a surviving gap claim are two different judgements, so the tab has to show
+    two words. A reader who only sees "Strongly Differentiated" would take it for the gap being
+    supported, which is the confusion the whole classification exists to prevent.
+    """
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_function(_drive_originality, args=(seeded["project_id"],), default_timeout=180)
+    at.run()
+    _assert_rendered(at, minimum_elements=10)
+    text = " ".join(str(getattr(e, "value", ""))
+                    for e in list(at.main.markdown) + list(at.main.caption) + list(at.main.success))
+    assert "Gap outcome:" in text, "the tab reports only the overlap grade"
+    assert "Provisional until" in text, (
+        "the outcome is shown without saying a named human still has to settle it (TASK-05)")
+
+
 def test_redaction_masks_credential_shaped_keys():
     common = importlib.import_module("legalresearch.ui.common")
     payload = {"OPENAI_API_KEY": "sk-secret", "model": "gpt", "nested": [{"token": "t"}, {"author": "a"}]}

@@ -37,6 +37,7 @@ from legalresearch import cancellation, config
 from legalresearch.db import models
 from legalresearch.db.base import get_engine, get_session_factory
 from legalresearch.domain.timeutils import utc_now
+from legalresearch.failures import classify_failure
 from legalresearch.orchestration import directed
 from legalresearch.services import projects as project_service
 from legalresearch.services import queue as queue_service
@@ -314,7 +315,7 @@ def _finish(session: Session, run: models.FlowRun, status: str, reason: str) -> 
     session.commit()
 
 
-def _cancellation_watch(run_id: int):
+def _cancellation_watch(run_id: int, *, lease_alive=None):
     """A cheap predicate the gateways ask between calls; reads the flag at most twice a second.
 
     It probes with its own short-lived session: the running handler's session may hold
@@ -328,6 +329,9 @@ def _cancellation_watch(run_id: int):
         if now - state["checked"] < 0.5:
             return state["reason"]
         state["checked"] = now
+        if lease_alive is not None and not lease_alive():
+            state["reason"] = "this worker lost its queue lease"
+            return state["reason"]
         try:
             with get_session_factory()() as probe:
                 flagged = probe.scalar(select(models.FlowRun.cancel_requested).where(
@@ -341,8 +345,10 @@ def _cancellation_watch(run_id: int):
     return watch
 
 
-def _execute_flow_chunk(session: Session, payload: dict) -> tuple[str, str]:
+def _execute_flow_chunk(session: Session, payload: dict, *, lease_alive=None) -> tuple[str, str]:
     """Advance one chunk. Returns ``("done"|"park", outcome)`` for the queue transition."""
+    if lease_alive is not None and not lease_alive():
+        return "done", "lease_lost"
     run = session.get(models.FlowRun, int(payload.get("run_id") or 0))
     if run is None:
         return "done", "run_gone"
@@ -368,7 +374,7 @@ def _execute_flow_chunk(session: Session, payload: dict) -> tuple[str, str]:
     run.heartbeat_at = utc_now()
     session.commit()
 
-    token = cancellation.install(_cancellation_watch(run.id))
+    token = cancellation.install(_cancellation_watch(run.id, lease_alive=lease_alive))
     try:
         outcome = directed.advance(
             session, project, settings,
@@ -377,6 +383,9 @@ def _execute_flow_chunk(session: Session, payload: dict) -> tuple[str, str]:
         )
     finally:
         cancellation.remove(token)
+    if lease_alive is not None and not lease_alive():
+        session.rollback()
+        return "done", "lease_lost"
     flow = outcome.get("flow") or {}
     progress = flow.get("progress") or {}
     next_action = flow.get("next_action") or {}
@@ -462,13 +471,19 @@ def _execute_pipeline_item(session: Session, project_id: int, step_code: str,
 # ------------------------------------------------------------------ worker
 
 
-def _record_flow_error(engine, payload: dict, error: str, *, exhausted: bool) -> None:
+def _record_flow_error(engine, payload: dict, error: str, *, exhausted: bool,
+                       failure_class: str = "", retryable: bool = True) -> None:
     session = get_session_factory()()
     try:
         run = session.get(models.FlowRun, int(payload.get("run_id") or 0))
         if run is None or str(run.status) in (COMPLETED, CANCELLED):
             return
         run.last_error = error[:4000]
+        detail = dict(run.detail or {})
+        detail["last_error_class"] = failure_class
+        detail["last_error_retryable"] = bool(retryable)
+        detail["last_error_at"] = utc_now().isoformat()
+        run.detail = detail
         if exhausted:
             _finish(session, run, FAILED, "stopped after repeated step failures")
         else:
@@ -481,32 +496,53 @@ def _execute_item(engine, item: dict) -> str:
     """Execute one claimed row and settle it in the queue. Never raises to the loop."""
     queue_id = int(item["id"])
     owner = str(item.get("owner") or "")
+    fencing_token = int(item.get("fencing_token") or 0)
     payload = dict(item.get("payload_json") or {})
     outcome = "error"
+    keeper = queue_service.LeaseKeeper(
+        engine, queue_id, owner, fencing_token).start()
+
+    def lease_alive() -> bool:
+        return (not keeper.lost.is_set()
+                and queue_service.holds_lease(engine, queue_id, owner, fencing_token))
+
     session = get_session_factory()()
     try:
         if payload.get("kind") == "flow":
-            _action, outcome = _execute_flow_chunk(session, payload)
+            _action, outcome = _execute_flow_chunk(session, payload, lease_alive=lease_alive)
         else:
             _action, outcome = _execute_pipeline_item(
                 session, int(item["project_id"]), str(item.get("step_code") or ""), payload)
-        if _action == "park":
-            queue_service.park(engine, queue_id, owner, reason=outcome)
+        if not lease_alive():
+            log.warning("queue item %s lost its lease before settlement", queue_id)
+        elif _action == "park":
+            queue_service.park(engine, queue_id, owner, reason=outcome,
+                               fencing_token=fencing_token)
         else:
-            queue_service.complete(engine, queue_id, owner, outcome=outcome)
+            queue_service.complete(engine, queue_id, owner, outcome=outcome,
+                                   fencing_token=fencing_token)
     except Exception as exc:
         session.rollback()
         log.exception("queue item %s failed", queue_id)
         error = f"{type(exc).__name__}: {exc}"
-        exhausted = int(item.get("attempt") or 0) >= int(item.get("max_attempts") or 3)
-        if payload.get("kind") == "flow":
+        failure = classify_failure(exc)
+        failure_class = str(failure["category"])
+        retryable = bool(failure["retryable"])
+        attempts = int(item.get("attempt") or 0)
+        max_attempts = int(item.get("max_attempts") or 3)
+        exhausted = (not retryable) or attempts >= max_attempts
+        if lease_alive() and payload.get("kind") == "flow":
             try:
-                _record_flow_error(engine, payload, error, exhausted=exhausted)
+                _record_flow_error(engine, payload, error, exhausted=exhausted,
+                                   failure_class=failure_class, retryable=retryable)
             except Exception:  # pragma: no cover - best effort; the queue row is what matters
                 log.exception("could not record flow error for item %s", queue_id)
-        queue_service.fail(engine, queue_id, owner, error=error, retryable=not exhausted)
+        if lease_alive():
+            queue_service.fail(engine, queue_id, owner, error=error, retryable=retryable,
+                               failure_class=failure_class, fencing_token=fencing_token)
         outcome = "failed"
     finally:
+        keeper.stop()
         session.close()
     return outcome
 
@@ -524,6 +560,8 @@ def run_worker_loop(*, stop_event: threading.Event | None = None, poll_seconds: 
             queue_service.reclaim_expired(engine)
         except Exception:  # pragma: no cover - a transient lock must not stop the worker
             log.warning("queue reclaim failed", exc_info=True)
+        if stop_event is not None and stop_event.is_set():
+            return executed
         item = queue_service.claim(engine, owner)
         if item is None:
             if once:

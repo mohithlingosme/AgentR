@@ -32,7 +32,10 @@ def render_originality(session, project) -> None:
     st.markdown("#### Assessment controls")
     st.caption("`originality.engine.assess` compares the project against what the library holds. It can only "
                "produce a calibrated finding; the enum deliberately contains no 'guaranteed original' value, and "
-               "the conclusion needs a named human at the ORIGINALITY_CONCLUSION gate.")
+               "the conclusion needs a named human at the ORIGINALITY_CONCLUSION gate. The gap outcome is a "
+               "separate word on purpose: `SUPPORTED` needs documented search coverage, closest work on record, "
+               "citation expansion, contrary literature and stated limitations, and an unanswered search can never "
+               "produce it — a missing result is not a research gap.")
     c1, c2 = st.columns(2)
     top_n = c1.number_input("Closest studies to list", min_value=3, max_value=40, value=12, step=1, key="orig_topn")
     persist = c2.checkbox("Write the result as a new report version", value=True, key="orig_persist")
@@ -47,7 +50,8 @@ def render_originality(session, project) -> None:
             if not ok:
                 st.error(f"Assessment computed but not saved: {cerr}")
             else:
-                st.success(f"Finding: {result.get('finding')} (confidence {result.get('confidence')}).")
+                st.success(f"Finding: {result.get('finding')} (confidence {result.get('confidence')}); "
+                           f"gap outcome: {result.get('novelty_class')}.")
                 st.rerun()
 
     _overlap(session, project, orig)
@@ -83,6 +87,7 @@ def _report_card(session, project, rep, orig) -> None:
         common.show_table([{"dimension": k, "overlap": common.cell(v)} for k, v in dims.items()],
                           ["dimension", "overlap"])
         st.caption("These are lexical overlap degrees against the records on file, not a judgement of scholarly merit.")
+    _novelty_block(rep, orig)
     for key, label in (("closest_studies", "Closest studies"), ("similar_arguments", "Similar arguments"),
                        ("underexamined_authorities", "Authorities the literature barely touches"),
                        ("disputed_questions", "Disputed questions"), ("potential_contribution", "Possible contribution"),
@@ -109,6 +114,39 @@ def _report_card(session, project, rep, orig) -> None:
                            key=f"dl_orig_{rep.id}")
     except Exception as exc:  # noqa: BLE001
         st.error(f"report_markdown failed: {common.exception_text(exc)}")
+
+
+def _novelty_block(rep, orig) -> None:
+    """The gap claim beside the proximity grade (LRAI-PRD-007 TASK-04).
+
+    Two different questions, so two different words: ``finding`` grades how close the corpus looks,
+    ``novelty_class`` grades whether the researcher's claimed gap survives it. The legs table is the
+    evidence for the second word, which is why it is shown rather than only downloadable.
+    """
+    outcome = str(getattr(rep, "novelty_class", "") or "")
+    if not outcome:
+        return
+    basis = dict(getattr(rep, "novelty_basis", None) or {})
+    st.markdown(f"**Gap outcome:** `{outcome}`")
+    if not basis:
+        st.caption("`UNCERTAIN` here is the column default, not a derivation: this report was written before "
+                   "the gap-outcome vocabulary arrived with schema step 16, so no legs were recorded for it. "
+                   "Re-assess to get a graded claim.")
+        return
+    if basis.get("reason"):
+        st.caption(basis["reason"])
+    legs = basis.get("legs") or {}
+    if legs:
+        common.show_table(
+            [{"what a gap needs": label.replace("_", " "),
+              "on record": "yes" if legs.get(label) else "no"} for label in orig.GAP_LEGS],
+            ["what a gap needs", "on record"],
+        )
+    missing = basis.get("missing_legs") or []
+    if missing:
+        st.caption("Missing: " + ", ".join(m.replace("_", " ") for m in missing) + ".")
+    if basis.get("provisional_until"):
+        st.caption(f"Provisional until {basis['provisional_until']}")
 
 
 def _overlap(session, project, orig) -> None:

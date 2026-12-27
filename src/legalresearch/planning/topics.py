@@ -29,15 +29,16 @@ from legalresearch.services import projects as project_service
 MIN_CANDIDATES = 10
 
 TOPIC_RUBRIC = {
-    "significance": 0.30,
-    "feasibility": 0.25,
-    "originality_room": 0.25,
-    "data_access": 0.20,
+    "significance": 0.25,
+    "feasibility": 0.20,
+    "originality_room": 0.20,
+    "data_access": 0.15,
+    "profile_fit": 0.20,
 }
 
 RUBRIC_NOTE = (
-    "weights: significance 0.30, feasibility 0.25, originality room 0.25, data access 0.20; "
-    "every subscore lists the record counts behind it"
+    "weights: significance 0.25, feasibility 0.20, originality room 0.20, data access 0.15, "
+    "profile fit 0.20; every subscore lists the record counts and profile inputs behind it"
 )
 
 #: Framings applied when the recorded signals alone do not fill the candidate list. ``{subject}``
@@ -159,12 +160,30 @@ def collect_signals(session: Session, project_id: int) -> dict:
         "existing_question_texts": sorted({q.question.strip().lower() for q in questions}),
         "unreliable_providers": [{"provider": p, "count": int(n)} for p, n in failures],
         # The researcher's own statement of interests, kept separate from project rows so a
-        # candidate built from it can say so. Empty until a profile is saved.
+        # candidate built from it can say so. Empty until a profile is saved; research areas
+        # ship with defaults and are weighted starting priorities, not restrictions.
         "profile_interests": list(profile.get("interests") or [])[:12],
         "profile_subjects": list(profile.get("legal_subjects") or [])[:12],
         "profile_disciplines": list(profile.get("disciplines") or [])[:8],
         "profile_jurisdictions": list(profile.get("jurisdictions") or [])[:8],
         "profile_methodologies": list(profile.get("methodologies") or [])[:8],
+        "profile_areas": list(profile.get("research_areas") or [])[:12],
+        "profile_avoid_areas": list(profile.get("avoid_areas") or [])[:20],
+        "profile_weekly_hours": float(profile.get("weekly_hours") or 0.0),
+        "profile_budget_inr": float(profile.get("budget_inr") or 0.0),
+        "profile_technology_interests": list(profile.get("technology_interests") or [])[:12],
+        "profile_financial_interests": list(profile.get("financial_interests") or [])[:12],
+        # The §5.1 split, carried as stated. A primary jurisdiction and a comparator jurisdiction
+        # are different claims about a project, and the language, skill and constraint lists bound
+        # what a plan may propose; none of them score a candidate.
+        "profile_primary_jurisdictions": list(profile.get("primary_jurisdictions") or [])[:8],
+        "profile_comparator_jurisdictions": list(profile.get("comparator_jurisdictions") or [])[:8],
+        "profile_languages": list(profile.get("languages") or [])[:8],
+        "profile_skills": list(profile.get("skills") or [])[:8],
+        "profile_hardware_constraints": list(profile.get("hardware_constraints") or [])[:6],
+        "profile_database_access": list(profile.get("database_access") or [])[:10],
+        "profile_model_constraints": list(profile.get("model_constraints") or [])[:6],
+        "profile_objectives": dict(profile.get("objectives") or {}),
     }
 
 
@@ -181,8 +200,77 @@ def _theme_size(session: Session, project_id: int, theme: models.LiteratureTheme
 # --------------------------------------------------------------------- scoring
 
 
+def _phrase_in(haystack: str, phrase: str) -> bool:
+    needle = _clean(phrase, 120).lower()
+    if not needle:
+        return False
+    return re.search(r"(?<![a-z0-9])" + re.escape(needle) + r"(?![a-z0-9])", haystack) is not None
+
+
+def _profile_fit(cand: dict, signals: dict) -> dict:
+    """How a candidate sits against the saved profile's weighted areas, honestly derived.
+
+    An avoided area scores 0.0 but does not remove the candidate; a configured area's weight
+    scales the subscore (weight 10 = 5.0 for a particular-interest match, 4.0 for an area-name
+    match); an unmatched candidate keeps a low floor so project-recorded topics remain visible.
+    """
+    haystack = " ".join([
+        str(cand.get("working_title") or ""),
+        str(cand.get("problem_statement") or ""),
+        " ".join(str(b) for b in (cand.get("basis") or [])),
+    ]).lower()
+    avoid_hits = [str(t) for t in (signals.get("profile_avoid_areas") or [])
+                  if _phrase_in(haystack, t)]
+    if avoid_hits:
+        return {"value": 0.0, "inputs": (
+            f"matches an area the saved profile asks to deprioritise: {avoid_hits[0]!r}; "
+            "ranking is lowered, the candidate is not excluded")}
+    areas = sorted(
+        (a for a in (signals.get("profile_areas") or []) if isinstance(a, dict)),
+        key=lambda a: (-float(a.get("weight") or 0.0), str(a.get("name") or "").lower()))
+    if areas:
+        best: tuple[float, dict, str, bool] | None = None
+        for area in areas:
+            name = str(area.get("name") or "").strip()
+            try:
+                weight = max(0.0, min(10.0, float(area.get("weight") or 0.0)))
+            except (TypeError, ValueError):
+                weight = 0.0
+            subs = [str(s) for s in (area.get("sub_interests") or []) if str(s).strip()]
+            sub_hits = [s for s in subs if _phrase_in(haystack, s)]
+            name_hit = bool(name) and _phrase_in(haystack, name)
+            if not sub_hits and not name_hit:
+                continue
+            factor = 1.0 if sub_hits else 0.8
+            value = round(min(5.0, (weight / 10.0) * 5.0 * factor), 2)
+            term = sub_hits[0] if sub_hits else name
+            if best is None or value > best[0]:
+                best = (value, area, term, bool(sub_hits))
+        if best is not None:
+            value, area, term, specific = best
+            name = str(area.get("name") or area.get("key") or "research area")
+            weight = float(area.get("weight") or 0.0)
+            return {"value": value, "inputs": (
+                f"matches saved profile area {name!r} (weight {weight:g}/10) on "
+                f"{'particular interest' if specific else 'area name'} {term!r}; "
+                f"{len(areas)} configured area(s)")}
+        return {"value": 1.0, "inputs": (
+            f"no configured research area matched this candidate; {len(areas)} area(s) are "
+            "configured in the saved profile, so a matching topic ranks above it")}
+    legacy = ([str(s) for s in (signals.get("profile_subjects") or [])]
+              + [str(s) for s in (signals.get("profile_interests") or [])])
+    hits = [s for s in legacy if _phrase_in(haystack, s)]
+    if hits:
+        return {"value": 3.0, "inputs": (
+            f"matches saved profile subject or interest {hits[0]!r}; no weighted research "
+            "areas are configured")}
+    return {"value": 2.5, "inputs": (
+        "no research areas or profile interests are configured; this subscore is neutral "
+        "(2.5/5)")}
+
+
 def score_candidate(cand: dict, signals: dict) -> dict:
-    """Four subscores, each stating the inputs that produced it, so the ranking is arguable."""
+    """Five subscores, each stating the inputs that produced it, so the ranking is arguable."""
     n_sources = signals["source_count"]
     significance = min(3.0, n_sources / 12.0) + min(1.0, signals["authority_count"] / 6.0)
     if signals["case_count"]:
@@ -205,6 +293,7 @@ def score_candidate(cand: dict, signals: dict) -> dict:
     gap_conf = max([g["confidence"] for g in signals["recorded_gaps"]] or [0.0])
     overlap_risk = min(1.0, n_sources / 60.0)
     originality_room = round(max(0.0, min(5.0, gap_conf * 5.0 + (1.0 - overlap_risk) * 2.5)), 2)
+    profile_fit = _profile_fit(cand, signals)
 
     return {
         "significance": {"value": significance, "inputs": (
@@ -219,6 +308,7 @@ def score_candidate(cand: dict, signals: dict) -> dict:
         "originality_room": {"value": originality_room, "inputs": (
             f"best recorded gap confidence {gap_conf:.2f}, dense-cluster risk {overlap_risk:.2f} "
             f"({n_sources} records in the collected corpus)")},
+        "profile_fit": profile_fit,
     }
 
 
@@ -228,7 +318,7 @@ def composite_of(scores: dict) -> float:
 
 
 def _key(title: str) -> str:
-    return hashlib.sha1((title or "").strip().lower()[:180].encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1((title or "").strip().lower()[:180].encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
 def _clean(text: str, limit: int = 220) -> str:
@@ -240,7 +330,8 @@ def _clean(text: str, limit: int = 220) -> str:
 
 
 def _candidate(subject: str, framing: tuple[str, str, str], *, origin: str, basis: list[str],
-               signals: dict, comparator: str = "") -> dict:
+               signals: dict, comparator: str = "",
+               limitations: list[str] | None = None) -> dict:
     friction_type, template, why = framing
     # A citation or stored title can contain braces, which str.format would read as a placeholder.
     subject = subject.replace("{", "").replace("}", "")
@@ -260,7 +351,7 @@ def _candidate(subject: str, framing: tuple[str, str, str], *, origin: str, basi
         ],
         "interdisciplinary_links": _links(signals),
         "basis": [b for b in basis if b][:12],
-        "limitations": [
+        "limitations": list(limitations) if limitations else [
             "framing derived from project records; not a finding about the literature",
         ],
     }
@@ -328,6 +419,22 @@ def seed_candidates(signals: dict, extra: list[dict] | None = None) -> list[dict
     # The saved profile is a researcher-supplied statement, so a framing built on it is labelled
     # as such rather than presented as a literature gap. Each interest gets a different framing,
     # which is the cheapest honest way to keep candidates from being the same question retitled.
+    profile_note = ["framing derived from the saved researcher profile; "
+                    "not a finding about the literature"]
+    area_candidates = sorted(
+        (a for a in signals.get("profile_areas", []) if isinstance(a, dict)),
+        key=lambda a: (-float(a.get("weight") or 0.0), str(a.get("name") or "").lower()))
+    for i, area in enumerate(area_candidates[:4]):
+        subs = [s for s in (area.get("sub_interests") or []) if str(s).strip()]
+        subject = _clean(subs[0] if subs else area.get("name", ""), 100)
+        if not subject:
+            continue
+        weight = float(area.get("weight") or 0.0)
+        push(_candidate(subject, FRAMINGS[(i + 1) % len(FRAMINGS)],
+                        origin="researcher_profile",
+                        basis=[f"profile:area:{area.get('key') or 'area'}:{subject[:50]}",
+                               f"weight:{weight:g}"],
+                        signals=signals, limitations=profile_note))
     profile_subjects = ([_clean(s, 100) for s in signals.get("profile_subjects", [])]
                         + [_clean(i, 100) for i in signals.get("profile_interests", [])])
     for i, subject in enumerate(profile_subjects[:4]):
@@ -335,7 +442,8 @@ def seed_candidates(signals: dict, extra: list[dict] | None = None) -> list[dict
             continue
         push(_candidate(subject, FRAMINGS[(i + 1) % len(FRAMINGS)],
                         origin="researcher_profile",
-                        basis=[f"profile:interest:{subject[:60]}"], signals=signals))
+                        basis=[f"profile:interest:{subject[:60]}"], signals=signals,
+                        limitations=profile_note))
     if not out:
         push(_candidate(_clean(signals["title"], 140), FRAMINGS[5], origin="project_statement",
                        basis=["project.title"], signals=signals))

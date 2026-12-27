@@ -7,9 +7,11 @@ the product uses then reclaims and executes the row exactly once.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -33,6 +35,14 @@ row = queue.claim(engine, "killed-child", lease_seconds=60)
 print("claimed:%d" % int(row["id"]) if row else "none", flush=True)
 time.sleep(120)
 """
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _child_env() -> dict:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    return env
 
 
 @pytest.fixture
@@ -58,9 +68,14 @@ def db(tmp_path):
 
 def test_a_killed_worker_loses_its_lease_and_the_row_runs_once(db):
     path, queue_id = db
+    # `pyproject.toml` hands the *pytest* process its import path through `pythonpath = ["src"]`, and a
+    # subprocess inherits neither that ini option nor a parent's `sys.path` edits. Same helper shape as
+    # `tests/test_run_queue.py::_child_env`, so this test measures the queue's lease rather than whether
+    # the project happens to be installed into the interpreter running the suite.
     child = subprocess.Popen(
         [sys.executable, "-c", CHILD, str(path)],
-        cwd=str(path.parent), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        cwd=str(path.parent), env=_child_env(), stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True)
     try:
         line = child.stdout.readline().strip()
         assert line == f"claimed:{queue_id}", (line, child.stderr.read())

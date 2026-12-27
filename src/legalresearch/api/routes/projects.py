@@ -2,7 +2,8 @@
 
 Money and deletion rules live here:
 
-* A new project inherits ``LRP_DEFAULT_PROJECT_BUDGET_INR`` (INR 200 by default) and a
+* A new project inherits ``LRP_DEFAULT_PROJECT_BUDGET_INR`` (₹500 in the shipped
+  ``.env.example``; ₹200 compiled fallback) and a
   **zero** paid-API budget; ``paid_api_approved`` is never switched on by an API call.
 * ``PATCH`` may lower or raise the *total* research budget only when a human actor signs
   it, and may never touch ``paid_api_budget_inr`` / ``paid_api_approved`` — those are
@@ -30,6 +31,7 @@ from legalresearch.cost.ledger import CostController
 from legalresearch.db import models
 from legalresearch.domain.enums import ApprovalGate, ApprovalState, StageId, VerificationStatus
 from legalresearch.services import projects as project_service
+from legalresearch.services import versioning
 
 router = APIRouter(tags=["projects"])
 
@@ -75,6 +77,10 @@ class StageSet(BaseModel):
 
     stage: str
     actor: str = "api-client"
+    #: Name the stage this write expects the project to be at — the version the caller read.
+    #: The same precondition as the ``If-Match`` header; whichever is supplied is honoured.
+    expected_stage: str = ""
+    reason: str = ""
 
 
 class SampleSeed(BaseModel):
@@ -120,6 +126,10 @@ def summary_row(project: models.ResearchProject) -> dict:
         "comparator_jurisdictions": list(project.comparator_jurisdictions or []),
         "status": project.status,
         "current_stage": str(project.current_stage or ""),
+        # The stage is also this row's version token: POST /projects/{ident}/stage accepts it as
+        # `expected_stage` or `If-Match`, so a client can make the write conditional on what it read.
+        "stage_version": str(project.current_stage or ""),
+        "etag": f'"{project.current_stage or ""}"',
         "thesis_state": str(project.thesis_state),
         "publication_readiness": float(project.publication_readiness or 0),
         "budget_max_inr": float(project.budget_max_inr or 0),
@@ -432,19 +442,47 @@ def patch_project(
 @router.post("/projects/{ident}/stage", summary="Move the project to a named stage")
 def set_stage(
     body: StageSet,
+    request: Request,
     project: models.ResearchProject = Depends(deps.get_project),
     session: Session = Depends(deps.db_session),
 ) -> dict:
-    """``StageId`` is validated against the 16 documented stages (400 lists them)."""
+    """``StageId`` is validated against the 16 documented stages (400 lists them).
+
+    The move is classified — stay, advance, skip_forward, revisit — and the stages a forward jump
+    passed over are named back, because sitting at stage 12 is a claim about progress and a silent
+    jump over nine stages is the one thing a workbench header must not get to assert on its own.
+    Direction is not a permission: research goes backwards and a single-step run jumps ahead.
+
+    ``expected_stage`` (or ``If-Match``) makes it a versioned write: name the stage you read and the
+    API refuses with 409 ``stale_version`` if the project has moved since — including because a
+    pipeline step parked it somewhere else mid-request.
+    """
     member = deps.coerce_or_400(body.stage, StageId, "stage")
     before = str(project.current_stage or "")
-    actor, actor_kind = deps.actor_identity(body.actor)
-    project_service.set_stage(session, project.id, member, actor=actor)
+    actor, actor_kind = deps.actor_identity(body.actor, request)
+    precondition = str(body.expected_stage or "").strip() or deps.if_match(request)
+    if precondition:
+        # Validated before the write so a typo in a version says "bad version", not "unknown field".
+        precondition = str(deps.coerce_or_400(precondition, StageId, "expected_stage"))
+    try:
+        move = project_service.set_stage(session, project.id, member, actor=actor,
+                                         expected_stage=precondition, reason=body.reason,
+                                         actor_kind=actor_kind)
+    except versioning.StalePrecondition as exc:
+        return deps.refuse(409, "stale_version", str(exc), kind="conflict", request=request,
+                           resource=exc.resource, identity=exc.identity,
+                           expected_state=exc.expected, current_state=exc.actual)
     session.flush()
+    kind = str(move.get("kind") or "")
     return {
         "status": "ok", "project_id": project.id, "code": project.code,
         "before": before, "stage": str(member), "actor": actor, "actor_kind": actor_kind,
-        "note": "moving a stage is a bookkeeping act; it does not run any step and opens no approval",
+        "move": kind, "moved": bool(kind) and kind != "stay",
+        "skipped_stages": list(move.get("skipped") or []),
+        "expected_stage": precondition, "reason": body.reason,
+        "stage_version": str(member), "etag": f'"{member}"',
+        "note": str(move.get("note") or ""),
+        "guarantee": "moving a stage is a bookkeeping act; it does not run any step and opens no approval",
     }
 
 

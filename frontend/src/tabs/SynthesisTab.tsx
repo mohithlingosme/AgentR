@@ -4,6 +4,9 @@
  * This is deliberately arithmetic. Themes come from the metadata that exists, coverage gaps name the
  * holes, and every block says it was derived by a machine and still needs a researcher's reading. A
  * narrative written here would otherwise look like a literature review the platform never performed.
+ *
+ * The claim-posture block is the counterweight to that tidiness: themes are a grouping, and a
+ * grouping verifies nothing, so the ledger's verification states are printed on the same page.
  */
 import { api, saveText } from "@/api/client";
 import type { SynthesisBody, SynthesisTheme, SynthesisView } from "@/api/types";
@@ -18,6 +21,7 @@ import {
   Metric,
   Panel,
   Pill,
+  VerificationPill,
   formatNumber,
 } from "@/components/ui";
 import { useApi } from "@/hooks/useApi";
@@ -105,6 +109,42 @@ function Coverage({ title, counts }: { title: string; counts: Record<string, num
   );
 }
 
+function ClaimPosture({ counts }: { counts: Record<string, number> }) {
+  /** The ledger's verification posture, shown next to the outline it does not imply.
+
+   * A thematic skeleton is arithmetic over metadata; a proposition being *verified* is a named
+   * person's act recorded against a claim. Printed side by side so the first cannot be mistaken
+   * for the second, and so the count of unverified claims has somewhere to be read from.
+   */
+  const entries = Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]);
+  const total = entries.reduce((n, [, c]) => n + c, 0);
+  if (!total) {
+    return (
+      <p className="mt-3 text-[12px] text-amber">
+        no claims in the evidence ledger yet — nothing on this page is a verified proposition,
+        because no proposition has been recorded to verify.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3">
+      <p className="label-caps">claims by verification state</p>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {entries.map(([status, n]) => (
+          <span key={status} className="flex items-center gap-1">
+            <VerificationPill status={status} />
+            <span className="text-[12.5px] tabular-nums text-ink-soft">{n}</span>
+          </span>
+        ))}
+      </div>
+      <p className="mt-1 text-[11.5px] text-ink-faint">
+        grouping {formatNumber(total)} claim(s) into themes verifies none of them; only a named
+        reviewer changes a verification state, in the evidence ledger.
+      </p>
+    </div>
+  );
+}
+
 export function SynthesisTab({ ident, onChanged }: TabProps) {
   const view = useApi<SynthesisView>(() => api.analysis.synthesis(ident), [ident]);
   const body: SynthesisBody | undefined = view.data?.synthesis;
@@ -153,6 +193,7 @@ export function SynthesisTab({ ident, onChanged }: TabProps) {
             />
           </div>
         )}
+        {body && <ClaimPosture counts={body.claim_verification ?? {}} />}
         <Assurance items={[view.data?.machine_derived, view.data?.note, view.data?.guarantee]} tone="warn" />
       </Panel>
 

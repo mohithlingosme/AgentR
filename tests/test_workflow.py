@@ -69,6 +69,18 @@ def _h_boom(ctx):
     raise RuntimeError(f"handler exploded on attempt {RUNS['wf_boom']}")
 
 
+@register_handler("wf_invalid")
+def _h_invalid(ctx):
+    bump("wf_invalid")
+    raise ValueError("the payload is malformed")
+
+
+@register_handler("wf_timeout")
+def _h_timeout(ctx):
+    bump("wf_timeout")
+    raise TimeoutError("the provider did not answer in time")
+
+
 @register_handler("wf_resume")
 def _h_resume(ctx):
     bump("wf_resume")
@@ -335,6 +347,80 @@ def test_a_raising_handler_is_retried_up_to_max_attempts(session):
     assert RUNS["wf_boom"] == 3
 
 
+def test_a_non_retryable_handler_failure_fails_immediately_without_retry(session):
+    pid = session._project.id
+    steps = [step("A", handler="wf_invalid", max_attempts=3)]
+    orch = Orchestrator(session, pid, steps, run_name="non-retryable-test")
+    orch.plan()
+    assert orch.execute(orch.task("A")) == TaskStatus.FAILED
+    task = orch.task("A")
+    assert task.attempts == 1, "an invalid payload must not burn the remaining attempts"
+    assert "ValueError" in task.last_error
+    assert not (task.checkpoint or {}).get("retry_at")
+    assert not (task.checkpoint or {}).get("next_retry_after_seconds")
+    assert task.checkpoint["last_failure"]["retryable"] is False
+    assert task.checkpoint["last_failure"]["class"] == "invalid_input"
+    assert task.error_log[-1]["retryable"] is False
+    assert task.error_log[-1]["failure_class"] == "invalid_input"
+    assert RUNS["wf_invalid"] == 1
+
+
+def test_a_retryable_handler_failure_records_its_class_and_backoff(session):
+    pid = session._project.id
+    steps = [step("A", handler="wf_timeout", max_attempts=3)]
+    orch = Orchestrator(session, pid, steps, run_name="retryable-test")
+    orch.plan()
+    assert orch.execute(orch.task("A")) == TaskStatus.PENDING
+    task = orch.task("A")
+    assert task.attempts == 1
+    assert task.error_log[-1]["retryable"] is True
+    assert task.error_log[-1]["failure_class"] == "transient"
+    assert task.checkpoint["last_failure"]["retryable"] is True
+    assert task.checkpoint["next_retry_after_seconds"] == 4
+    assert task.checkpoint["retry_at"] > 0
+
+
+def test_failure_classifier_separates_input_errors_from_transient_faults():
+    import sqlite3
+
+    from legalresearch.cancellation import RequestCancelled
+    from legalresearch.failures import classify_failure
+
+    for exc, category in (
+        (ValueError("bad"), "invalid_input"),
+        (PermissionError("denied"), "permission"),
+        (FileNotFoundError("gone"), "configuration"),
+        (sqlite3.IntegrityError("duplicate"), "conflict"),
+        (RequestCancelled("stopped"), "cancelled"),
+    ):
+        info = classify_failure(exc)
+        assert info["retryable"] is False, (type(exc).__name__, info)
+        assert info["category"] == category
+    for exc, category in (
+        (TimeoutError("slow"), "transient"),
+        (ConnectionError("reset"), "transient"),
+        (RuntimeError("unexpected"), "unknown"),
+    ):
+        info = classify_failure(exc)
+        assert info["retryable"] is True, (type(exc).__name__, info)
+        assert info["category"] == category
+
+
+def test_effect_key_is_stable_for_one_task_and_scoped_by_effect_name(session):
+    pid = session._project.id
+    steps = [step("A", handler="wf_ok")]
+    orch = Orchestrator(session, pid, steps, run_name="effect-key-test")
+    orch.plan()
+    task = orch.task("A")
+    from legalresearch.orchestration.engine import StepContext
+
+    ctx = StepContext(engine=orch, task=task, step=steps[0])
+    first = ctx.effect_key("export_bundle")
+    assert first == ctx.effect_key("export_bundle")
+    assert first != ctx.effect_key("run_report")
+    assert first.startswith(task.idempotency_key)
+
+
 def test_a_failed_step_waits_out_its_jittered_backoff_before_being_ready(session):
     """The recorded retry delay is enforced, not decoration: ready() must ignore it."""
     import time as _time
@@ -591,7 +677,7 @@ def test_gate_vocabulary_matches_the_documented_list(session):
         assert expected in {g.name for g in gates}
     # A gate a client cannot interpret is a gate it will misread: every one of them has to state
     # what approving it unlocks and what it deliberately does not do.
-    from legalresearch.api.routes.approvals import GATE_EFFECTS
+    from legalresearch.domain.gates import GATE_EFFECTS
 
     assert set(GATE_EFFECTS) == {g.value for g in gates}
 

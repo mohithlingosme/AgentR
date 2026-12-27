@@ -220,7 +220,7 @@ export function Dashboard() {
           </Panel>
         </div>
 
-        <Panel title="Projects" subtitle="Open a project for the seventeen workspaces."
+        <Panel title="Projects" subtitle="Open a project for the eighteen workspaces."
           actions={<span className="label-caps">{projects.data?.projects?.length ?? 0} shown</span>}>
           {projects.error && <ErrorState error={projects.error} retry={projects.reload} />}
           {projects.loading && !projects.data && <Loading />}

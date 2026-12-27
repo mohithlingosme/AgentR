@@ -1,9 +1,10 @@
 """Call-for-papers records: what an opportunity says, where it said it, and when it was checked.
 
-Two rules shape these tables. Every populated field can point back to a quoted line on the
+Three rules shape these tables. Every populated field can point back to a quoted line on the
 official page (``evidence``), and a field the page did not state is listed in ``unknown_fields``
 rather than guessed. ``legitimacy_state`` starts UNVERIFIED and is not changed by discovery: a
-call being open says nothing about whether the venue is legitimate.
+call being open says nothing about whether the venue is legitimate. A third rule covers rechecks: the
+live row may move with the page, but the version it replaced is archived rather than rewritten.
 """
 from __future__ import annotations
 
@@ -106,4 +107,37 @@ class CFPWatch(Base, TimestampMixin):
     )
 
 
-__all__ = ["CFPOpportunity", "CFPWatch"]
+class CFPCaptureSnapshot(Base, TimestampMixin):
+    """A version of a call that a later check superseded: what the page said, and the fit read from it.
+
+    ``cfp_opportunities`` is the current view; this table is the history behind it. When a recheck
+    finds the page changed, the state it replaces is archived first, so a recommendation made from
+    last month's wording can still be shown with the evidence that produced it. Rows are never
+    edited afterwards, and ``opportunity_id`` goes nullable rather than taking the record with the
+    live row when a call is removed.
+    """
+
+    __tablename__ = "cfp_capture_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    opportunity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cfp_opportunities.id", ondelete="SET NULL"))
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("research_projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    code: Mapped[str] = mapped_column(String(32), default="", nullable=False, index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    # The check that superseded this version, not the one that first wrote it.
+    actor: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), default="SYSTEM", nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime)
+    changes: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    __table_args__ = (
+        Index("ix_cfp_snapshot_project_code", "project_id", "code", "id"),
+    )
+
+
+__all__ = ["CFPCaptureSnapshot", "CFPOpportunity", "CFPWatch"]

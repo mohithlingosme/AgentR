@@ -39,7 +39,17 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from legalresearch.config import Settings  # noqa: E402
-from legalresearch.llm.gateway import LOCAL_HOSTS, LLMGateway, redact_endpoint_text  # noqa: E402
+from legalresearch.llm.gateway import (  # noqa: E402
+    MODEL_REPLY_BYTES,
+    LLMGateway,
+    redact_endpoint_text,
+)
+from legalresearch.providers.http import (  # noqa: E402
+    ResponseTooLarge,
+    UnsafeURLError,
+    safe_request,
+    validate_local_service_url,
+)
 
 OK, WARN, FAIL, INFO = "[ ok ]", "[warn]", "[FAIL]", "      "
 
@@ -124,6 +134,19 @@ def _hosts(urls: list[str]) -> list[str]:
     return seen
 
 
+def _stays_local(netloc: str) -> bool:
+    """Whether a contact target is provably on this machine, by resolution rather than by spelling.
+
+    The spy records URLs the process actually dialled, and a name can look local while answering with
+    an address somewhere else. Failing closed here means an unparseable target is reported as foreign.
+    """
+    try:
+        validate_local_service_url(f"http://{netloc}/", field="the local model runtime")
+    except UnsafeURLError:
+        return False
+    return True
+
+
 def check_configuration(rep: _Reporter, cfg: Settings, env_file: Path) -> int:
     rep.say(INFO, f"project folder : {ROOT}")
     rep.say(INFO, f"settings source: {env_file if env_file.exists() else 'no .env file — defaults'}")
@@ -146,10 +169,15 @@ def check_configuration(rep: _Reporter, cfg: Settings, env_file: Path) -> int:
         rep.say(FAIL, f"LRP_LLM_BACKEND={cfg.llm_backend!r}, not 'ollama'. This phase authorises "
                       "local inference only.")
         problems += 1
-    host = (urlparse(cfg.ollama_base_url).hostname or "").lower()
-    if host not in LOCAL_HOSTS:
-        rep.say(FAIL, f"{cfg.ollama_base_url} is not a loopback address. Point LRP_OLLAMA_BASE_URL "
-                      "at http://127.0.0.1:11434 unless you decided to send text elsewhere.")
+    try:
+        # Resolution, not spelling: `localhost` in a hosts file and `*.nip.io` both read as local and
+        # neither has to be. This is the same guard the gateway applies before it opens a socket, so
+        # the script cannot report a healthy local setup for an endpoint the app would refuse.
+        validate_local_service_url(cfg.ollama_base_url, field="the local Ollama runtime")
+    except UnsafeURLError as exc:
+        rep.say(FAIL, f"{cfg.ollama_base_url} is not a loopback endpoint ({exc}). Point "
+                      "LRP_OLLAMA_BASE_URL at http://127.0.0.1:11434 unless you decided to send "
+                      "manuscript text elsewhere.")
         problems += 1
     if cfg.offline_mode:
         rep.say(FAIL, "LRP_OFFLINE_MODE=true — the gateway refuses every prompt while it is set. "
@@ -186,19 +214,25 @@ def check_reachability(rep: _Reporter, cfg: Settings, spy: _HostSpy) -> tuple[in
     rep.say(INFO, f"how to enable  : {info['how_to_enable'].replace('<LRP_OLLAMA_MODEL>', cfg.ollama_model)}")
     rep.blank()
     try:
-        resp = requests.get(f"{cfg.ollama_base_url}/api/tags", timeout=6)
-    except requests.RequestException as exc:
+        out = safe_request("get", f"{cfg.ollama_base_url}/api/tags", timeout=6,
+                           max_bytes=MODEL_REPLY_BYTES, field="the local Ollama runtime")
+    except UnsafeURLError as exc:
+        # A refusal is not an outage. Telling someone to start `ollama serve` for an endpoint the
+        # policy blocks sends them looking at the wrong thing.
+        rep.say(FAIL, f"{cfg.ollama_base_url}/api/tags is refused by the local-runtime policy: {exc}")
+        return 2, False
+    except (requests.RequestException, ResponseTooLarge) as exc:
         rep.say(FAIL, f"Ollama is not answering on {cfg.ollama_base_url}: "
                       f"{type(exc).__name__}")
         rep.say(INFO, "install and start it, then re-run this script:")
         rep.say(INFO, "    winget install Ollama.Ollama        (or download from ollama.com)")
         rep.say(INFO, "    ollama serve")
         return 1, False
-    if resp.status_code != 200:
-        rep.say(FAIL, f"{cfg.ollama_base_url}/api/tags returned HTTP {resp.status_code}")
+    if out.status_code != 200:
+        rep.say(FAIL, f"{cfg.ollama_base_url}/api/tags returned HTTP {out.status_code}")
         return 1, False
 
-    names = [str(m.get("name") or "") for m in (resp.json().get("models") or [])]
+    names = [str(m.get("name") or "") for m in (out.json().get("models") or [])]
     rep.say(OK, f"Ollama is reachable on {_hosts(spy.urls)[0]} with {len(names)} model(s) pulled")
     if names:
         rep.say(INFO, "pulled: " + ", ".join(names[:12]) + (" …" if len(names) > 12 else ""))
@@ -370,8 +404,7 @@ def main(argv: list[str] | None = None) -> int:
         check_gate(rep, cfg, nonce)
 
         hosts = _hosts(spy.urls)
-        foreign = [h for h in hosts
-                   if (urlparse(f"http://{h}").hostname or "").lower() not in LOCAL_HOSTS]
+        foreign = [h for h in hosts if not _stays_local(h)]
         if foreign:
             rep.say(FAIL, f"non-local hosts were contacted: {', '.join(foreign)}")
             return 2

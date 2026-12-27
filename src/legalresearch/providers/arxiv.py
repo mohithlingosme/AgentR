@@ -1,4 +1,4 @@
-"""arXiv adapter — the public Atom query API, parsed with stdlib ElementTree.
+"""arXiv adapter — the public Atom query API, parsed with defusedxml ElementTree.
 
 Endpoint and parameters come from the official arXiv API documentation
 (https://info.arxiv.org/help/api/user-manual.html and
@@ -41,7 +41,8 @@ WHAT IS NOT IMPLEMENTED, AND WHY
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
+from xml.etree.ElementTree import Element, ParseError  # nosec B405 - Element/ParseError only; parsing uses defusedxml
+from defusedxml.ElementTree import fromstring
 
 from legalresearch.domain.enums import CostClass, RetrievalAccess, SourceKind, SourceType
 from legalresearch.domain.normalise import clean_ws, extract_doi, normalise_year, truncate
@@ -66,7 +67,7 @@ PEER_REVIEW_BASIS = (
 )
 
 
-def _text(node: ET.Element | None) -> str:
+def _text(node: Element | None) -> str:
     return clean_ws(node.text) if node is not None and node.text else ""
 
 
@@ -146,12 +147,12 @@ class ArxivAdapter(ProviderAdapter):
         )
 
     @staticmethod
-    def _parse(body: bytes | str) -> ET.Element:
+    def _parse(body: bytes | str) -> Element:
         text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body)
         try:
-            return ET.fromstring(text)
-        except ET.ParseError:
-            return ET.Element(f"{ATOM}feed")
+            return fromstring(text)
+        except ParseError:
+            return Element(f"{ATOM}feed")
 
     def _limitations(self) -> str:
         return ("arXiv covers physics, mathematics, computer science (cs.*), quantitative "
@@ -161,8 +162,8 @@ class ArxivAdapter(ProviderAdapter):
 
     # ------------------------------------------------------------------ mapping
 
-    def to_record(self, entry: ET.Element) -> NormalizedRecord | None:
-        if not isinstance(entry, ET.Element):
+    def to_record(self, entry: Element) -> NormalizedRecord | None:
+        if not isinstance(entry, Element):
             return None
         raw_id = _text(entry.find(f"{ATOM}id"))
         arxiv_id = self.arxiv_id_from_url(raw_id)

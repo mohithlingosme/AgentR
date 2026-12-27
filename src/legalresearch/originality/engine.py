@@ -7,19 +7,26 @@ opposite responses from a researcher.
 The engine can never emit an originality certificate: the strongest value it produces
 is STRONGLY_DIFFERENTIATED, its output always carries the search's own limitations, and
 the conclusion sits behind a human approval gate.
+
+Two numbers come out of one assessment, on purpose. `OriginalityFinding` is how close the
+collected corpus looks; `NoveltyClass` is whether the researcher's *gap claim* survives it,
+which also needs answered searches, closest-work comparison, citation expansion and contrary
+literature (LRAI-PRD-007). A library nobody searched therefore grades UNCERTAIN, not novel.
 """
 from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from legalresearch.db import models
 from legalresearch.domain.enums import (
-    ApprovalGate, ApprovalState, OriginalityFinding,
+    ApprovalGate, ApprovalState, NoveltyClass, OriginalityFinding,
 )
 from legalresearch.domain.normalise import title_similarity
 from legalresearch.domain.timeutils import utc_now
@@ -42,6 +49,22 @@ WEIGHTS = {
 }
 
 MIN_EVIDENCE_RECORDS = 12
+
+#: LRAI-PRD-007 TASK-04: a single answering provider is a narrow search, not a coverage claim.
+#: The acceptance objective wants narrow coverage surfaced rather than buried in a green finding,
+#: so a one-provider library can be *probable* at best — never `SUPPORTED`.
+MIN_ANSWERING_PROVIDERS = 2
+
+#: The five ingredients the charter names for a research gap ("documented search coverage,
+#: closest-work comparison, citation expansion, contrary literature and explicit limitations").
+#: Each one is measured from rows the platform holds, never from a checkbox in prose.
+GAP_LEGS = (
+    "documented_search_coverage",
+    "closest_work_comparison",
+    "citation_expansion",
+    "contrary_literature",
+    "explicit_limitations",
+)
 
 
 @dataclass
@@ -178,6 +201,134 @@ def _project_profile(session: Session, project: models.ResearchProject) -> dict:
     }
 
 
+def _gap_evidence(session: Session, project_id: int) -> dict:
+    """What is actually on record for the gap the researcher claims.
+
+    The charter refuses to treat an empty search as a gap, and it also refuses to treat a
+    confident sentence as one: a gap needs the five ingredients, each of which leaves a row
+    somewhere. This reads those rows and counts nothing that is not there.
+    """
+    gaps = session.scalars(
+        select(models.ResearchGap).where(models.ResearchGap.project_id == project_id)
+    ).all()
+    open_gaps = [g for g in gaps if bool(g.unresolved) or str(g.status or "").upper() == "OPEN"]
+    with_competing = [g for g in open_gaps if (g.competing_work or [])]
+    contrary = session.scalars(
+        select(models.ContraryAuthorityReport).where(
+            models.ContraryAuthorityReport.project_id == project_id)
+    ).all()
+    edges = int(session.scalar(
+        select(func.count(models.Citation.id)).where(models.Citation.project_id == project_id)
+    ) or 0)
+    resolved_edges = int(session.scalar(
+        select(func.count(models.Citation.id)).where(
+            models.Citation.project_id == project_id, models.Citation.resolved.is_(True))
+    ) or 0)
+    return {
+        "gaps_recorded": len(gaps),
+        "open_gaps": len(open_gaps),
+        "open_gaps_with_competing_work": len(with_competing),
+        "competing_work_entries": sum(len(g.competing_work or []) for g in open_gaps),
+        "contrary_reports": len(contrary),
+        "contrary_authorities_recorded": sum(len(r.authorities or []) for r in contrary),
+        "contrary_stanced_authorities": sum(
+            1 for r in contrary for a in (r.authorities or [])
+            if str(a.get("stance") or "").upper() == "CONTRARY"),
+        "citation_edges": edges,
+        "citation_edges_resolved": resolved_edges,
+    }
+
+
+def _novelty(finding: OriginalityFinding, confidence: str, answered: list[str],
+             attempted: list[str], evidence: dict, top_composite: float,
+             screened_ok: bool) -> tuple[NoveltyClass, dict, list[str]]:
+    """Grade the *claim*, not just the corpus — the five outcomes of LRAI-PRD-007 TASK-04.
+
+    Deterministic and ordered, because the ordering is the product's judgement: a duplicated
+    contribution is pre-empted whatever the gap rows say, and an unsearched library is uncertain
+    however neatly the gaps are written.
+    """
+    legs = {
+        "documented_search_coverage": bool(answered),
+        "closest_work_comparison": evidence["open_gaps_with_competing_work"] > 0,
+        "citation_expansion": evidence["citation_edges"] > 0,
+        "contrary_literature": evidence["contrary_reports"] > 0,
+        # The engine always attaches its own limitations, so this leg is satisfied by the report
+        # rather than by the researcher. It is listed anyway because the charter lists it, and a
+        # future change that makes limitations optional would then show up as a missing leg.
+        "explicit_limitations": True,
+    }
+    missing = [k for k in GAP_LEGS if not legs[k]]
+
+    if finding is OriginalityFinding.INSUFFICIENT_EVIDENCE:
+        cls = NoveltyClass.UNCERTAIN
+        why = ("the finding is INSUFFICIENT_EVIDENCE, so there is no graded overlap to reason "
+               "from: a gap cannot be called supported by a search that was never answered")
+    elif finding is OriginalityFinding.SUBSTANTIALLY_DUPLICATED:
+        cls = NoveltyClass.PRE_EMPTED
+        why = (f"a collected record reproduces the same question and conclusion "
+               f"(closest composite overlap {top_composite})")
+    elif evidence["open_gaps"] == 0:
+        cls = NoveltyClass.NO_GAP
+        why = ("no unresolved research gap is on record, so there is no novelty claim here to "
+               "support or reject")
+    elif len(answered) < MIN_ANSWERING_PROVIDERS:
+        cls = NoveltyClass.UNCERTAIN
+        why = (f"narrow coverage: {len(answered)} provider(s) answered "
+               f"({', '.join(answered) or 'none'}) out of {len(attempted)} attempted")
+    elif not screened_ok:
+        cls = NoveltyClass.UNCERTAIN
+        why = ("screening was too shallow for the corpus to support a claim: the overlap numbers "
+               "cover records nobody read")
+    elif finding is OriginalityFinding.PARTIALLY_OVERLAPPING:
+        cls = NoveltyClass.UNCERTAIN
+        why = (f"the closest record overlaps the question or thesis materially "
+               f"(composite {top_composite}), so the gap may not survive a close read")
+    elif not missing:
+        cls = NoveltyClass.SUPPORTED
+        why = (f"{len(answered)} providers answered and every gap ingredient the charter names is "
+               f"on record: {evidence['open_gaps_with_competing_work']} open gap(s) with "
+               f"competing work, {evidence['citation_edges']} citation edge(s), "
+               f"{evidence['contrary_reports']} contrary-authority report(s)")
+    else:
+        cls = NoveltyClass.PROBABLE
+        why = (f"low overlap against {len(answered)} answering provider(s), but the claim is "
+               f"under-documented: {', '.join(missing)} not on record")
+
+    basis = {
+        "charter": "LRAI-PRD-007 TASK-04",
+        "reason": why,
+        "legs": legs,
+        "missing_legs": missing,
+        "measured": {
+            "finding": finding.value,
+            "confidence": confidence,
+            "providers_answered": sorted(answered),
+            "providers_attempted": sorted(set(attempted)),
+            "top_composite_overlap": top_composite,
+            **evidence,
+        },
+        "provisional_until": (
+            "a named human settles the ORIGINALITY_CONCLUSION gate; until then this is an "
+            "engine reading, not a settled novelty claim"
+        ),
+    }
+    surfaced = []
+    if "closest_work_comparison" in missing and evidence["open_gaps"]:
+        surfaced.append(
+            "no open gap records closest-work comparison, so the contribution has not been set "
+            "against the studies that could have answered it (POST .../gaps/{gap_id}/competing-work)")
+    if "citation_expansion" in missing:
+        surfaced.append(
+            "no citation edges are recorded: the reference lists of the collected works were "
+            "never expanded, so prior art reachable only through them was not searched")
+    if "contrary_literature" in missing:
+        surfaced.append(
+            "no contrary-authority report is recorded, so material that argues against the thesis "
+            "has not been searched (POST /legal/projects/{code}/contrary-reports)")
+    return cls, basis, surfaced
+
+
 def assess(session: Session, project_id: int, *, persist: bool = True,
            top_n: int = 12, model_note: str = "deterministic") -> dict:
     project = session.get(models.ResearchProject, project_id)
@@ -218,8 +369,14 @@ def assess(session: Session, project_id: int, *, persist: bool = True,
     providers = sorted({q.provider for q in searched})
     total_records = len(rows)
     screened = sum(1 for p, _s in rows if p.screening_decision not in ("", None, "UNSCREENED"))
+    # A search the provider never answered is an attempt, not coverage (LRAI-PRD-007: "a missing
+    # search result is not a research gap"). A search that answered with nothing does count, because
+    # the provider spoke. `_limitations` already reports both cases in prose; without this line the
+    # prose was the only place the difference appeared, and a project assembled from pasted
+    # references could still be reported as strongly differentiated.
+    coverage = {q.provider for q in searched if str(q.status) in ("OK", "CACHE_HIT")}
 
-    if total_records < MIN_EVIDENCE_RECORDS or not profile["questions"]:
+    if total_records < MIN_EVIDENCE_RECORDS or not profile["questions"] or not coverage:
         finding = OriginalityFinding.INSUFFICIENT_EVIDENCE
         confidence = "low"
     else:
@@ -243,13 +400,25 @@ def assess(session: Session, project_id: int, *, persist: bool = True,
             confidence = "low"
 
     limitations = _limitations(searched, total_records, screened, profile)
+    gap_evidence = _gap_evidence(session, project_id)
+    novelty_class, novelty_basis, leg_gaps = _novelty(
+        finding, confidence, sorted(coverage), providers, gap_evidence,
+        scored[0]["scores"]["composite_overlap"] if scored else 0.0,
+        screened >= max(6, int(total_records * 0.5)),
+    )
+    # The charter wants a missing ingredient to read as a limitation, not as a silent downgrade.
+    limitations = limitations + leg_gaps
     report = {
         "finding": finding.value,
+        "novelty_class": novelty_class.value,
+        "novelty_basis": novelty_basis,
         "confidence": confidence,
         "records_compared": total_records,
         "records_screened": screened,
         "providers_searched": providers,
+        "providers_answered": sorted(coverage),
         "search_count": len(searched),
+        "gap_evidence": gap_evidence,
         "closest_studies": scored[:top_n],
         "dimensions": scored[0]["scores"] if scored else {},
         "similar_arguments": _similar_arguments(scored[:top_n], profile),
@@ -286,7 +455,7 @@ def _why(scores: DimensionScores) -> str:
     return "; ".join(parts) or "low measured overlap"
 
 
-def _limitations(searched: list, total: int, screened: int, profile: dict) -> list[str]:
+def _limitations(searched: Sequence[Any], total: int, screened: int, profile: dict) -> list[str]:
     out = []
     if not searched:
         out.append("no recorded searches: no provider evidence supports this assessment")
@@ -431,6 +600,8 @@ def _persist(session: Session, project: models.ResearchProject, report: dict) ->
     row = models.OriginalityReport(
         project_id=project.id, code=code, version=version,
         finding=OriginalityFinding.coerce(report["finding"], OriginalityFinding.INSUFFICIENT_EVIDENCE),
+        novelty_class=NoveltyClass.coerce(report.get("novelty_class"), NoveltyClass.UNCERTAIN),
+        novelty_basis=report.get("novelty_basis", {}) or {},
         dimensions=report.get("dimensions", {}),
         existing_landscape=_landscape(report),
         closest_studies=report.get("closest_studies", []),
@@ -449,18 +620,22 @@ def _persist(session: Session, project: models.ResearchProject, report: dict) ->
     session.flush()
     request_approval(
         session, project.id, ApprovalGate.ORIGINALITY_CONCLUSION,
-        title=f"Originality conclusion {code} (v{version}): {row.finding}",
+        title=f"Originality conclusion {code} (v{version}): {row.finding} / novelty {row.novelty_class}",
         detail=(
             f"The engine reports {row.finding.value} on {report.get('records_compared', 0)} "
             f"compared records across {', '.join(report.get('providers_searched', []) or ['none'])}. "
+            f"Gap outcome: {row.novelty_class} — "
+            f"{(report.get('novelty_basis') or {}).get('reason', '')}. "
             "This conclusion requires your sign-off; the platform will not treat it as settled."
         ),
         subject_type="originality_report", subject_id=row.id,
-        payload={"finding": row.finding.value, "confidence": report.get("confidence")},
+        payload={"finding": row.finding.value, "confidence": report.get("confidence"),
+                 "novelty_class": str(row.novelty_class)},
         requested_by="originality_engine",
     )
     audit(session, project.id, "originality.report_generated", "originality_report", row.id,
-          after={"finding": row.finding.value, "version": version},
+          after={"finding": row.finding.value, "novelty_class": str(row.novelty_class),
+                 "version": version},
           actor="originality_engine")
     return row
 
@@ -472,6 +647,8 @@ def _landscape(report: dict) -> str:
         f"Providers searched: {', '.join(report.get('providers_searched', []) or ['none'])} "
         f"across {report.get('search_count', 0)} logged search(es)",
         f"Finding: {report.get('finding')} (confidence: {report.get('confidence')})",
+        f"Gap outcome: {report.get('novelty_class')} — "
+        f"{(report.get('novelty_basis') or {}).get('reason', '')}",
     ]
     for item in (report.get("closest_studies") or [])[:5]:
         lines.append(
@@ -500,7 +677,21 @@ def report_markdown(report_row: models.OriginalityReport) -> str:
                 "composite_overlap"):
         lines.append(f"| {key.replace('_', ' ')} | {dims.get(key, 'n/a')} |")
     lines += ["", "## Existing research landscape", "", report_row.existing_landscape or "_none_",
-              "", "## Closest competing studies", ""]
+              "", "## Gap outcome", ""]
+    basis = dict(report_row.novelty_basis or {})
+    lines.append(f"**Outcome:** `{report_row.novelty_class}`")
+    if basis:
+        lines += ["", basis.get("reason", "no reason recorded"), "",
+                  "| what the charter asks a gap to have | on record |", "| --- | --- |"]
+        legs = basis.get("legs") or {}
+        for leg in GAP_LEGS:
+            lines.append(f"| {leg.replace('_', ' ')} | {'yes' if legs.get(leg) else 'no'} |")
+        if basis.get("provisional_until"):
+            lines += ["", f"> Provisional: {basis['provisional_until']}"]
+    else:
+        lines += ["", "_This report was written before the gap-outcome vocabulary existed "
+                      "(schema step 16), so no basis was recorded for it._"]
+    lines += ["", "## Closest competing studies", ""]
     for item in (report_row.closest_studies or [])[:10]:
         lines.append(
             f"- `{item.get('code')}` **{item.get('title')}** ({item.get('year')}) — "

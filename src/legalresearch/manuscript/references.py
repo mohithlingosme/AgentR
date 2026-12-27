@@ -21,12 +21,52 @@ from legalresearch.citation.textparse import (
     normalize_source_code,
 )
 from legalresearch.db import models
+from legalresearch.domain.enums import HUMAN_ONLY_STATUSES, VerificationStatus
 from legalresearch.domain.normalise import clean_ws
 from legalresearch.evidence.ledger import support_summary
 
 PLACEHOLDER_RE = re.compile(r"\[[a-z/ ]+ missing\]")
 _CODE_RE = re.compile(r"\b(?:CLM-\d{2,6}|SRC-[0-9A-Za-z]{2,8})\b")
 NOTE_TOKEN = "[[NOTE:{}]]"
+
+#: What a note says when the claim it cites has not been settled by a person.
+#:
+#: The ledger only lets a named ``USER`` raise a claim into ``HUMAN_ONLY_STATUSES``
+#: (`evidence/ledger.py`), so membership in that set is the one thing that distinguishes a
+#: verified proposition from machine output that has been *linked* to a source. Linking is not
+#: verifying, and an exported footnote that reads ``See X, s 4`` next to a `NOT_VERIFIED` claim
+#: tells a reader the opposite of what the ledger knows. The wording is deliberately flat: it
+#: states the recorded state and what may not be concluded from it, without editorialising about
+#: the researcher's draft.
+NOT_SETTLED_NOTE = {
+    VerificationStatus.NOT_VERIFIED.value: (
+        "claim not yet verified by a named human — the source supports the wording, "
+        "the ledger does not treat the proposition as settled"),
+    VerificationStatus.INACCESSIBLE.value: (
+        "source recorded as inaccessible — the passage behind this claim was never read, "
+        "so nothing here confirms it"),
+    VerificationStatus.CONTRADICTED.value: (
+        "evidence on record contradicts this claim — citing it records the dispute, "
+        "not a resolution of it"),
+}
+
+
+def claim_qualification(claim) -> str:
+    """The sentence an exported note must carry when ``claim`` is not human-settled, else ``""``.
+
+    Empty for ``VERIFIED`` and ``PARTIALLY_VERIFIED``: those two states can only have been recorded
+    by a person, and a footnote that repeated "verified" would add nothing a reader can act on.
+    """
+    if claim is None:
+        return ""
+    status = str(getattr(claim, "verification_status", "") or "")
+    if status in {str(member.value) for member in HUMAN_ONLY_STATUSES}:
+        return ""
+    stated = NOT_SETTLED_NOTE.get(status) or (
+        f"claim carries the verification state {status or 'unknown'} — not a human sign-off")
+    if bool(getattr(claim, "disputed", False)):
+        stated += "; the researcher has marked this claim disputed"
+    return stated
 
 
 @dataclass
@@ -134,7 +174,13 @@ def _resolvers(sources, entries, claims, style, plan: NotePlan):
 
 
 def supporting_text(claim, sources, entries, style, pinpoint, plan: NotePlan) -> str:
-    """Citation text for everything the ledger says supports this claim."""
+    """Citation text for everything the ledger says supports this claim.
+
+    A claim that no person has verified is exported *with that fact in the note*. The alternative is
+    a footnote that looks exactly like the footnote of a checked proposition, which is how an
+    unverified sentence survives a review and reaches an editor.
+    """
+    qualification = claim_qualification(claim)
     parts: list[str] = []
     for ev in claim.evidences:
         if ev.relation != "SUPPORTS" or ev.source is None:
@@ -151,11 +197,17 @@ def supporting_text(claim, sources, entries, style, pinpoint, plan: NotePlan) ->
             parts.append(text)
             record_gaps(text, code, plan)
     if parts:
+        if qualification:
+            plan.warnings.append(f"{claim.code} is cited as settled but {qualification}")
+            return f"{'; '.join(parts)} — {qualification}"
         return "; ".join(parts)
     relations = sorted({ev.relation for ev in claim.evidences}) or ["none"]
     plan.warnings.append(
         f"{claim.code} has no supporting evidence (relations recorded: {', '.join(relations)})"
     )
+    if qualification:
+        plan.warnings.append(f"{claim.code} is cited as settled but {qualification}")
+        return f"[{claim.code}: no supporting source on record; {qualification}]"
     return f"[{claim.code}: no supporting source on record]"
 
 

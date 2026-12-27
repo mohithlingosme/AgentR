@@ -621,6 +621,28 @@ def library_ingest(
                                  "against the source of record"}
 
 
+UPLOAD_READ_CHUNK = 1 << 20
+
+
+async def _read_upload_bounded(file: UploadFile, limit_bytes: int) -> tuple[bytes | None, int]:
+    """Read an upload in fixed chunks, stopping one chunk past the size ceiling.
+
+    Returns ``(None, bytes_seen)`` as soon as the payload crosses ``limit_bytes`` so an
+    oversized request is never buffered in memory in full.
+    """
+    chunks: list[bytes] = []
+    received = 0
+    while True:
+        block = await file.read(UPLOAD_READ_CHUNK)
+        if not block:
+            break
+        received += len(block)
+        if received > limit_bytes:
+            return None, received
+        chunks.append(block)
+    return b"".join(chunks), received
+
+
 @router.post("/library/uploads", summary="Store + extract an uploaded file (validated, default-confidential)")
 async def library_upload(
     request: Request,
@@ -640,12 +662,12 @@ async def library_upload(
     """
     resolved = deps.project_by_ident(session, project)
     deps.stamp_project(request, resolved.id)
-    data = await file.read()
     limit_bytes = max(1, int(settings.upload_max_mb)) * 1024 * 1024
-    if len(data) > limit_bytes:
+    data, received = await _read_upload_bounded(file, limit_bytes)
+    if data is None:
         return deps.refuse(413, "upload_too_large",
-                           f"{len(data)} bytes exceeds LRP_UPLOAD_MAX_MB="
-                           f"{settings.upload_max_mb}",
+                           f"upload exceeds LRP_UPLOAD_MAX_MB={settings.upload_max_mb} "
+                           f"({limit_bytes} bytes) after reading {received} bytes",
                            max_bytes=limit_bytes)
     filename = str(file.filename or "upload.bin")
     source = None

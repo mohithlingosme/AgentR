@@ -107,9 +107,69 @@ def get(session: Session, project_id: int, code: str) -> models.CFPOpportunity |
         models.CFPOpportunity.code == code))
 
 
+# A recheck always touches these, so they say nothing about whether the call itself changed.
+_CHECK_METADATA_FIELDS = ("change_note", "fetched_at", "last_checked_at")
+
+
+def _field_diff(before: dict, after: dict) -> list[dict]:
+    """What this check altered, as ``{field, from, to}`` — the finding, not the bookkeeping."""
+    return [
+        {"field": key, "from": before.get(key), "to": value}
+        for key, value in after.items()
+        if key not in _CHECK_METADATA_FIELDS and before.get(key) != value
+    ]
+
+
+def _archive(session: Session, row: models.CFPOpportunity, *, state: dict, reason: str,
+             actor: str, actor_kind: str, changes: list[dict], content_hash: str,
+             captured_at: datetime | None) -> models.CFPCaptureSnapshot:
+    """Append one superseded version. Archived rows are never edited afterwards.
+
+    ``state`` is the version being replaced, together with the fit that was scored from it, so an
+    old recommendation can still be read against the evidence that produced it.
+    """
+    snap = models.CFPCaptureSnapshot(
+        opportunity_id=row.id, project_id=row.project_id, code=row.code,
+        fingerprint=row.fingerprint, reason=reason[:48],
+        actor=str(actor or "")[:120], actor_kind=str(actor_kind or "SYSTEM").upper()[:16],
+        content_hash=content_hash, captured_at=captured_at or utc_now(),
+        changes=changes, snapshot=state)
+    session.add(snap)
+    session.flush()
+    return snap
+
+
+def snapshot_view(snap: models.CFPCaptureSnapshot) -> dict:
+    return {
+        "id": snap.id,
+        "code": snap.code,
+        "reason": snap.reason,
+        "actor": snap.actor,
+        "actor_kind": snap.actor_kind,
+        "content_hash": snap.content_hash,
+        "captured_at": snap.captured_at.isoformat() if snap.captured_at else "",
+        "changes": list(snap.changes or []),
+        "snapshot": dict(snap.snapshot or {}),
+    }
+
+
+def history(session: Session, project_id: int, code: str) -> list[dict]:
+    """The versions a later check superseded, oldest first. The stored call is the current one."""
+    rows = session.scalars(select(models.CFPCaptureSnapshot).where(
+        models.CFPCaptureSnapshot.project_id == project_id,
+        models.CFPCaptureSnapshot.code == code).order_by(models.CFPCaptureSnapshot.id)).all()
+    return [snapshot_view(row) for row in rows]
+
+
 def upsert(session: Session, project_id: int, data: dict, *,
-           change_reason: str = "") -> tuple[models.CFPOpportunity, str]:
-    """Insert or update by fingerprint. Returns (row, "created"|"updated"|"unchanged")."""
+           change_reason: str = "", actor: str = "",
+           actor_kind: str = "SYSTEM") -> tuple[models.CFPOpportunity, str]:
+    """Insert or update by fingerprint. Returns (row, "created"|"updated"|"unchanged").
+
+    A check that finds the page changed archives the version it replaces before rewriting the live
+    row, so the evidence and the fit an earlier recommendation was ranked on stay readable. A check
+    that finds the same page hashes identically and archives nothing.
+    """
     existing = session.scalar(select(models.CFPOpportunity).where(
         models.CFPOpportunity.project_id == project_id,
         models.CFPOpportunity.fingerprint == data["fingerprint"]))
@@ -165,6 +225,9 @@ def upsert(session: Session, project_id: int, data: dict, *,
         session.flush()
         return existing, "unchanged"
 
+    before = _opportunity_dict(existing)
+    before_hash = existing.content_hash
+    before_checked = existing.last_checked_at or existing.fetched_at
     old_deadline = existing.deadline
     new_deadline = data.get("deadline")
     if old_deadline is not None and new_deadline is not None and new_deadline != old_deadline:
@@ -203,6 +266,15 @@ def upsert(session: Session, project_id: int, data: dict, *,
     existing.fetched_at = utc_now()
     existing.last_checked_at = utc_now()
     session.flush()
+    changes = _field_diff(before, _opportunity_dict(existing))
+    if any(item["field"] == "deadline" for item in changes):
+        reason = "deadline changed"
+    elif changes:
+        reason = "call details changed"
+    else:
+        reason = "page text changed"
+    _archive(session, existing, state=before, reason=reason, actor=actor, actor_kind=actor_kind,
+             changes=changes, content_hash=before_hash, captured_at=before_checked)
     return existing, "updated"
 
 
@@ -286,7 +358,7 @@ def _candidates_from_page(gateway: HttpGateway, url: str, body: str,
 
 def discover(session: Session, project: models.ResearchProject, settings, *,
              urls: list[str], source_name: str = "", opportunity_type: str = "",
-             actor: str = "cfp-discovery") -> dict:
+             actor: str = "cfp-discovery", actor_kind: str = "SYSTEM") -> dict:
     """Fetch the supplied official pages/feeds and store what they actually state."""
     clean_urls = []
     for url in urls:
@@ -338,7 +410,7 @@ def discover(session: Session, project: models.ResearchProject, settings, *,
                 data["opportunity_type"] = opportunity_type.upper()
             if not data.get("title"):
                 continue
-            row, action = upsert(session, project.id, data)
+            row, action = upsert(session, project.id, data, actor=actor, actor_kind=actor_kind)
             report["found"] += 1
             report[{"created": "created", "updated": "updated",
                     "unchanged": "unchanged"}[action]] += 1
@@ -377,7 +449,7 @@ def add_watch(session: Session, project_id: int, *, name: str, url: str,
 
 
 def check_watch(session: Session, watch: models.CFPWatch, settings, *,
-                actor: str = "cfp-check") -> dict:
+                actor: str = "cfp-check", actor_kind: str = "SYSTEM") -> dict:
     """Fetch one watch, upsert its calls, and record whether anything changed."""
     project = session.get(models.ResearchProject, watch.project_id)
     if project is None:
@@ -402,7 +474,7 @@ def check_watch(session: Session, watch: models.CFPWatch, settings, *,
                 data["opportunity_type"] = watch.opportunity_type
             if not data.get("title"):
                 continue
-            row, action = upsert(session, project.id, data)
+            row, action = upsert(session, project.id, data, actor=actor, actor_kind=actor_kind)
             report[action] += 1
             report.setdefault("opportunities", []).append(
                 {"code": row.code, "title": row.title, "change": row.change_note})
@@ -469,7 +541,7 @@ def run_watch_job(session: Session, job: models.ScheduledJob, settings) -> dict:
     watch = session.get(models.CFPWatch, watch_id)
     if watch is None:
         raise ValueError(f"cfp watch {watch_id} no longer exists")
-    report = check_watch(session, watch, settings, actor="scheduler")
+    report = check_watch(session, watch, settings, actor="scheduler", actor_kind="SCHEDULER")
     if not report.get("ok"):
         raise RuntimeError(report.get("error") or "watch check failed")
     return report
@@ -493,5 +565,6 @@ def seed_catalog() -> list[dict]:
 
 
 __all__ = ["DEADLINE_ALERT_DAYS", "add_watch", "alert_report", "check_watch", "discover",
-           "get", "list_opportunities", "recommend", "rescore", "row_view", "run_watch_job",
-           "schedule_watch", "seed_catalog", "upsert", "watch_view"]
+           "get", "history", "list_opportunities", "recommend", "rescore", "row_view",
+           "run_watch_job", "schedule_watch", "seed_catalog", "snapshot_view", "upsert",
+           "watch_view"]

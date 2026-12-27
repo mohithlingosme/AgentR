@@ -1,0 +1,2158 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/agents",
+  "op_id": "list_agents_api_v1_projects__ident__agents_get",
+  "tag": "analysis",
+  "summary": "The agent roster and each one's last run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/agents/run-all",
+  "op_id": "run_all_agents_api_v1_projects__ident__agents_run_all_post",
+  "tag": "analysis",
+  "summary": "Run the roster in order, reporting each"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/agents/{name}/run",
+  "op_id": "run_one_agent_api_v1_projects__ident__agents__name__run_post",
+  "tag": "analysis",
+  "summary": "Run one agent and persist its trace"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/model-log",
+  "op_id": "get_model_log_api_v1_projects__ident__model_log_get",
+  "tag": "analysis",
+  "summary": "Every model call, with who ran it and what it cost"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/peer-review/run",
+  "op_id": "run_peer_review_api_v1_projects__ident__peer_review_run_post",
+  "tag": "analysis",
+  "summary": "Run another simulated review round"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/reviews",
+  "op_id": "list_reviews_api_v1_projects__ident__reviews_get",
+  "tag": "analysis",
+  "summary": "Simulated peer review rounds"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/synthesis",
+  "op_id": "get_synthesis_api_v1_projects__ident__synthesis_get",
+  "tag": "analysis",
+  "summary": "Literature synthesis skeleton, theme by theme"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/synthesis/markdown",
+  "op_id": "synthesis_markdown_api_v1_projects__ident__synthesis_markdown_get",
+  "tag": "analysis",
+  "summary": "The synthesis as markdown"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/synthesis/refresh",
+  "op_id": "refresh_synthesis_api_v1_projects__ident__synthesis_refresh_post",
+  "tag": "analysis",
+  "summary": "Rebuild synthesis and store its markers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/approvals",
+  "op_id": "list_pending_api_v1_approvals_get",
+  "tag": "approvals",
+  "summary": "Pending gates across all projects"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/approvals",
+  "op_id": "request_gate_api_v1_approvals_post",
+  "tag": "approvals",
+  "summary": "Open a gate for a human to decide"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/approvals/gates",
+  "op_id": "gates_api_v1_approvals_gates_get",
+  "tag": "approvals",
+  "summary": "The gate vocabulary"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/approvals/{approval_id}",
+  "op_id": "get_approval_api_v1_approvals__approval_id__get",
+  "tag": "approvals",
+  "summary": "One gate in full"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/approvals/{approval_id}/decision",
+  "op_id": "decide_api_v1_approvals__approval_id__decision_post",
+  "tag": "approvals",
+  "summary": "Record a human APPROVED/REJECTED"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/approvals",
+  "op_id": "project_approvals_api_v1_projects__ident__approvals_get",
+  "tag": "approvals",
+  "summary": "Gates for one project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp",
+  "op_id": "list_cfp_api_v1_projects__ident__cfp_get",
+  "tag": "cfp",
+  "summary": "Stored calls for papers for this project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp/alerts",
+  "op_id": "cfp_alerts_api_v1_projects__ident__cfp_alerts_get",
+  "tag": "cfp",
+  "summary": "Deadlines inside the alert window"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/cfp/discover",
+  "op_id": "cfp_discover_api_v1_projects__ident__cfp_discover_post",
+  "tag": "cfp",
+  "summary": "Fetch supplied official pages/feeds and extract what they state"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp/recommendations",
+  "op_id": "cfp_recommendations_api_v1_projects__ident__cfp_recommendations_get",
+  "tag": "cfp",
+  "summary": "Deterministic fit ranking of stored calls"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp/watches",
+  "op_id": "list_watches_api_v1_projects__ident__cfp_watches_get",
+  "tag": "cfp",
+  "summary": "Stored CFP watches"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/cfp/watches",
+  "op_id": "add_watch_api_v1_projects__ident__cfp_watches_post",
+  "tag": "cfp",
+  "summary": "Add a feed or official page to check"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/cfp/watches/{watch_id}/check",
+  "op_id": "check_watch_route_api_v1_projects__ident__cfp_watches__watch_id__check_post",
+  "tag": "cfp",
+  "summary": "Fetch one watch now"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/cfp/watches/{watch_id}/schedule",
+  "op_id": "schedule_watch_route_api_v1_projects__ident__cfp_watches__watch_id__schedule_post",
+  "tag": "cfp",
+  "summary": "Create a disabled scheduled check for this watch"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp/{code}",
+  "op_id": "get_cfp_api_v1_projects__ident__cfp__code__get",
+  "tag": "cfp",
+  "summary": "One stored call, with its evidence"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/cfp/{code}/history",
+  "op_id": "cfp_history_api_v1_projects__ident__cfp__code__history_get",
+  "tag": "cfp",
+  "summary": "The versions of one call that later checks superseded, oldest first"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/cfp/{code}/score",
+  "op_id": "score_cfp_api_v1_projects__ident__cfp__code__score_post",
+  "tag": "cfp",
+  "summary": "Recompute the deterministic fit score for one call"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/costs/summary",
+  "op_id": "costs_summary_api_v1_costs_summary_get",
+  "tag": "costs",
+  "summary": "Budget and spend across every project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/costs",
+  "op_id": "project_costs_api_v1_projects__ident__costs_get",
+  "tag": "costs",
+  "summary": "Budget, spend and the controls that gate it"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/costs/api",
+  "op_id": "api_usage_history_api_v1_projects__ident__costs_api_get",
+  "tag": "costs",
+  "summary": "Provider calls made, and calls refused"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/costs/budget",
+  "op_id": "set_budget_api_v1_projects__ident__costs_budget_post",
+  "tag": "costs",
+  "summary": "Raise or replace the total ceiling (human only)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/costs/history",
+  "op_id": "cost_history_api_v1_projects__ident__costs_history_get",
+  "tag": "costs",
+  "summary": "Cost ledger entries, newest first"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/costs/manual",
+  "op_id": "record_manual_cost_api_v1_projects__ident__costs_manual_post",
+  "tag": "costs",
+  "summary": "A named human declares money they already spent"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/costs/precheck",
+  "op_id": "precheck_api_v1_projects__ident__costs_precheck_get",
+  "tag": "costs",
+  "summary": "Dry-run the budget gate for a named provider"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/flow/runs",
+  "op_id": "flow_runs_api_v1_flow_runs_get",
+  "tag": "directed flow",
+  "summary": "Active and recent autonomous runs across every project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/flow",
+  "op_id": "flow_status_api_v1_projects__ident__flow_get",
+  "tag": "directed flow",
+  "summary": "The guided research flow and its next human action"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/advance",
+  "op_id": "flow_advance_api_v1_projects__ident__flow_advance_post",
+  "tag": "directed flow",
+  "summary": "Run the next chunk of the guided flow (never approving a gate)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/cancel",
+  "op_id": "flow_cancel_api_v1_projects__ident__flow_cancel_post",
+  "tag": "directed flow",
+  "summary": "Cancel the active flow run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/evidence-review",
+  "op_id": "flow_evidence_review_api_v1_projects__ident__flow_evidence_review_post",
+  "tag": "directed flow",
+  "summary": "A named human records that they reviewed the evidence ledger"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/resume",
+  "op_id": "flow_resume_api_v1_projects__ident__flow_resume_post",
+  "tag": "directed flow",
+  "summary": "Resume a paused flow run (never a human gate)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/flow/run",
+  "op_id": "flow_run_api_v1_projects__ident__flow_run_get",
+  "tag": "directed flow",
+  "summary": "The active or most recent flow run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/start",
+  "op_id": "flow_start_api_v1_projects__ident__flow_start_post",
+  "tag": "directed flow",
+  "summary": "Start or resume the persistent autonomous flow"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/flow/target",
+  "op_id": "flow_target_api_v1_projects__ident__flow_target_post",
+  "tag": "directed flow",
+  "summary": "A named human chooses the publication target"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/environment-config",
+  "op_id": "environment_overview_api_v1_environment_config_get",
+  "tag": "environment",
+  "summary": "Grouped configuration status with non-secret values and secret status only"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/environment-config/restart-status",
+  "op_id": "environment_restart_status_api_v1_environment_config_restart_status_get",
+  "tag": "environment",
+  "summary": "Whether saved configuration differs from the running process"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/environment-config/schema",
+  "op_id": "environment_schema_api_v1_environment_config_schema_get",
+  "tag": "environment",
+  "summary": "Setting metadata: variable names, types, rules, groups, restart flags"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/environment-config/settings/{env_name}",
+  "op_id": "environment_clear_api_v1_environment_config_settings__env_name__delete",
+  "tag": "environment",
+  "summary": "Clear a saved setting after explicit confirmation"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/environment-config/settings/{env_name}",
+  "op_id": "environment_update_api_v1_environment_config_settings__env_name__put",
+  "tag": "environment",
+  "summary": "Validate and save one allowlisted setting to .env"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/environment-config/settings/{env_name}/validate",
+  "op_id": "environment_validate_api_v1_environment_config_settings__env_name__validate_post",
+  "tag": "environment",
+  "summary": "Validate a candidate value without writing it"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/claims/{claim_id}",
+  "op_id": "delete_claim_api_v1_claims__claim_id__delete",
+  "tag": "evidence",
+  "summary": "Remove a claim, code confirmed by a human"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/claims/{claim_id}",
+  "op_id": "get_claim_api_v1_claims__claim_id__get",
+  "tag": "evidence",
+  "summary": "One claim with every evidence link"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/claims/{claim_id}",
+  "op_id": "patch_claim_api_v1_claims__claim_id__patch",
+  "tag": "evidence",
+  "summary": "Edit a claim (verification is not editable here)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/claims/{claim_id}/evidence",
+  "op_id": "attach_evidence_api_v1_claims__claim_id__evidence_post",
+  "tag": "evidence",
+  "summary": "Link a source to a claim with a locator"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/claims/{claim_id}/evidence/{evidence_id}",
+  "op_id": "detach_evidence_api_v1_claims__claim_id__evidence__evidence_id__delete",
+  "tag": "evidence",
+  "summary": "Unlink evidence, by a human"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/claims/{claim_id}/verification",
+  "op_id": "verify_claim_api_v1_claims__claim_id__verification_post",
+  "tag": "evidence",
+  "summary": "Human-only claim verification"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/claims/{claim_id}/verification-prereqs",
+  "op_id": "verification_prereqs_api_v1_claims__claim_id__verification_prereqs_get",
+  "tag": "evidence",
+  "summary": "What a reviewer would be signing past"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/evidence/export",
+  "op_id": "evidence_export_api_v1_evidence_export_get",
+  "tag": "evidence",
+  "summary": "Ledger as CSV text"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/evidence/gaps",
+  "op_id": "evidence_gaps_api_v1_evidence_gaps_get",
+  "tag": "evidence",
+  "summary": "What the ledger cannot yet support"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/evidence/ledger",
+  "op_id": "evidence_ledger_api_v1_evidence_ledger_get",
+  "tag": "evidence",
+  "summary": "The flat evidence ledger, one row per claim/link"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/evidence/verify-quote",
+  "op_id": "verify_quote_api_v1_evidence_verify_quote_post",
+  "tag": "evidence",
+  "summary": "Check a quote against the captured text"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/claims",
+  "op_id": "list_claims_api_v1_projects__ident__claims_get",
+  "tag": "evidence",
+  "summary": "Claims with their support state"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/claims",
+  "op_id": "create_claim_api_v1_projects__ident__claims_post",
+  "tag": "evidence",
+  "summary": "Create a claim (never pre-verified)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/sources/{source_id}/verification",
+  "op_id": "verify_source_api_v1_sources__source_id__verification_post",
+  "tag": "evidence",
+  "summary": "Human-only source verification"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/analytics/otel",
+  "op_id": "analytics_otel_api_v1_analytics_otel_get",
+  "tag": "intelligence",
+  "summary": "Sanitised, local-only OpenTelemetry-shaped export"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/analytics/overview",
+  "op_id": "analytics_overview_api_v1_analytics_overview_get",
+  "tag": "intelligence",
+  "summary": "Local agent-performance analytics"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/approvals/{approval_id}/packet",
+  "op_id": "approval_packet_by_id_api_v1_approvals__approval_id__packet_get",
+  "tag": "intelligence",
+  "summary": "Unified evidence packet for one approval record"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/evaluation/runs",
+  "op_id": "evaluation_runs_api_v1_evaluation_runs_get",
+  "tag": "intelligence",
+  "summary": "Stored offline evaluation runs"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/evaluation/runs",
+  "op_id": "evaluation_run_api_v1_evaluation_runs_post",
+  "tag": "intelligence",
+  "summary": "Run the frozen offline evaluation suite"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/evaluation/runs/{ident}",
+  "op_id": "evaluation_run_detail_api_v1_evaluation_runs__ident__get",
+  "tag": "intelligence",
+  "summary": "One evaluation run with per-task results"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/governance/policy",
+  "op_id": "governance_policy_api_v1_governance_policy_get",
+  "tag": "intelligence",
+  "summary": "Frozen policy snapshot and its content hash"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/governance/proposals",
+  "op_id": "list_proposals_api_v1_governance_proposals_get",
+  "tag": "intelligence",
+  "summary": "Governed change proposals"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/governance/proposals",
+  "op_id": "propose_change_api_v1_governance_proposals_post",
+  "tag": "intelligence",
+  "summary": "Propose a governed change against a completed evaluation run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/governance/proposals/{ident}/decision",
+  "op_id": "decide_proposal_api_v1_governance_proposals__ident__decision_post",
+  "tag": "intelligence",
+  "summary": "Approve or reject a governance proposal (human only)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profile/suggestions",
+  "op_id": "list_suggestions_api_v1_profile_suggestions_get",
+  "tag": "intelligence",
+  "summary": "Preference change proposals and their decisions"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile/suggestions/derive",
+  "op_id": "derive_suggestions_api_v1_profile_suggestions_derive_post",
+  "tag": "intelligence",
+  "summary": "Derive preference suggestions from recorded feedback"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile/suggestions/{fingerprint}/decision",
+  "op_id": "decide_suggestion_api_v1_profile_suggestions__fingerprint__decision_post",
+  "tag": "intelligence",
+  "summary": "Apply or dismiss a preference proposal (human only)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/approvals/packet",
+  "op_id": "gate_packet_api_v1_projects__ident__approvals_packet_get",
+  "tag": "intelligence",
+  "summary": "Unified evidence packet for one gate (or the project)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/evidence-review",
+  "op_id": "evidence_review_status_api_v1_projects__ident__evidence_review_get",
+  "tag": "intelligence",
+  "summary": "Latest evidence review and staleness"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/evidence-review",
+  "op_id": "record_evidence_review_api_v1_projects__ident__evidence_review_post",
+  "tag": "intelligence",
+  "summary": "Record that a named human read the evidence ledger (verifies nothing)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/feedback",
+  "op_id": "list_feedback_api_v1_projects__ident__feedback_get",
+  "tag": "intelligence",
+  "summary": "Explicit feedback recorded for one project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/feedback",
+  "op_id": "record_feedback_api_v1_projects__ident__feedback_post",
+  "tag": "intelligence",
+  "summary": "Record explicit researcher feedback on a candidate, venue or claim"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/readiness",
+  "op_id": "read_readiness_api_v1_projects__ident__readiness_get",
+  "tag": "intelligence",
+  "summary": "Publication readiness, four states, evidence-backed"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/readiness/approve",
+  "op_id": "approve_readiness_api_v1_projects__ident__readiness_approve_post",
+  "tag": "intelligence",
+  "summary": "Record human approval of SUBMISSION_READY (human only)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/readiness/assess",
+  "op_id": "assess_readiness_api_v1_projects__ident__readiness_assess_post",
+  "tag": "intelligence",
+  "summary": "Evaluate the four-state readiness machine (machine may not set SUBMISSION_READY)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/readiness/history",
+  "op_id": "readiness_history_api_v1_projects__ident__readiness_history_get",
+  "tag": "intelligence",
+  "summary": "Immutable readiness assessment history"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/jobs/{job_id}",
+  "op_id": "delete_job_api_v1_jobs__job_id__delete",
+  "tag": "jobs",
+  "summary": "Delete a job definition (human, confirm_code)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/jobs/{job_id}",
+  "op_id": "get_job_api_v1_jobs__job_id__get",
+  "tag": "jobs",
+  "summary": "One scheduled job, with its recent outcomes"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/jobs/{job_id}/disable",
+  "op_id": "disable_job_api_v1_jobs__job_id__disable_post",
+  "tag": "jobs",
+  "summary": "Stop a job from firing again"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/jobs/{job_id}/enable",
+  "op_id": "enable_job_api_v1_jobs__job_id__enable_post",
+  "tag": "jobs",
+  "summary": "Put a job on the timer (human only)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/jobs/{job_id}/run-now",
+  "op_id": "run_job_now_api_v1_jobs__job_id__run_now_post",
+  "tag": "jobs",
+  "summary": "Attempt a job once, now"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/jobs",
+  "op_id": "list_jobs_api_v1_projects__ident__jobs_get",
+  "tag": "jobs",
+  "summary": "Timed jobs defined for this project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/jobs",
+  "op_id": "create_job_api_v1_projects__ident__jobs_post",
+  "tag": "jobs",
+  "summary": "Define a timed job (it starts disabled)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/scheduler",
+  "op_id": "scheduler_state_api_v1_scheduler_get",
+  "tag": "jobs",
+  "summary": "Timer state: library, switch, and what is registered"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/scheduler/run-due",
+  "op_id": "run_due_now_api_v1_scheduler_run_due_post",
+  "tag": "jobs",
+  "summary": "Run everything that is due, once"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/scheduler/start",
+  "op_id": "start_scheduler_api_v1_scheduler_start_post",
+  "tag": "jobs",
+  "summary": "Hand enabled jobs to the in-process timer (human only)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/scheduler/stop",
+  "op_id": "stop_scheduler_api_v1_scheduler_stop_post",
+  "tag": "jobs",
+  "summary": "Shut down the timer this process started"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/journals",
+  "op_id": "list_journals_api_v1_journals_get",
+  "tag": "journals",
+  "summary": "Candidate venues stored for one project"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/journals/submissions/{submission_code}/record",
+  "op_id": "record_submission_api_v1_journals_submissions__submission_code__record_patch",
+  "tag": "journals",
+  "summary": "A human records that THEY submitted the package"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/journals/submissions/{submission_code}/submit",
+  "op_id": "submit_package_api_v1_journals_submissions__submission_code__submit_post",
+  "tag": "journals",
+  "summary": "Refused: no route in this API submits a manuscript"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/journals",
+  "op_id": "record_journal_api_v1_projects__ident__journals_post",
+  "tag": "journals",
+  "summary": "Record a venue the researcher found by hand"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/journals/discover",
+  "op_id": "discover_venues_api_v1_projects__ident__journals_discover_get",
+  "tag": "journals",
+  "summary": "Free-source venue discovery, or an honest OFFLINE answer"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/journals/shortlist",
+  "op_id": "get_shortlist_api_v1_projects__ident__journals_shortlist_get",
+  "tag": "journals",
+  "summary": "Ranked reading order for the stored venues"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/assess",
+  "op_id": "assess_venue_api_v1_projects__ident__journals__journal_id__assess_post",
+  "tag": "journals",
+  "summary": "Run the free legitimacy checks (a machine may never reach a human verdict)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/assessments",
+  "op_id": "get_assessments_api_v1_projects__ident__journals__journal_id__assessments_get",
+  "tag": "journals",
+  "summary": "Every fit assessment recorded for one venue, oldest first"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/legitimacy",
+  "op_id": "venue_legitimacy_api_v1_projects__ident__journals__journal_id__legitimacy_get",
+  "tag": "journals",
+  "summary": "Machine findings for one venue, with the human look-ups named"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/package",
+  "op_id": "package_submission_api_v1_projects__ident__journals__journal_id__package_post",
+  "tag": "journals",
+  "summary": "Build the submission package locally. Nothing is transmitted"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/requirements",
+  "op_id": "get_requirements_api_v1_projects__ident__journals__journal_id__requirements_get",
+  "tag": "journals",
+  "summary": "Versioned venue requirements and compliance against the latest manuscript"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/requirements",
+  "op_id": "capture_requirements_api_v1_projects__ident__journals__journal_id__requirements_post",
+  "tag": "journals",
+  "summary": "Capture a new immutable requirement snapshot"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/submit",
+  "op_id": "submit_to_venue_api_v1_projects__ident__journals__journal_id__submit_post",
+  "tag": "journals",
+  "summary": "Refused: this platform never submits a manuscript"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/projects/{ident}/journals/{journal_id}/verdict",
+  "op_id": "record_verdict_api_v1_projects__ident__journals__journal_id__verdict_patch",
+  "tag": "journals",
+  "summary": "Record a human legitimacy verdict, and what they checked"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/publication-recommendation",
+  "op_id": "get_publication_recommendation_api_v1_projects__ident__publication_recommendation_get",
+  "tag": "journals",
+  "summary": "Best/second/third venue with evidence, integrity blocks and active CFPs"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/submissions",
+  "op_id": "list_submissions_api_v1_projects__ident__submissions_get",
+  "tag": "journals",
+  "summary": "Prepared packages; submitted only if a human said so"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/as-of/snapshots",
+  "op_id": "list_snapshots_api_v1_legal_as_of_snapshots_get",
+  "tag": "legal",
+  "summary": "Statutory as-of snapshots"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/legal/as-of/snapshots",
+  "op_id": "create_snapshot_api_v1_legal_as_of_snapshots_post",
+  "tag": "legal",
+  "summary": "Record a statutory as-of snapshot"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/as-of/snapshots/{snapshot_id}",
+  "op_id": "get_snapshot_api_v1_legal_as_of_snapshots__snapshot_id__get",
+  "tag": "legal",
+  "summary": "One statutory as-of snapshot"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/legal/as-of/snapshots/{snapshot_id}/texts",
+  "op_id": "add_text_api_v1_legal_as_of_snapshots__snapshot_id__texts_post",
+  "tag": "legal",
+  "summary": "Add an authoritative text version reference to a snapshot"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/as-of/states",
+  "op_id": "states_api_v1_legal_as_of_states_get",
+  "tag": "legal",
+  "summary": "In-force states, treatment labels and derivation rules"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/contrary-reports/{report_id}",
+  "op_id": "get_contrary_report_api_v1_legal_contrary_reports__report_id__get",
+  "tag": "legal",
+  "summary": "One contrary-authority report"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/projects/{ident}/contrary-reports",
+  "op_id": "list_contrary_reports_api_v1_legal_projects__ident__contrary_reports_get",
+  "tag": "legal",
+  "summary": "Contrary-authority reports for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/legal/projects/{ident}/contrary-reports",
+  "op_id": "create_contrary_report_api_v1_legal_projects__ident__contrary_reports_post",
+  "tag": "legal",
+  "summary": "Record a contrary-authority report for a central proposition"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/legal/unconfirmed",
+  "op_id": "unconfirmed_api_v1_legal_unconfirmed_get",
+  "tag": "legal",
+  "summary": "Authorities that may not be cited as binding yet"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/authorities",
+  "op_id": "authorities_api_v1_projects__ident__legal_authorities_get",
+  "tag": "legal",
+  "summary": "Legal status / binding weight matrix"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/authorities/{code}",
+  "op_id": "authority_detail_api_v1_projects__ident__legal_authorities__code__get",
+  "tag": "legal",
+  "summary": "One authority with its provisions"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/legal/authorities/{code}/note",
+  "op_id": "annotate_authority_api_v1_projects__ident__legal_authorities__code__note_post",
+  "tag": "legal",
+  "summary": "Record a human status/weight decision against an authority"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/cases",
+  "op_id": "case_matrix_api_v1_projects__ident__legal_cases_get",
+  "tag": "legal",
+  "summary": "Case law rows with verification and source URL"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/cases/{code}/text",
+  "op_id": "case_text_api_v1_projects__ident__legal_cases__code__text_get",
+  "tag": "legal",
+  "summary": "Captured judgment text"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/comparative",
+  "op_id": "comparative_matrix_api_v1_projects__ident__legal_comparative_get",
+  "tag": "legal",
+  "summary": "Comparative-analysis rows"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/comparative/depth",
+  "op_id": "comparative_depth_api_v1_projects__ident__legal_comparative_depth_get",
+  "tag": "legal",
+  "summary": "Depth audit of each comparison"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/conflicts",
+  "op_id": "conflicts_api_v1_projects__ident__legal_conflicts_get",
+  "tag": "legal",
+  "summary": "Authority conflicts and disputed readings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/documents",
+  "op_id": "legal_documents_api_v1_projects__ident__legal_documents_get",
+  "tag": "legal",
+  "summary": "Legal texts on file and what needs attention"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/provision-text",
+  "op_id": "provision_text_api_v1_projects__ident__legal_provision_text_get",
+  "tag": "legal",
+  "summary": "One provision's stored text by ref"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/provisions",
+  "op_id": "provisions_api_v1_projects__ident__legal_provisions_get",
+  "tag": "legal",
+  "summary": "Captured provision text with locators"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/legal/treatment",
+  "op_id": "treatment_matrix_api_v1_projects__ident__legal_treatment_get",
+  "tag": "legal",
+  "summary": "Judicial treatment matrix"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/library/duplicates/merge",
+  "op_id": "merge_duplicates_api_v1_library_duplicates_merge_post",
+  "tag": "library",
+  "summary": "Merge two records into one, by hand"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/library/ingest",
+  "op_id": "library_ingest_api_v1_library_ingest_post",
+  "tag": "library",
+  "summary": "Ingest metadata (JSON rows or RIS/BibTeX/CSV text)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/library/search",
+  "op_id": "library_search_api_v1_library_search_post",
+  "tag": "library",
+  "summary": "Discovery through the enabled free providers only"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/library/uploads",
+  "op_id": "library_upload_api_v1_library_uploads_post",
+  "tag": "library",
+  "summary": "Store + extract an uploaded file (validated, default-confidential)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/library/{source_id}",
+  "op_id": "get_library_item_api_v1_library__source_id__get",
+  "tag": "library",
+  "summary": "One library record"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/library/{source_id}/screening",
+  "op_id": "set_screening_decision_api_v1_library__source_id__screening_post",
+  "tag": "library",
+  "summary": "Record a screening decision for one record"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/document-search",
+  "op_id": "search_documents_api_v1_projects__ident__document_search_get",
+  "tag": "library",
+  "summary": "Full-text search inside captured documents"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/documents",
+  "op_id": "list_documents_api_v1_projects__ident__documents_get",
+  "tag": "library",
+  "summary": "Stored documents"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/fulltext",
+  "op_id": "discover_fulltext_api_v1_projects__ident__fulltext_post",
+  "tag": "library",
+  "summary": "Look for open copies through free providers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/library/duplicates",
+  "op_id": "dedup_candidates_api_v1_projects__ident__library_duplicates_get",
+  "tag": "library",
+  "summary": "Dedup candidates for human review"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/library/network",
+  "op_id": "citation_network_api_v1_projects__ident__library_network_get",
+  "tag": "library",
+  "summary": "Citation-network snapshot"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/library/stats",
+  "op_id": "library_stats_api_v1_projects__ident__library_stats_get",
+  "tag": "library",
+  "summary": "Library composition"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/library/zotero",
+  "op_id": "zotero_status_api_v1_projects__ident__library_zotero_get",
+  "tag": "library",
+  "summary": "How Zotero is configured (makes no request)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/library/zotero/import",
+  "op_id": "zotero_import_api_v1_projects__ident__library_zotero_import_post",
+  "tag": "library",
+  "summary": "Import saved Zotero items as metadata"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/papers",
+  "op_id": "list_papers_api_v1_projects__ident__papers_get",
+  "tag": "library",
+  "summary": "Scholarly records with their screening state"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/screening/run",
+  "op_id": "run_screening_api_v1_projects__ident__screening_run_post",
+  "tag": "library",
+  "summary": "Apply stated criteria to the library"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/sources",
+  "op_id": "list_sources_api_v1_projects__ident__sources_get",
+  "tag": "library",
+  "summary": "Library records with honest filters"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/adaptations/{adaptation_id}",
+  "op_id": "get_adaptation_api_v1_manuscript_adaptations__adaptation_id__get",
+  "tag": "manuscript",
+  "summary": "One venue adaptation"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/adaptations/{adaptation_id}/approve",
+  "op_id": "approve_adaptation_api_v1_manuscript_adaptations__adaptation_id__approve_post",
+  "tag": "manuscript",
+  "summary": "Human approval of a venue adaptation"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/footnote-maps/{map_id}/footnotes.xml",
+  "op_id": "footnote_xml_api_v1_manuscript_footnote_maps__map_id__footnotes_xml_get",
+  "tag": "manuscript",
+  "summary": "The word/footnotes.xml part for a stored footnote map"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/packages/{package_id}",
+  "op_id": "get_package_api_v1_manuscript_packages__package_id__get",
+  "tag": "manuscript",
+  "summary": "One submission package"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/packages/{package_id}/approve",
+  "op_id": "approve_package_api_v1_manuscript_packages__package_id__approve_post",
+  "tag": "manuscript",
+  "summary": "Human final approval of a complete submission package"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/projects/{ident}/adaptations",
+  "op_id": "list_adaptations_api_v1_manuscript_projects__ident__adaptations_get",
+  "tag": "manuscript",
+  "summary": "Venue adaptations for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/projects/{ident}/adaptations",
+  "op_id": "create_adaptation_api_v1_manuscript_projects__ident__adaptations_post",
+  "tag": "manuscript",
+  "summary": "Create a venue adaptation (derivative of the neutral master)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/projects/{ident}/footnote-maps",
+  "op_id": "list_footnote_maps_api_v1_manuscript_projects__ident__footnote_maps_get",
+  "tag": "manuscript",
+  "summary": "Footnote maps for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/projects/{ident}/footnote-maps",
+  "op_id": "create_footnote_map_api_v1_manuscript_projects__ident__footnote_maps_post",
+  "tag": "manuscript",
+  "summary": "Build and store an OOXML footnote map"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/projects/{ident}/packages",
+  "op_id": "list_packages_api_v1_manuscript_projects__ident__packages_get",
+  "tag": "manuscript",
+  "summary": "Submission packages for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/projects/{ident}/packages",
+  "op_id": "assemble_package_api_v1_manuscript_projects__ident__packages_post",
+  "tag": "manuscript",
+  "summary": "Assemble or refresh a submission package with its versioned manifest"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manuscript/projects/{ident}/reviewer-responses",
+  "op_id": "list_reviewer_responses_api_v1_manuscript_projects__ident__reviewer_responses_get",
+  "tag": "manuscript",
+  "summary": "Reviewer responses for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/projects/{ident}/reviewer-responses",
+  "op_id": "create_reviewer_response_api_v1_manuscript_projects__ident__reviewer_responses_post",
+  "tag": "manuscript",
+  "summary": "Record a reviewer response"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manuscript/readiness",
+  "op_id": "readiness_api_v1_manuscript_readiness_post",
+  "tag": "manuscript",
+  "summary": "Compute readiness from the 10 review passes"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/manuscript",
+  "op_id": "get_manuscript_api_v1_projects__ident__manuscript_get",
+  "tag": "manuscript",
+  "summary": "Latest draft, its sections, coverage and posture"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/manuscript/assemble",
+  "op_id": "assemble_manuscript_api_v1_projects__ident__manuscript_assemble_post",
+  "tag": "manuscript",
+  "summary": "Join section rows into the body"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/manuscript/export",
+  "op_id": "manuscript_export_file_api_v1_projects__ident__manuscript_export_get",
+  "tag": "manuscript",
+  "summary": "One export format: text as JSON, .docx as bytes"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/manuscript/export-bundle",
+  "op_id": "create_export_bundle_api_v1_projects__ident__manuscript_export_bundle_post",
+  "tag": "manuscript",
+  "summary": "Write the export bundle under export_dir"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/manuscript/integrity",
+  "op_id": "manuscript_integrity_api_v1_projects__ident__manuscript_integrity_get",
+  "tag": "manuscript",
+  "summary": "Unresolved markers, empty footnotes, unverified claims (machine findings)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/manuscript/notes",
+  "op_id": "manuscript_notes_api_v1_projects__ident__manuscript_notes_get",
+  "tag": "manuscript",
+  "summary": "The numbered note plan for the draft"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/publication/spec",
+  "op_id": "publication_spec_api_v1_publication_spec_get",
+  "tag": "manuscript",
+  "summary": "Review passes, readiness rules and the 16-artifact manifest"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/backups",
+  "op_id": "backups_api_v1_ops_backups_get",
+  "tag": "operations",
+  "summary": "Backups on disk, newest first"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/backups",
+  "op_id": "create_backup_api_v1_ops_backups_post",
+  "tag": "operations",
+  "summary": "Create a verified online backup"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/backups/restore",
+  "op_id": "restore_backup_api_v1_ops_backups_restore_post",
+  "tag": "operations",
+  "summary": "Restore a verified backup (human, confirm RESTORE)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/backups/{name}/verify",
+  "op_id": "verify_backup_api_v1_ops_backups__name__verify_post",
+  "tag": "operations",
+  "summary": "Verify a backup without changing anything"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/cache-cleanup",
+  "op_id": "cache_cleanup_api_v1_ops_cache_cleanup_post",
+  "tag": "operations",
+  "summary": "Remove reusable cache files (dry run by default)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/diagnostics",
+  "op_id": "diagnostics_api_v1_ops_diagnostics_get",
+  "tag": "operations",
+  "summary": "One read-only picture of the whole workstation"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/diagnostics/export",
+  "op_id": "diagnostics_export_api_v1_ops_diagnostics_export_post",
+  "tag": "operations",
+  "summary": "Write a secret-free diagnostic report after an explicit preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/diagnostics/preview",
+  "op_id": "diagnostics_preview_api_v1_ops_diagnostics_preview_get",
+  "tag": "operations",
+  "summary": "Preview the diagnostic report without writing any file"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/integrity-check",
+  "op_id": "integrity_check_api_v1_ops_integrity_check_post",
+  "tag": "operations",
+  "summary": "SQLite integrity and foreign-key checks"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/logs",
+  "op_id": "logs_api_v1_ops_logs_get",
+  "tag": "operations",
+  "summary": "The redacted tail of the rotating application log"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/maintenance/jobs",
+  "op_id": "maintenance_jobs_api_v1_ops_maintenance_jobs_get",
+  "tag": "operations",
+  "summary": "Platform-level maintenance schedules"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/maintenance/jobs",
+  "op_id": "create_maintenance_job_api_v1_ops_maintenance_jobs_post",
+  "tag": "operations",
+  "summary": "Define a platform maintenance job (starts disabled)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/projects/import",
+  "op_id": "import_project_api_v1_ops_projects_import_post",
+  "tag": "operations",
+  "summary": "Import a verified bundle as a new project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/projects/{ident}/export",
+  "op_id": "export_project_api_v1_ops_projects__ident__export_get",
+  "tag": "operations",
+  "summary": "Export one project as a checksummed bundle"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/recovery",
+  "op_id": "recovery_api_v1_ops_recovery_get",
+  "tag": "operations",
+  "summary": "What was interrupted, what is resumable, what to do next"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ops/recovery/reconcile",
+  "op_id": "reconcile_api_v1_ops_recovery_reconcile_post",
+  "tag": "operations",
+  "summary": "Mark possibly interrupted runs FAILED (human)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/storage",
+  "op_id": "storage_api_v1_ops_storage_get",
+  "tag": "operations",
+  "summary": "Sizes on disk, and what is never deleted automatically"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/ops/version",
+  "op_id": "version_api_v1_ops_version_get",
+  "tag": "operations",
+  "summary": "Application, database and bundle format versions"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities",
+  "op_id": "list_opportunities_api_v1_opportunities_get",
+  "tag": "opportunities",
+  "summary": "The Opportunity Register"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities/candidates",
+  "op_id": "list_candidates_api_v1_opportunities_candidates_get",
+  "tag": "opportunities",
+  "summary": "Research candidates"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities/candidates/{candidate_id}",
+  "op_id": "get_candidate_api_v1_opportunities_candidates__candidate_id__get",
+  "tag": "opportunities",
+  "summary": "One research candidate"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/candidates/{candidate_id}/commit",
+  "op_id": "commit_candidate_api_v1_opportunities_candidates__candidate_id__commit_post",
+  "tag": "opportunities",
+  "summary": "Human topic approval: commit a qualified candidate to a new project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/candidates/{candidate_id}/decision",
+  "op_id": "decide_candidate_api_v1_opportunities_candidates__candidate_id__decision_post",
+  "tag": "opportunities",
+  "summary": "Human qualification decision (QUALIFY, HOLD or REJECT)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/discover",
+  "op_id": "discover_from_profile_api_v1_opportunities_discover_post",
+  "tag": "opportunities",
+  "summary": "Engine A: discover research opportunities from the saved profile"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities/discovery-runs",
+  "op_id": "list_discovery_runs_api_v1_opportunities_discovery_runs_get",
+  "tag": "opportunities",
+  "summary": "Durable discovery runs"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities/discovery-runs/{run_id}",
+  "op_id": "get_discovery_run_api_v1_opportunities_discovery_runs__run_id__get",
+  "tag": "opportunities",
+  "summary": "One discovery run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/external",
+  "op_id": "discover_external_api_v1_opportunities_external_post",
+  "tag": "opportunities",
+  "summary": "Engine B: register external CFPs, conferences, grants and consultancies"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/intake",
+  "op_id": "user_initiated_intake_api_v1_opportunities_intake_post",
+  "tag": "opportunities",
+  "summary": "Engine C: register a user-initiated topic or call as intake"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/opportunities/{opportunity_id}",
+  "op_id": "get_opportunity_api_v1_opportunities__opportunity_id__get",
+  "tag": "opportunities",
+  "summary": "One opportunity with sources and candidates"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/{opportunity_id}/candidates",
+  "op_id": "attach_candidate_api_v1_opportunities__opportunity_id__candidates_post",
+  "tag": "opportunities",
+  "summary": "Attach a research candidate to an opportunity"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/opportunities/{opportunity_id}/state",
+  "op_id": "change_opportunity_state_api_v1_opportunities__opportunity_id__state_post",
+  "tag": "opportunities",
+  "summary": "Change an opportunity's pipeline state"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/qualification/assessments/{assessment_id}",
+  "op_id": "get_assessment_api_v1_qualification_assessments__assessment_id__get",
+  "tag": "opportunities",
+  "summary": "One qualification assessment"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/qualification/assessments/{assessment_id}/review",
+  "op_id": "review_assessment_api_v1_qualification_assessments__assessment_id__review_post",
+  "tag": "opportunities",
+  "summary": "Human review of an assessment (never alters the computed score)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/qualification/candidates/{candidate_id}",
+  "op_id": "candidate_assessment_api_v1_qualification_candidates__candidate_id__get",
+  "tag": "opportunities",
+  "summary": "Latest assessment for a candidate"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/qualification/candidates/{candidate_id}/assess",
+  "op_id": "assess_candidate_api_v1_qualification_candidates__candidate_id__assess_post",
+  "tag": "opportunities",
+  "summary": "Compute and store a deterministic ROQE assessment for a candidate"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/qualification/rank",
+  "op_id": "rank_candidates_api_v1_qualification_rank_get",
+  "tag": "opportunities",
+  "summary": "Rank assessed candidates and test leader stability"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/qualification/rubric",
+  "op_id": "qualification_rubric_api_v1_qualification_rubric_get",
+  "tag": "opportunities",
+  "summary": "ROQE rubric, gates, ECI components and thresholds"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/originality",
+  "op_id": "list_reports_api_v1_projects__ident__originality_get",
+  "tag": "originality",
+  "summary": "Stored findings, latest first"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/originality/assess",
+  "op_id": "assess_api_v1_projects__ident__originality_assess_post",
+  "tag": "originality",
+  "summary": "Run the overlap assessment"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/originality/markdown",
+  "op_id": "report_markdown_api_v1_projects__ident__originality_markdown_get",
+  "tag": "originality",
+  "summary": "A report as reviewable markdown"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/originality/overlap",
+  "op_id": "overlap_api_v1_projects__ident__originality_overlap_get",
+  "tag": "originality",
+  "summary": "Per-record overlap signal"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/originality/{report_id}/review",
+  "op_id": "review_report_api_v1_projects__ident__originality__report_id__review_post",
+  "tag": "originality",
+  "summary": "Record a human verdict on a finding"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/pipeline",
+  "op_id": "pipeline_overview_api_v1_projects__ident__pipeline_get",
+  "tag": "pipeline",
+  "summary": "Workflow shape joined with persisted step state"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/pipeline/checkpoints",
+  "op_id": "checkpoints_api_v1_projects__ident__pipeline_checkpoints_get",
+  "tag": "pipeline",
+  "summary": "Stored resumable progress"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/pipeline/resume",
+  "op_id": "pipeline_resume_api_v1_projects__ident__pipeline_resume_post",
+  "tag": "pipeline",
+  "summary": "Queue a re-plan and continue"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/pipeline/run",
+  "op_id": "pipeline_run_api_v1_projects__ident__pipeline_run_post",
+  "tag": "pipeline",
+  "summary": "Queue the workflow (never auto-approving)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/runs",
+  "op_id": "list_runs_api_v1_projects__ident__runs_get",
+  "tag": "pipeline",
+  "summary": "Run history for a project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks",
+  "op_id": "list_tasks_api_v1_projects__ident__tasks_get",
+  "tag": "pipeline",
+  "summary": "All tasks for a project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/runs/{run_id}/tasks",
+  "op_id": "run_tasks_api_v1_runs__run_id__tasks_get",
+  "tag": "pipeline",
+  "summary": "Task rows belonging to one run's project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/planning/summary",
+  "op_id": "planning_summary_api_v1_projects__ident__planning_summary_get",
+  "tag": "planning",
+  "summary": "Topic and protocol state for one tab header"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/protocol",
+  "op_id": "get_protocol_api_v1_projects__ident__protocol_get",
+  "tag": "planning",
+  "summary": "The current research protocol, field by field"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/protocol/generate",
+  "op_id": "generate_protocol_api_v1_projects__ident__protocol_generate_post",
+  "tag": "planning",
+  "summary": "Write a protocol version from recorded rows"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/protocol/history",
+  "op_id": "protocol_history_api_v1_projects__ident__protocol_history_get",
+  "tag": "planning",
+  "summary": "Every protocol version, newest first"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/protocol/markdown",
+  "op_id": "protocol_markdown_api_v1_projects__ident__protocol_markdown_get",
+  "tag": "planning",
+  "summary": "The current protocol as markdown"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/projects/{ident}/protocol/{code}",
+  "op_id": "edit_protocol_api_v1_projects__ident__protocol__code__patch",
+  "tag": "planning",
+  "summary": "Apply a researcher's edits as a new version"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/protocol/{code}/approve",
+  "op_id": "approve_protocol_api_v1_projects__ident__protocol__code__approve_post",
+  "tag": "planning",
+  "summary": "Approve or reject a protocol (human only)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/topics",
+  "op_id": "list_topics_api_v1_projects__ident__topics_get",
+  "tag": "planning",
+  "summary": "Candidate research topics, with their scores"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/topics/generate",
+  "op_id": "generate_topics_api_v1_projects__ident__topics_generate_post",
+  "tag": "planning",
+  "summary": "Derive candidate topics from project records"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/topics/{code}",
+  "op_id": "get_topic_api_v1_projects__ident__topics__code__get",
+  "tag": "planning",
+  "summary": "One candidate topic in full"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/topics/{code}/decision",
+  "op_id": "decide_topic_api_v1_projects__ident__topics__code__decision_post",
+  "tag": "planning",
+  "summary": "Approve or reject a candidate (human only)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/topics/{code}/promote",
+  "op_id": "promote_topic_api_v1_projects__ident__topics__code__promote_post",
+  "tag": "planning",
+  "summary": "Promote an approved topic to a research question"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio",
+  "op_id": "list_portfolios_api_v1_portfolio_get",
+  "tag": "portfolio",
+  "summary": "Portfolios (the default verified-research portfolio is created on first read)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/portfolio",
+  "op_id": "create_portfolio_api_v1_portfolio_post",
+  "tag": "portfolio",
+  "summary": "Create a portfolio"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio/items",
+  "op_id": "list_items_api_v1_portfolio_items_get",
+  "tag": "portfolio",
+  "summary": "Portfolio items"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/portfolio/items",
+  "op_id": "add_item_api_v1_portfolio_items_post",
+  "tag": "portfolio",
+  "summary": "Add an item to a portfolio (starts PENDING_VERIFICATION)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio/items/{item_id}",
+  "op_id": "get_item_api_v1_portfolio_items__item_id__get",
+  "tag": "portfolio",
+  "summary": "One portfolio item"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/portfolio/items/{item_id}/verify",
+  "op_id": "verify_item_api_v1_portfolio_items__item_id__verify_post",
+  "tag": "portfolio",
+  "summary": "Human verification of a portfolio record (requires the verifying reference)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio/value-estimates",
+  "op_id": "list_values_api_v1_portfolio_value_estimates_get",
+  "tag": "portfolio",
+  "summary": "Typed value estimates"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/portfolio/value-estimates",
+  "op_id": "add_value_api_v1_portfolio_value_estimates_post",
+  "tag": "portfolio",
+  "summary": "Record a typed value estimate"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio/value-summary",
+  "op_id": "value_summary_api_v1_portfolio_value_summary_get",
+  "tag": "portfolio",
+  "summary": "Value summary separated by estimate type"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/portfolio/{portfolio_id}/monitoring",
+  "op_id": "monitoring_api_v1_portfolio__portfolio_id__monitoring_get",
+  "tag": "portfolio",
+  "summary": "Opt-in bounded monitoring summary (counts only, no external calls)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profile",
+  "op_id": "read_profile_api_v1_profile_get",
+  "tag": "profile",
+  "summary": "The saved researcher profile"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/profile",
+  "op_id": "write_profile_api_v1_profile_put",
+  "tag": "profile",
+  "summary": "Create or update the saved researcher profile"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profile/defaults",
+  "op_id": "read_profile_defaults_api_v1_profile_defaults_get",
+  "tag": "profile",
+  "summary": "The shipped default research profile"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profile/history",
+  "op_id": "read_profile_history_api_v1_profile_history_get",
+  "tag": "profile",
+  "summary": "Version history of the saved researcher profile"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile/reset",
+  "op_id": "reset_profile_api_v1_profile_reset_post",
+  "tag": "profile",
+  "summary": "Restore the shipped default profile as a new version"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile/revert",
+  "op_id": "revert_profile_api_v1_profile_revert_post",
+  "tag": "profile",
+  "summary": "Restore an earlier profile version as a new version"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profiles/versions",
+  "op_id": "list_profile_versions_api_v1_profiles_versions_get",
+  "tag": "profiles",
+  "summary": "Immutable ResearchProfileVersion snapshots"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profiles/versions/verify",
+  "op_id": "verify_profile_versions_api_v1_profiles_versions_verify_get",
+  "tag": "profiles",
+  "summary": "Recompute every snapshot hash and report gaps"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profiles/versions/{version}",
+  "op_id": "get_profile_version_api_v1_profiles_versions__version__get",
+  "tag": "profiles",
+  "summary": "One immutable profile version snapshot"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/profiles/versions/{version}/diff",
+  "op_id": "diff_profile_version_api_v1_profiles_versions__version__diff_get",
+  "tag": "profiles",
+  "summary": "Stored diff for one profile version"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects",
+  "op_id": "list_projects_api_v1_projects_get",
+  "tag": "projects",
+  "summary": "List research projects"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects",
+  "op_id": "create_project_api_v1_projects_post",
+  "tag": "projects",
+  "summary": "Create a research project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/sample",
+  "op_id": "seed_sample_project_api_v1_projects_sample_post",
+  "tag": "projects",
+  "summary": "Seed the labelled sample research project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/sample/exists",
+  "op_id": "sample_project_state_api_v1_projects_sample_exists_get",
+  "tag": "projects",
+  "summary": "Report whether the labelled sample project is on file"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/projects/{ident}",
+  "op_id": "delete_project_api_v1_projects__ident__delete",
+  "tag": "projects",
+  "summary": "Delete ONE project, with its code as confirmation"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}",
+  "op_id": "get_project_api_v1_projects__ident__get",
+  "tag": "projects",
+  "summary": "Get one project (code or id)"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/projects/{ident}",
+  "op_id": "patch_project_api_v1_projects__ident__patch",
+  "tag": "projects",
+  "summary": "Update project metadata"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/overview",
+  "op_id": "overview_api_v1_projects__ident__overview_get",
+  "tag": "projects",
+  "summary": "Everything a caller needs in one view"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/stage",
+  "op_id": "set_stage_api_v1_projects__ident__stage_post",
+  "tag": "projects",
+  "summary": "Move the project to a named stage"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/gaps",
+  "op_id": "list_gaps_api_v1_projects__ident__gaps_get",
+  "tag": "questions",
+  "summary": "Research gaps found by the pipeline"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/gaps/{gap_id}/competing-work",
+  "op_id": "add_competing_work_api_v1_projects__ident__gaps__gap_id__competing_work_post",
+  "tag": "questions",
+  "summary": "Record the closest work against a gap"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/gaps/{gap_id}/review",
+  "op_id": "review_gap_api_v1_projects__ident__gaps__gap_id__review_post",
+  "tag": "questions",
+  "summary": "Record a human view of a gap"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/questions",
+  "op_id": "list_questions_api_v1_projects__ident__questions_get",
+  "tag": "questions",
+  "summary": "List research questions"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/questions",
+  "op_id": "create_question_api_v1_projects__ident__questions_post",
+  "tag": "questions",
+  "summary": "Add a research question"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/stages",
+  "op_id": "stages_api_v1_projects__ident__stages_get",
+  "tag": "questions",
+  "summary": "The 16 stage identifiers"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/questions/{qid}",
+  "op_id": "delete_question_api_v1_questions__qid__delete",
+  "tag": "questions",
+  "summary": "Remove a research question"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/questions/{qid}",
+  "op_id": "get_question_api_v1_questions__qid__get",
+  "tag": "questions",
+  "summary": "One research question"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/questions/{qid}",
+  "op_id": "patch_question_api_v1_questions__qid__patch",
+  "tag": "questions",
+  "summary": "Update a research question"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/change-requests/{request_id}/decide",
+  "op_id": "decide_change_request_api_v1_research_control_change_requests__request_id__decide_post",
+  "tag": "research-control",
+  "summary": "Human decision on a change request; approval marks outputs stale"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/charter-versions/{version_id}",
+  "op_id": "get_charter_version_api_v1_research_control_charter_versions__version_id__get",
+  "tag": "research-control",
+  "summary": "One charter version"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/charter-versions/{version_id}/approve",
+  "op_id": "approve_charter_version_api_v1_research_control_charter_versions__version_id__approve_post",
+  "tag": "research-control",
+  "summary": "Human approval of a charter version (marks affected outputs stale)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/iterations/{iteration_id}",
+  "op_id": "get_iteration_api_v1_research_control_iterations__iteration_id__get",
+  "tag": "research-control",
+  "summary": "One research iteration"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/iterations/{iteration_id}/complete",
+  "op_id": "complete_iteration_api_v1_research_control_iterations__iteration_id__complete_post",
+  "tag": "research-control",
+  "summary": "Complete an iteration with one of the ARCS outcomes"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/projects/{ident}/change-requests",
+  "op_id": "list_change_requests_api_v1_research_control_projects__ident__change_requests_get",
+  "tag": "research-control",
+  "summary": "Change requests for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/projects/{ident}/change-requests",
+  "op_id": "create_change_request_api_v1_research_control_projects__ident__change_requests_post",
+  "tag": "research-control",
+  "summary": "Create a change request (never deletes prior work)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/projects/{ident}/charter",
+  "op_id": "latest_charter_api_v1_research_control_projects__ident__charter_get",
+  "tag": "research-control",
+  "summary": "Latest Research Charter version for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/projects/{ident}/charter",
+  "op_id": "propose_charter_api_v1_research_control_projects__ident__charter_post",
+  "tag": "research-control",
+  "summary": "Propose a new charter version (material changes stay pending human approval)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/projects/{ident}/iterations",
+  "op_id": "list_iterations_api_v1_research_control_projects__ident__iterations_get",
+  "tag": "research-control",
+  "summary": "Research iterations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/projects/{ident}/iterations",
+  "op_id": "start_iteration_api_v1_research_control_projects__ident__iterations_post",
+  "tag": "research-control",
+  "summary": "Start a research iteration against the approved charter"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/projects/{ident}/overview",
+  "op_id": "project_overview_api_v1_research_control_projects__ident__overview_get",
+  "tag": "research-control",
+  "summary": "Charter, iterations, change requests and stale outputs for a project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-control/projects/{ident}/stale-outputs",
+  "op_id": "list_stale_outputs_api_v1_research_control_projects__ident__stale_outputs_get",
+  "tag": "research-control",
+  "summary": "Stale output marks for a project"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-control/stale-outputs/{mark_id}/clear",
+  "op_id": "clear_stale_output_api_v1_research_control_stale_outputs__mark_id__clear_post",
+  "tag": "research-control",
+  "summary": "Human clears a stale mark after reviewing the output"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-tools",
+  "op_id": "list_tools_api_v1_research_tools_get",
+  "tag": "research-tools",
+  "summary": "The external research tool registry with honest statuses"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-tools/capability-snapshot",
+  "op_id": "latest_snapshot_api_v1_research_tools_capability_snapshot_get",
+  "tag": "research-tools",
+  "summary": "Latest stored provider/tool capability snapshot"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/capability-snapshot",
+  "op_id": "capture_snapshot_api_v1_research_tools_capability_snapshot_post",
+  "tag": "research-tools",
+  "summary": "Capture and store a snapshot of tools and scholarly providers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-tools/runs",
+  "op_id": "list_runs_api_v1_research_tools_runs_get",
+  "tag": "research-tools",
+  "summary": "Recorded external tool runs (imports/exports)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/zotero/health-check",
+  "op_id": "zotero_health_check_api_v1_research_tools_zotero_health_check_post",
+  "tag": "research-tools",
+  "summary": "Probe the Zotero local API on loopback (read-only) and record the result"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/research-tools/{tool_id}",
+  "op_id": "get_tool_api_v1_research_tools__tool_id__get",
+  "tag": "research-tools",
+  "summary": "One research tool and its configured status"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/{tool_id}/health-check",
+  "op_id": "health_check_api_v1_research_tools__tool_id__health_check_post",
+  "tag": "research-tools",
+  "summary": "Run an implemented health probe (only tools with a real probe respond)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/{tool_id}/method-check",
+  "op_id": "method_check_api_v1_research_tools__tool_id__method_check_post",
+  "tag": "research-tools",
+  "summary": "Check whether a tool supports a common adapter method"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/{tool_id}/runs",
+  "op_id": "record_run_api_v1_research_tools__tool_id__runs_post",
+  "tag": "research-tools",
+  "summary": "Record an external tool run or import/export"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/research-tools/{tool_id}/status",
+  "op_id": "set_tool_status_api_v1_research_tools__tool_id__status_post",
+  "tag": "research-tools",
+  "summary": "Set a tool's connection status"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/source-access/cases",
+  "op_id": "list_cases_api_v1_source_access_cases_get",
+  "tag": "source-access",
+  "summary": "Source access cases"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/source-access/cases",
+  "op_id": "create_case_api_v1_source_access_cases_post",
+  "tag": "source-access",
+  "summary": "Open a source access case (rights start UNKNOWN)"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/source-access/cases/{case_id}",
+  "op_id": "get_case_api_v1_source_access_cases__case_id__get",
+  "tag": "source-access",
+  "summary": "One source access case with rights and attempts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/source-access/cases/{case_id}/attempts",
+  "op_id": "record_attempt_api_v1_source_access_cases__case_id__attempts_post",
+  "tag": "source-access",
+  "summary": "Record one lawful access waterfall step"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/source-access/cases/{case_id}/enforce",
+  "op_id": "enforce_action_api_v1_source_access_cases__case_id__enforce_post",
+  "tag": "source-access",
+  "summary": "Check whether an action is permitted by the recorded rights"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/source-access/cases/{case_id}/rights",
+  "op_id": "record_rights_api_v1_source_access_cases__case_id__rights_post",
+  "tag": "source-access",
+  "summary": "Record a version-kind rights profile"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/source-access/waterfall",
+  "op_id": "access_waterfall_api_v1_source_access_waterfall_get",
+  "tag": "source-access",
+  "summary": "The 10-step lawful access waterfall and policy"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/health",
+  "op_id": "health_api_v1_health_get",
+  "tag": "system",
+  "summary": "What the platform can actually reach right now"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/providers",
+  "op_id": "providers_api_v1_providers_get",
+  "tag": "system",
+  "summary": "Provider registry — free sources only"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/schema",
+  "op_id": "schema_state_api_v1_schema_get",
+  "tag": "system",
+  "summary": "The migration ledger, plus any schema drift"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/settings",
+  "op_id": "read_settings_api_v1_settings_get",
+  "tag": "system",
+  "summary": "Effective settings, redacted"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/stats",
+  "op_id": "stats_api_v1_stats_get",
+  "tag": "system",
+  "summary": "Database statistics plus library statistics per project"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/system/capabilities",
+  "op_id": "capabilities_api_v1_system_capabilities_get",
+  "tag": "system",
+  "summary": "Read-only capability, budget, config and backup snapshot"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/system/data-transfer",
+  "op_id": "data_transfer_api_v1_system_data_transfer_get",
+  "tag": "system",
+  "summary": "What an external model transfer would send, where, and under which approval"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/system/model",
+  "op_id": "model_status_api_v1_system_model_get",
+  "tag": "system",
+  "summary": "Ask the local runtime what it can actually run"
+ }
+]

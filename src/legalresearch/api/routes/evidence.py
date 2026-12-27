@@ -34,6 +34,7 @@ from legalresearch.domain.enums import (
 from legalresearch.evidence import ledger
 from legalresearch.evidence.ledger import RELATIONS, LEDGER_COLUMNS, VerificationDenied
 from legalresearch.services import projects as project_service
+from legalresearch.services import versioning
 
 router = APIRouter(tags=["evidence"])
 
@@ -105,6 +106,11 @@ class VerificationBody(BaseModel):
     actor: str = Field(min_length=1, description="the named human reviewer — required")
     note: str = ""
     reviewer_status: str | None = None
+    expected_status: str = Field(
+        default="",
+        description="optional precondition: the verification status the caller believes the row "
+                    "still carries. A mismatch answers 409 stale_version instead of overwriting a "
+                    "sign-off the caller never saw. ``If-Match`` carries the same value.")
 
 
 def _iso(value: Any) -> str:
@@ -125,6 +131,11 @@ def claim_row(claim: models.ExtractedClaim, summary: ledger.SupportSummary | Non
         "question_code": claim.question_code,
         "thesis_link": claim.thesis_link,
         "verification_status": str(claim.verification_status or ""),
+        # The value a later verification may name as its precondition. The status is the version:
+        # it is what a reviewer read, it changes exactly when a sign-off is worth protecting, and
+        # it needs no column.
+        "verification_version": str(claim.verification_status or ""),
+        "etag": f'"{claim.verification_status}"',
         "reviewer_status": str(claim.reviewer_status or ""),
         "needs_pinpoint": bool(claim.needs_pinpoint),
         "disputed": bool(claim.disputed),
@@ -485,7 +496,20 @@ def verify_claim(
     """
     claim = _claim_or_404(session, claim_id)
     target = deps.coerce_or_400(body.status, VerificationStatus, "status")
+    want = deps.version_precondition(request, body.expected_status,
+                                     enum_cls=VerificationStatus, field="expected_status")
     actor, actor_kind = deps.human_signature(body.actor, request)
+    if actor_kind != "USER":
+        # Named here rather than left to the ledger's own refusal so an automated signer gets the
+        # rule instead of a state-specific message, and so the version below is never compared (and
+        # never confirmed) for a caller that could not write the row in the first place.
+        return deps.refuse(
+            403, "human_actor_required",
+            f"only a named human may record a claim verification; {actor!r} is treated as an "
+            "automated signer",
+            claim=claim.code, control="evidence.ledger HUMAN_ONLY_STATUSES")
+    # A stale human write raises 409 stale_version from here; nothing on the row has moved by then.
+    versioning.check_state(claim.verification_status, want, resource="claim", identity=claim.code)
     reviewer = deps.coerce_or_400(body.reviewer_status, ReviewerStatus, "reviewer_status") \
         if body.reviewer_status else None
     try:
@@ -500,6 +524,7 @@ def verify_claim(
     ok, blockers = ledger.can_verify(session, claim.id)
     return {"status": "recorded", "claim": claim_row(row, ledger.support_summary(session, row.id)),
             "verification_status": str(row.verification_status),
+            "expected_status": want,
             "signed_by": actor, "signed_as": "human",
             "preconditions_now_met": ok, "remaining_blockers": blockers,
             "note": "the ledger records who signed and when; a later edit to the claim text "
@@ -529,7 +554,17 @@ def verify_source(
 ) -> dict:
     source = deps.row_or_404(session.get(models.ResearchSource, source_id), "library source", source_id)
     target = deps.coerce_or_400(body.status, VerificationStatus, "status")
+    want = deps.version_precondition(request, body.expected_status,
+                                     enum_cls=VerificationStatus, field="expected_status")
     actor, actor_kind = deps.human_signature(body.actor, request)
+    if actor_kind != "USER":
+        return deps.refuse(
+            403, "human_actor_required",
+            f"only a named human may record a source verification; {actor!r} is treated as an "
+            "automated signer",
+            source=source.code, control="evidence.ledger HUMAN_ONLY_STATUSES")
+    versioning.check_state(source.verification_status, want, resource="library source",
+                           identity=source.code)
     try:
         row = ledger.set_source_verification(session, source.id, target, actor=actor,
                                             actor_kind=actor_kind, note=body.note.strip())
@@ -540,6 +575,9 @@ def verify_source(
         return deps.refuse(400, "verification_rejected", str(exc))
     return {"status": "recorded", "source_code": row.code,
             "verification_status": str(row.verification_status),
+            "verification_version": str(row.verification_status),
+            "etag": f'"{row.verification_status}"',
+            "expected_status": want,
             "verified_by": row.verified_by, "verified_at": _iso(row.verified_at),
             "signed_as": "human",
             "note": "verification here is about this record (its metadata and text), not about "

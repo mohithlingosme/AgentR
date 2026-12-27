@@ -1,0 +1,63 @@
+req_id,requirement,source_wave,mapped_goal_count,mapped_goal_ids
+REQ-001,"Separate user idea, autonomous research discovery and external opportunity intake.",P1,10,LRAI-AUD-006 LRAI-DB-001 LRAI-OPP-003 LRAI-OPP-004 LRAI-OPP-010 LRAI-PRD-001 LRAI-REL-002 LRAI-TST-003 LRAI-TST-012 LRAI-UX-001
+REQ-002,Common opportunity register retains origin/provenance/deadline.,P1,6,LRAI-AUD-006 LRAI-DB-001 LRAI-OPP-002 LRAI-OPP-006 LRAI-TST-012 LRAI-UX-002
+REQ-003,Versioned Research Intelligence Profile. P1,,6,LRAI-AUD-006 LRAI-CFG-001 LRAI-DB-001 LRAI-OPP-001 LRAI-TST-012 LRAI-UX-001
+REQ-004,Research candidates are not automatically promoted to projects.,P1,4,LRAI-AUD-006 LRAI-PRD-001 LRAI-TST-012 LRAI-UX-002
+REQ-005,Bounded preliminary feasibility precedes topic approval.,P1,3,LRAI-AUD-006 LRAI-OPP-008 LRAI-TST-012
+REQ-006,"Prior-art search records exact queries, providers, dates and limits.",P1/P2,6,LRAI-AUD-006 LRAI-INT-003 LRAI-OPP-007 LRAI-PRD-006 LRAI-ROQE-003 LRAI-TST-012
+REQ-007,"Gap assessment includes closest works, citation expansion and contrary work.",P2,5,LRAI-AUD-006 LRAI-EVD-004 LRAI-INT-003 LRAI-PRD-007 LRAI-TST-012
+REQ-008,No novelty claim from empty/failed search.,P2,3,LRAI-AUD-006 LRAI-PRD-007 LRAI-TST-012
+REQ-009,ROQE uses non-compensatory gates G1­ G8.,P2,8,LRAI-AUD-003 LRAI-AUD-006 LRAI-ROQE-002 LRAI-ROQE-005 LRAI-TST-002 LRAI-TST-009 LRAI-TST-012 LRAI-UX-003
+REQ-010,ROQE has versioned 100-point rubric and anchored 0­5 ratings.,P2,5,LRAI-AUD-003 LRAI-AUD-006 LRAI-TST-009 LRAI-TST-012 LRAI-UX-003
+REQ-011,Deterministic score calculation; LLM cannot set final score.,P2,5,LRAI-AUD-006 LRAI-ENG-006 LRAI-ROQE-008 LRAI-TST-009 LRAI-TST-012
+REQ-012,"Every score/gate has evidence, rationale, limitations and assessor. TST-012",P2,6,LRAI-AUD-006 LRAI-DB-004 LRAI-ENG-006 LRAI-ROQE-001 LRAI-TST-009 LRAI-UX-003
+REQ-013,ECI is separate and is not probability. P2,,5,LRAI-AUD-003 LRAI-AUD-006 LRAI-TST-009 LRAI-TST-012 LRAI-UX-003
+REQ-014,Sensitivity analysis reports ranking stability and scenarios.,P2,4,LRAI-AUD-006 LRAI-ROQE-009 LRAI-TST-009 LRAI-TST-012
+REQ-015,No passing candidate means no recommendation; no threshold lowering. REL-002,P2,6,LRAI-AUD-006 LRAI-OPP-010 LRAI-TST-009 LRAI-TST-012 LRAI-UX-001 LRAI-UX-003
+REQ-016,Rejected candidates remain in history and can be reassessed on new evidence. REQ ID Requirement from source specification,P2,5,LRAI-AUD-006 LRAI-ROQE-001 LRAI-TST-009 LRAI-TST-012 LRAI-UX-003
+REQ-017,SARRE distinguishes read/retrieve/process/TDM/retain/export permissions.,P2,11,LRAI-AUD-006 LRAI-DB-001 LRAI-INT-006 LRAI-ROQE-004 LRAI-SARRE-001 LRAI-SARRE-007 LRAI-SEC-007 LRAI-SEC-008 LRAI-TST-003 LRAI-TST-007 LRAI-TST-012
+REQ-018,Source location/version/licence/access method are recorded. TST-012,P2,11,LRAI-AUD-006 LRAI-DB-003 LRAI-DB-005 LRAI-EVD-006 LRAI-INT-003 LRAI-SARRE-001 LRAI-SARRE-007 LRAI-SEC-004 LRAI-SEC-007 LRAI-UX-006 LRAI-UX-007
+REQ-019,Metadata/abstract/full text/accepted manuscript/version of record are distinct.,P2,5,LRAI-AUD-006 LRAI-EVD-006 LRAI-SARRE-002 LRAI-TST-012 LRAI-UX-006
+REQ-020,Paywall/auth/CAPTCHA/WAF/rate-limit bypass is prohibited. REL-002,P0/P2,6,LRAI-AUD-006 LRAI-INT-006 LRAI-ROQE-006 LRAI-TST-007 LRAI-TST-012 LRAI-UX-007
+REQ-021,Critical missing source creates blocker and impact report.,P2,5,LRAI-AUD-006 LRAI-ROQE-004 LRAI-SARRE-004 LRAI-SEC-007 LRAI-TST-012
+REQ-022,User-authorised manual access/upload supported with provenance/rights review.,P2,6,LRAI-AUD-006 LRAI-INT-004 LRAI-INT-006 LRAI-SARRE-003 LRAI-SARRE-008 LRAI-TST-012
+REQ-023,"Journal landscape early, compatibility provisional, final target after findings.",P2,3,LRAI-AUD-006 LRAI-JRN-001 LRAI-UX-010
+REQ-024,Venue legitimacy and paper suitability are independent. Existing/P2 UX-010,,2,LRAI-AUD-006 LRAI-JRN-002
+REQ-025,Existing eight-factor journal fit and twelve due-diligence dimensions reused. Existing,,4,LRAI-AUD-003 LRAI-AUD-006 LRAI-JRN-003 LRAI-UX-010
+REQ-026,CFP UI extends current subsystem rather than duplicating it.,P2,4,LRAI-AUD-006 LRAI-OPP-003 LRAI-UX-002 LRAI-UX-010
+REQ-027,Research Charter is versioned and approval-bound. P3,,6,LRAI-ARCS-008 LRAI-AUD-006 LRAI-DB-001 LRAI-PRD-001 LRAI-REL-002 LRAI-TST-003
+REQ-028,"ResearchIteration records objective, evidence, objections and sufficiency. P3",,4,LRAI-ARCS-002 LRAI-ARCS-008 LRAI-AUD-006 LRAI-UX-008
+REQ-029,Minor refinement within charter is audited.,,2,LRAI-ARCS-003 LRAI-AUD-006
+REQ-030,Material thesis/method/jurisdiction/scope/data/bu dget changes need approval. P3 REL-002,,6,LRAI-ARCS-004 LRAI-AUD-006 LRAI-PRD-004 LRAI-TST-002 LRAI-UX-004 LRAI-UX-008
+REQ-031,Affected claims/sections marked stale after material change. P3,,3,LRAI-ARCS-005 LRAI-AUD-006 LRAI-UX-008
+REQ-032,Research-cycle stopping rules explicit and auditable. P3,,4,LRAI-ARCS-006 LRAI-ARCS-008 LRAI-AUD-006 LRAI-TST-002
+REQ-033,Methods can be combined and require rationale/integration. P3,,5,LRAI-AUD-006 LRAI-MTH-002 LRAI-MTH-004 LRAI-MTH-006 LRAI-ROQE-005
+REQ-034,"Empirical methods include ethics, consent, sampling and data governance. P3 MTH-006",,3,LRAI-AUD-006 LRAI-MTH-005 LRAI-ROQE-005
+REQ-035,Statutory research is date-aware and preserves UNKNOWN status. P3 REQ ID Requirement from source specification,,7,LRAI-AUD-006 LRAI-LEG-002 LRAI-LEG-003 LRAI-LEG-008 LRAI-MTH-003 LRAI-TST-010 LRAI-UX-008
+REQ-036,Case-treatment relationships are controlled and hierarchy-aware. P3,,7,LRAI-AUD-006 LRAI-LEG-004 LRAI-LEG-005 LRAI-LEG-006 LRAI-MTH-003 LRAI-TST-010 LRAI-UX-008
+REQ-037,Contrary-authority report is mandatory for central legal propositions. P3 TST-010,,6,LRAI-AUD-006 LRAI-EVD-004 LRAI-INT-007 LRAI-LEG-007 LRAI-PRD-007 LRAI-UX-008
+REQ-038,Claim/evidence locators persist into manuscript sections and exports. Existing/P3,,11,LRAI-AUD-006 LRAI-DB-001 LRAI-DB-003 LRAI-EVD-002 LRAI-EVD-003 LRAI-EVD-007 LRAI-LEG-004 LRAI-PRD-001 LRAI-TST-010 LRAI-UX-006 LRAI-UX-009
+REQ-039,Machine verification never becomes human verification. Existing TST-004,,10,LRAI-AUD-006 LRAI-DB-004 LRAI-ENG-005 LRAI-ENG-006 LRAI-EVD-005 LRAI-LEG-009 LRAI-PRD-003 LRAI-SEC-006 LRAI-UX-004 LRAI-UX-009
+REQ-040,Journal-neutral master manuscript is preserved. P4,,5,LRAI-AUD-006 LRAI-JRN-001 LRAI-MAN-001 LRAI-TST-011 LRAI-UX-009
+REQ-041,Journal-specific versions reference requirement snapshots. P4,,4,LRAI-AUD-006 LRAI-JRN-004 LRAI-TST-011 LRAI-UX-009
+REQ-042,Native Word footnotes implemented when venue requires them. P4,,4,LRAI-AUD-006 LRAI-MAN-003 LRAI-TST-011 LRAI-UX-009
+REQ-043,"Review matrix covers law, citations, evidence, literature, method, originality, adversarial, editorial, ethics and rights. P4",,4,LRAI-AUD-006 LRAI-MAN-002 LRAI-MAN-006 LRAI-UX-009
+REQ-044,Readiness blocks critical/high legal or integrity issues. Existing/P4,,4,LRAI-AUD-006 LRAI-MAN-005 LRAI-PRD-008 LRAI-UX-009
+REQ-045,Publication package follows a completeness manifest. P4 TST-011,,6,LRAI-AUD-006 LRAI-DB-005 LRAI-MAN-007 LRAI-SEC-008 LRAI-TST-003 LRAI-UX-010
+REQ-046,"Submission, email, signature and payment remain human-only. Existing SEC-006",,6,LRAI-AUD-006 LRAI-ENG-005 LRAI-MAN-005 LRAI-MAN-009 LRAI-PRD-004 LRAI-UX-004
+REQ-047,Academic portfolio uses verified publication/DOI/citation facts. P5,,7,LRAI-AUD-006 LRAI-DB-001 LRAI-POR-001 LRAI-POR-003 LRAI-POR-005 LRAI-TST-003 LRAI-UX-010
+REQ-048,"Actual, confirmed, pending and estimated values are distinct. P5",,3,LRAI-AUD-006 LRAI-POR-004 LRAI-UX-010
+REQ-049,Settings page manages allowlisted LRP configuration safely.,P1,4,LRAI-AUD-006 LRAI-CFG-002 LRAI-ENG-002 LRAI-ENG-007
+REQ-050,Existing secrets are never returned to UI/API.,P1,4,LRAI-AUD-006 LRAI-CFG-003 LRAI-OPS-002 LRAI-TST-004
+REQ-051,Config save is validated/atomic; environment precedence is visible. CFG-003,P1,2,LRAI-AUD-006 LRAI-CFG-002
+REQ-052,Provider capability claims match registry and live evidence. P0/Existing,,8,LRAI-AUD-001 LRAI-AUD-002 LRAI-AUD-006 LRAI-EVD-005 LRAI-INT-001 LRAI-INT-005 LRAI-LEG-008 LRAI-TST-008
+REQ-053,Every outbound call uses HttpGateway/approved equivalent. Existing TST-008,,6,LRAI-AUD-006 LRAI-CFG-005 LRAI-ENG-001 LRAI-ENG-003 LRAI-ENG-007 LRAI-LEG-008
+REQ-054,"SSRF, DNS rebinding and redirect protections are tested. REQ ID Requirement from source specification",P0,4,LRAI-AUD-006 LRAI-ENG-003 LRAI-SEC-004 LRAI-TST-007
+REQ-055,LLM tools least-privileged; retrieved content untrusted.,P0/P1,11,LRAI-AUD-006 LRAI-CFG-004 LRAI-ENG-003 LRAI-ENG-006 LRAI-OPS-006 LRAI-PRD-002 LRAI-SARRE-006 LRAI-SEC-002 LRAI-SEC-004 LRAI-SEC-005 LRAI-TST-007
+REQ-056,"Queue uses idempotency, lease, fencing, reclaim and append-only events. TST-006",P0,6,LRAI-ARCS-007 LRAI-AUD-006 LRAI-DB-004 LRAI-OPS-001 LRAI-OPS-006 LRAI-TST-002
+REQ-057,Approval and successor enqueue are transactional. TST-006,P0,10,LRAI-AUD-006 LRAI-CFG-005 LRAI-DB-004 LRAI-ENG-002 LRAI-ENG-005 LRAI-OPS-006 LRAI-PRD-004 LRAI-SEC-006 LRAI-TST-002 LRAI-TST-004
+REQ-058,"Backup/restore, migrations and recovery remain supported. Existing/P0 REL-003",,10,LRAI-AUD-001 LRAI-AUD-002 LRAI-AUD-006 LRAI-CFG-006 LRAI-DB-002 LRAI-DB-005 LRAI-OPS-002 LRAI-OPS-003 LRAI-OPS-004 LRAI-TST-005
+REQ-059,Search logs and source versions reproducible.,P1/P2,10,LRAI-AUD-006 LRAI-DB-003 LRAI-DB-004 LRAI-EVD-001 LRAI-INT-001 LRAI-INT-003 LRAI-INT-005 LRAI-INT-007 LRAI-OPP-011 LRAI-PRD-006
+REQ-060,"Benchmarks use held-out, human- reviewed cases and report false pass/reject. P2/P4",,6,LRAI-AUD-005 LRAI-AUD-006 LRAI-REL-001 LRAI-REL-006 LRAI-TST-010 LRAI-TST-014
+REQ-061,End-to-end proof uses real sources and labels mocks separately. P4,,14,LRAI-AUD-001 LRAI-AUD-004 LRAI-AUD-006 LRAI-INT-001 LRAI-INT-002 LRAI-INT-005 LRAI-OPS-002 LRAI-OPS-007 LRAI-REL-001 LRAI-REL-002 LRAI-REL-005 LRAI-REL-006 LRAI-TST-001 LRAI-TST-008
+REQ-062,) renumbering. Each row is cross-linked to one or more goal IDs in this charter. Source wave labels are reproduced as a REQ ID Requirement from source specification,,14,LRAI-AUD-001 LRAI-AUD-004 LRAI-ENG-007 LRAI-OPP-010 LRAI-OPS-001 LRAI-OPS-007 LRAI-PRD-008 LRAI-REL-001 LRAI-REL-005 LRAI-TST-001 LRAI-TST-013 LRAI-TST-014 LRAI-UX-001 LRAI-UX-005

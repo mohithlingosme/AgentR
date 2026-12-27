@@ -153,7 +153,7 @@ def classify_type(title: str, url: str, text: str = "") -> str:
 
 def _json_ld(soup) -> list[dict]:
     out: list[dict] = []
-    for tag in soup.find_all("script", attrs={"type": re.compile("ld\+json", re.I)}):
+    for tag in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
         try:
             payload = json.loads(tag.string or tag.get_text() or "{}")
         except Exception:

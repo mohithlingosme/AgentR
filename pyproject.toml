@@ -14,20 +14,16 @@ dependencies = [
   "requests>=2.32",
   "beautifulsoup4>=4.12",
   "lxml>=6.1,<7.0",
+  "defusedxml>=0.7",
   "PyYAML>=6.0",
   "python-dotenv>=1.0",
   "pydantic>=2.7",
   "pydantic-settings>=2.2",
   "SQLAlchemy>=2.0.30",
-  "pymupdf>=1.24",
   "python-docx>=1.1",
   "networkx>=3.2",
   "fastapi>=0.111",
   "uvicorn>=0.30",
-  "streamlit>=1.35",
-  # pyarrow 15.x wheels are built against NumPy 1.x and fail beside NumPy 2, which turns every
-  # dashboard table into the text fallback.
-  "pyarrow>=17.0",
   # The optional timer (LRP_ENABLE_SCHEDULER). Off by default; jobs stay rows until opted in.
   "apscheduler>=3.10,<4.0",
 ]
@@ -35,6 +31,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "httpx>=0.27"]
 local-llm = ["ollama>=0.3"]
+# Deprecated legacy Streamlit dashboard; not installed by default and not where new work goes.
+legacy-ui = ["streamlit>=1.35", "pyarrow>=17.0"]
+# PyMuPDF is AGPL-licensed. It is refused as a default dependency: install this extra only after a
+# human has accepted the AGPL obligation for the way this build will be distributed.
+agpl-pdf = ["pymupdf>=1.24"]
 
 [project.scripts]
 legalresearch = "legalresearch.cli:main"

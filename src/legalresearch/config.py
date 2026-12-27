@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,13 +18,30 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+APP_TITLE = "LexResearch AI"
+
+
+def app_home_dir() -> Path:
+    """Writable per-user home used by the frozen desktop build."""
+    override = (os.environ.get("LRP_HOME") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    base = Path((os.environ.get("LOCALAPPDATA") or "").strip() or Path.home())
+    return base / APP_TITLE
+
+
+def env_file_path() -> Path:
+    """The ``.env`` file the running application reads and the settings manager writes."""
+    if getattr(sys, "frozen", False):
+        return app_home_dir() / ".env"
+    return PROJECT_ROOT / ".env"
 
 
 def _env(name: str, default: str = "") -> str:
     value = os.getenv(name)
     if value is None or value.strip() == "":
         # legacy .env keys from the earlier budget-mode script are honoured
-        load_dotenv(PROJECT_ROOT / ".env", override=False)
+        load_dotenv(env_file_path(), override=False)
         value = os.getenv(name)
     return (value or default).strip()
 
@@ -43,7 +61,7 @@ class Settings(BaseSettings):
     # deliberate: unprefixed names such as DEBUG or ENVIRONMENT collide with unrelated
     # variables that are commonly present in a shell.
     model_config = SettingsConfigDict(
-        env_file=(PROJECT_ROOT / ".env"),
+        env_file=(env_file_path()),
         env_file_encoding="utf-8",
         env_prefix="LRP_",
         extra="ignore",
@@ -66,12 +84,19 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------------ money
     currency: str = "INR"
+    # NOTE (DEC-006 / DISC-011): the compiled fallback is 200 INR while .env.example sets
+    # LRP_DEFAULT_PROJECT_BUDGET_INR=500. The authoritative ceiling is a product-owner
+    # decision still pending; nothing here widens a budget automatically.
     default_project_budget_inr: float = 200.0
     default_paid_api_budget_inr: float = 0.0
     allow_paid_apis: bool = False
     require_approval_for_any_paid_call: bool = True
     # Per-request ceiling for anything that could ever be billed.
     max_single_paid_call_inr: float = 0.0
+    # Optional extra money ceilings. Zero leaves the limit unset: the project ceiling and
+    # the zero paid-API default still apply. The owner sets these (DEC-006).
+    max_run_spend_inr: float = 0.0
+    global_spend_ceiling_inr: float = 0.0
     spend_warning_threshold: float = 0.8
 
     # ---------------------------------------------------------------- network
@@ -166,6 +191,9 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = 1400
     llm_temperature: float = 0.2
     allow_manuscript_text_to_external_llm: bool = False
+    #: Separate switch for confidential source material (as distinct from manuscript text). Both
+    #: default off; turning one on still requires a scope-specific APPROVED gate for the destination.
+    allow_confidential_source_to_external_llm: bool = False
 
     # ----------------------------------------------------------- orchestration
     enable_scheduler: bool = False
@@ -196,9 +224,22 @@ class Settings(BaseSettings):
     # LRP_ALLOW_UPLOAD_EXTENSIONS in `.env` would be a startup crash instead of a setting.
     allow_upload_extensions: Annotated[tuple[str, ...], NoDecode] = (
         ".pdf", ".docx", ".txt", ".csv", ".ris", ".bib")
+    #: PDF/DOCX extraction runs in a child process killed after this budget; limits bound
+    #: pathological documents before they can exhaust the application.
+    extraction_time_limit_seconds: float = 30.0
+    extraction_kill_grace_seconds: float = 2.0
+    extraction_isolate: bool = True
+    extraction_max_pdf_pages: int = 2000
+    extraction_max_pdf_objects: int = 200000
+    extraction_max_docx_blocks: int = 20000
+    extraction_max_text_chars: int = 25_000_000
     audit_log_retention_days: int = 3650
     api_require_key: bool = False
     api_access_key: str = ""
+    #: Canonical local operator allowed to sign human-only decisions. Empty keeps the
+    #: single-workstation behaviour (any named, non-machine human is accepted); when set, a
+    #: human claim from any other name is treated as an unauthenticated machine claim.
+    operator_name: str = ""
 
     # ------------------------------------------------------- the built web client
     # Empty keeps this a pure JSON service, which is what the tests and any non-browser client
@@ -254,10 +295,16 @@ class Settings(BaseSettings):
 
     def public_dict(self) -> dict:
         """Settings with every secret masked — safe for logs and the UI."""
+        credential_parts = ("api_key", "access_key", "token", "secret", "password",
+                            "passwd", "credential", "authorization", "private_key")
         out: dict = {}
         for key, value in self.model_dump().items():
-            if any(tok in key for tok in ("api_key", "token", "secret", "password")):
-                out[key] = "***configured***" if value else ""
+            lowered = key.lower()
+            if any(tok in lowered for tok in credential_parts):
+                if isinstance(value, bool):
+                    out[key] = value
+                else:
+                    out[key] = "***configured***" if value else ""
             elif isinstance(value, Path):
                 out[key] = str(value)
             else:

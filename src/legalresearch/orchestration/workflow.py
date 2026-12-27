@@ -323,14 +323,15 @@ def run_pipeline(session, project_id: int, *, steps: list[Step] | None = None,
     of the research continues, which is what "runs unattended, cannot act irreversibly" means.
     """
     from legalresearch.orchestration import handlers  # registers handlers on import
-    from legalresearch.orchestration.engine import Orchestrator
+    from legalresearch.orchestration.engine import Orchestrator, project_lock
 
     handlers  # noqa: B018 - the import is the point
-    orchestrator = Orchestrator(
-        session, project_id, steps or build_workflow(), run_name=run_name,
-        settings=settings, max_steps=max_steps, halt_on_block=halt_on_block, actor=actor)
-    orchestrator.plan()
-    return orchestrator.run(only=only)
+    with project_lock(project_id):
+        orchestrator = Orchestrator(
+            session, project_id, steps or build_workflow(), run_name=run_name,
+            settings=settings, max_steps=max_steps, halt_on_block=halt_on_block, actor=actor)
+        orchestrator.plan()
+        return orchestrator.run(only=only)
 
 
 def workflow_overview(steps: list[Step] | None = None) -> list[dict]:

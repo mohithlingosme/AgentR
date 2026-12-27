@@ -25,7 +25,8 @@ class FakeSettings:
     def __init__(self, *, offline_mode=False, allow_paid_apis=False,
                  max_single_paid_call_inr=0.0, spend_warning_threshold=0.8,
                  currency="INR", default_project_budget_inr=200.0,
-                 default_paid_api_budget_inr=0.0):
+                 default_paid_api_budget_inr=0.0, max_run_spend_inr=0.0,
+                 global_spend_ceiling_inr=0.0):
         self.offline_mode = offline_mode
         self.allow_paid_apis = allow_paid_apis
         self.max_single_paid_call_inr = max_single_paid_call_inr
@@ -33,6 +34,8 @@ class FakeSettings:
         self.currency = currency
         self.default_project_budget_inr = default_project_budget_inr
         self.default_paid_api_budget_inr = default_paid_api_budget_inr
+        self.max_run_spend_inr = max_run_spend_inr
+        self.global_spend_ceiling_inr = global_spend_ceiling_inr
 
 
 @pytest.fixture
@@ -377,6 +380,21 @@ def test_zero_cost_manual_entry_needs_no_approver(session, fresh):
     assert ctl.summary().spent_inr == 0.0
 
 
+def test_manual_cost_effect_key_reconciles_a_repeated_delivery(session, fresh):
+    ctl = controller(session, fresh)
+    first = ctl.record_manual_cost(
+        item="Article processing charge", amount_inr=150.0, approved_by="Prof. Rao",
+        effect_key="task-key:manual_cost")
+    session.flush()
+    second = ctl.record_manual_cost(
+        item="Article processing charge", amount_inr=150.0, approved_by="Prof. Rao",
+        effect_key="task-key:manual_cost")
+    session.flush()
+    assert second.id == first.id
+    assert len(spend_rows(session, fresh.id)) == 1
+    assert ctl.summary().spent_inr == 150.0
+
+
 def test_estimates_are_booked_separately_from_spend(session, fresh):
     ctl = controller(session, fresh)
     est = ctl.record_estimate("elsevier", 12.0, cost_class=CostClass.FREE, purpose="quote")
@@ -442,27 +460,289 @@ def test_paid_apis_flag_needs_both_switches(session, fresh):
     assert controller(session, fresh, allow_paid_apis=True).summary().paid_apis_enabled is False
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="CostEntry.settled defaults to True (src/legalresearch/db/models_cost.py), so every "
-           "ESTIMATE row is born already settled. CostController._settle_estimates only looks "
-           "for rows with settled=False, therefore an estimate is never reconciled when the "
-           "real spend arrives and the ' | settled' annotation never appears. The estimate "
-           "still counts against the envelope (direction=ESTIMATE), so no overspend follows "
-           "from it, but the ledger silently loses the estimate-vs-actual audit trail.",
-)
 def test_spend_reconciles_the_open_estimate_for_the_same_provider(session, fresh):
     ctl = controller(session, fresh)
     est = ctl.record_estimate("elsevier", 12.0, cost_class=CostClass.FREE)
     other = ctl.record_estimate("scopus", 9.0, cost_class=CostClass.FREE)
     session.flush()
     assert est.settled is False, "an unsettled estimate should start open"
+    assert other.settled is False
+    assert ctl.summary().estimated_inr == pytest.approx(21.0)
     ctl.record_spend("elsevier", 12.0)
     session.flush()
     session.refresh(est)
     session.refresh(other)
-    assert "settled" in est.notes
+    assert est.settled is True
     assert other.settled is False
+    assert "settled" in est.notes
+    assert "12.0000" in est.notes
+    assert "variance +0.0000" in est.notes
+    after = ctl.summary()
+    assert after.estimated_inr == pytest.approx(9.0)
+    assert after.spent_inr == pytest.approx(12.0)
+    assert after.committed_inr == pytest.approx(9.0)
+    assert after.remaining_inr == pytest.approx(200.0 - 12.0 - 9.0)
+
+
+def test_settlement_records_the_estimate_actual_and_variance(session, fresh):
+    ctl = controller(session, fresh)
+    est = ctl.record_estimate("elsevier", 12.0, cost_class=CostClass.PAID)
+    session.flush()
+    ctl.record_spend("elsevier", 13.5, cost_class=CostClass.PAID, approved_by="Prof. Rao")
+    session.flush()
+    session.refresh(est)
+    assert est.settled is True
+    assert "actual 13.5000" in est.notes
+    assert "variance +1.5000" in est.notes
+    after = ctl.summary()
+    assert after.spent_inr == pytest.approx(13.5)
+    assert after.estimated_inr == 0.0
+    assert after.committed_inr == 0.0
+    assert after.remaining_inr == pytest.approx(200.0 - 13.5)
+
+
+@pytest.mark.parametrize("bad_estimate", [None, float("nan"), float("inf"), -1.0, "n/a"])
+def test_unknown_or_invalid_pricing_is_refused_not_treated_as_zero(
+        session, fresh, bad_estimate):
+    ctl = controller(session, fresh)
+    decision = ctl.precheck("crossref", cost_class=CostClass.FREE,
+                            estimated_inr=bad_estimate, purpose="unknown quote")
+    assert decision.allowed is False
+    assert decision.pricing_known is False
+    assert "could not be established" in decision.reason
+    assert "refused rather than treated as zero" in decision.reason
+    assert blocked_rows(session, fresh.id), "the refusal must be logged for audit"
+
+
+def test_free_provider_with_an_explicit_zero_estimate_is_still_allowed(session, fresh):
+    decision = controller(session, fresh).precheck(
+        "crossref", cost_class=CostClass.FREE, estimated_inr=0.0)
+    assert decision.allowed is True and decision.pricing_known is True
+
+
+@pytest.mark.parametrize("bad_estimate", [None, 0.0, -5.0, float("inf")])
+def test_a_chargeable_call_needs_a_positive_known_price(session, fresh, bad_estimate):
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    ctl = controller(session, fresh, allow_paid_apis=True, max_single_paid_call_inr=1000.0)
+    before = session.scalar(select(func.count(models.ApprovalRecord.id)))
+    decision = ctl.precheck("elsevier", cost_class=CostClass.PAID,
+                            estimated_inr=bad_estimate, purpose="priced call")
+    assert decision.allowed is False
+    assert decision.pricing_known is False
+    assert decision.requires_approval is False
+    assert decision.approval_id is None
+    assert "could not be established" in decision.reason
+    assert session.scalar(select(func.count(models.ApprovalRecord.id))) == before, \
+        "a call with no established price must not open an approval gate"
+
+
+def test_a_paid_estimate_beyond_the_project_envelope_is_refused(session, fresh):
+    fresh.budget_max_inr = 20.0
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    ctl = controller(session, fresh, allow_paid_apis=True, max_single_paid_call_inr=1000.0)
+    decision = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=30.0)
+    assert decision.allowed is False
+    assert "project budget insufficient" in decision.reason
+    assert decision.requires_approval is False
+
+
+def test_optional_per_run_ceiling_is_enforced_before_dispatch(session, fresh):
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    ctl = controller(session, fresh, allow_paid_apis=True, max_single_paid_call_inr=1000.0,
+                     max_run_spend_inr=25.0)
+    ctl.record_spend("manual", 20.0, purpose="earlier call", cost_class=CostClass.PAID,
+                     approved_by="Prof. Rao", run_queue_id=5)
+    session.flush()
+
+    unbounded_run = ctl.precheck("crossref", cost_class=CostClass.FREE, estimated_inr=0.0,
+                                 run_id=6)
+    assert unbounded_run.allowed is True
+    within_cap = ctl.precheck("crossref", cost_class=CostClass.FREE, estimated_inr=0.0,
+                              run_id=5)
+    assert within_cap.allowed is True
+
+    over_cap = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=6.0,
+                            run_id=5, create_approval=False)
+    assert over_cap.allowed is False
+    assert "per-run spend ceiling exceeded" in over_cap.reason
+    exactly_at_cap = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=5.0,
+                                  run_id=5, create_approval=False)
+    assert exactly_at_cap.allowed is False
+    assert "explicit human approval" in exactly_at_cap.reason, \
+        "at the cap only the approval gate remains, not the run ceiling"
+
+    unattributed = ctl.precheck("crossref", cost_class=CostClass.FREE, estimated_inr=0.0)
+    assert unattributed.allowed is False
+    assert "not attributed to a run" in unattributed.reason
+
+
+def test_global_spend_ceiling_counts_every_project(session, fresh):
+    other = projects.create_project(session, title="Another project")
+    session.flush()
+    ctl = controller(session, fresh, allow_paid_apis=True,
+                     global_spend_ceiling_inr=50.0)
+    ctl.record_spend("manual", 30.0, cost_class=CostClass.FREE)
+    other_ctl = controller(session, other)
+    other_ctl.record_spend("manual", 15.0, cost_class=CostClass.FREE)
+    session.flush()
+
+    decision = ctl.precheck("crossref", cost_class=CostClass.FREE, estimated_inr=0.0)
+    assert decision.allowed is True, "45 committed stays under the 50 ceiling"
+    other_ctl.record_spend("manual", 10.0, cost_class=CostClass.FREE)
+    session.flush()
+    over = ctl.precheck("crossref", cost_class=CostClass.FREE, estimated_inr=0.0)
+    assert over.allowed is False
+    assert "global spend ceiling exceeded" in over.reason
+
+
+def test_dry_run_precheck_neither_creates_nor_consumes_an_approval(session, fresh):
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    ctl = controller(session, fresh, allow_paid_apis=True, max_single_paid_call_inr=1000.0)
+    before = session.scalar(select(func.count(models.ApprovalRecord.id)))
+    probe = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=10.0,
+                         dry_run=True)
+    assert probe.allowed is False and probe.approval_id is None
+    assert session.scalar(select(func.count(models.ApprovalRecord.id))) == before
+
+    approval = projects.request_approval(session, fresh.id, ApprovalGate.PAID_API_SPEND,
+                                         subject_type="provider", subject_id="elsevier",
+                                         estimated_cost_inr=20.0)
+    projects.decide_approval(session, approval.id, approve=True, decided_by="Prof. Rao")
+    session.flush()
+    preview = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=10.0,
+                           dry_run=True)
+    assert preview.allowed is True and preview.approval_id == approval.id
+    session.refresh(approval)
+    assert approval.consumed_at is None, "a preview must not spend the single-use approval"
+    real = ctl.precheck("elsevier", cost_class=CostClass.PAID, estimated_inr=10.0)
+    assert real.allowed is True and real.approval_id == approval.id
+    session.refresh(approval)
+    assert approval.consumed_at is not None
+
+
+# --------------------------------------------------------------- paid HTTP gateway
+
+def _approve_paid(session, project, *, provider="elsevier", cap=20.0):
+    approval = projects.request_approval(
+        session, project.id, ApprovalGate.PAID_API_SPEND,
+        subject_type="provider", subject_id=provider, estimated_cost_inr=cap)
+    projects.decide_approval(session, approval.id, approve=True, decided_by="Prof. Rao")
+    session.flush()
+    return approval
+
+
+def _paid_gateway(session, fresh, tmp_path, monkeypatch, payloads, *, run_id=11):
+    from legalresearch.providers import http as http_mod
+    from legalresearch.providers.http import HttpGateway
+
+    cfg = Settings(cache_dir=str(tmp_path / "cache"), data_dir=str(tmp_path),
+                   respect_robots_txt=False, request_min_interval_ms={}, http_max_retries=1)
+    queue = list(payloads)
+    calls = []
+
+    def fake_get(*args, **kwargs):
+        calls.append(args[0] if args else kwargs.get("url"))
+        return queue.pop(0)
+
+    monkeypatch.setattr(http_mod.requests, "get", fake_get)
+    gw = HttpGateway(session, fresh.id, cfg, run_id=run_id)
+    gw.cost.settings = FakeSettings(allow_paid_apis=True, max_single_paid_call_inr=1000.0)
+    return gw, calls
+
+
+def test_a_paid_cache_hit_does_not_consume_approval_or_book_an_estimate(
+        session, fresh, tmp_path, monkeypatch):
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    gw, calls = _paid_gateway(session, fresh, tmp_path, monkeypatch,
+                              [_FakeResponse({"ok": True})])
+    url = "https://example.invalid/shared-result"
+    assert gw.get_json(url, provider="crossref", cost_class=CostClass.FREE,
+                       purpose="prime cache") == {"ok": True}
+    assert len(calls) == 1
+
+    approval = _approve_paid(session, fresh)
+    cached = gw.get_json(url, provider="elsevier", cost_class=CostClass.PAID,
+                         expected_cost_inr=10.0, purpose="paid cached result")
+    session.flush()
+    session.refresh(approval)
+    assert cached == {"ok": True}
+    assert len(calls) == 1, "a cache hit must not touch the network"
+    assert approval.consumed_at is None, "a cache hit must not spend the single-use approval"
+    estimates = session.scalars(select(models.CostEntry).where(
+        models.CostEntry.project_id == fresh.id,
+        models.CostEntry.direction == "ESTIMATE")).all()
+    assert estimates == [], "no estimate is booked when nothing was dispatched"
+
+
+def test_paid_dispatch_consumes_the_approval_and_books_an_open_estimate(
+        session, fresh, tmp_path, monkeypatch):
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    gw, calls = _paid_gateway(session, fresh, tmp_path, monkeypatch,
+                              [_FakeResponse({"ok": True})])
+    approval = _approve_paid(session, fresh, cap=20.0)
+    out = gw.get_json("https://example.invalid/paid-document", provider="elsevier",
+                      cost_class=CostClass.PAID, expected_cost_inr=10.0,
+                      purpose="paid judgment")
+    session.flush()
+    assert out == {"ok": True} and len(calls) == 1
+    session.refresh(approval)
+    assert approval.consumed_at is not None
+
+    est = session.scalars(select(models.CostEntry).where(
+        models.CostEntry.project_id == fresh.id,
+        models.CostEntry.direction == "ESTIMATE")).one()
+    assert est.amount_inr == pytest.approx(10.0)
+    assert est.settled is False
+    assert est.run_queue_id == 11
+    assert est.approval_id == approval.id
+
+    spent = gw.cost.record_spend("elsevier", 11.25, purpose="paid judgment",
+                                 cost_class=CostClass.PAID, approved_by="Prof. Rao",
+                                 approval_id=approval.id, run_queue_id=11)
+    session.flush()
+    session.refresh(est)
+    assert spent.direction == "SPEND"
+    assert est.settled is True
+    assert "variance +1.2500" in est.notes
+    summary = gw.cost.summary()
+    assert summary.spent_inr == pytest.approx(11.25)
+    assert summary.estimated_inr == 0.0
+    assert summary.committed_inr == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("price", [None, 0.0])
+def test_paid_http_call_without_a_known_positive_price_never_dispatches(
+        session, fresh, tmp_path, monkeypatch, price):
+    from legalresearch.providers.http import BlockedByBudget
+
+    fresh.paid_api_approved = True
+    fresh.paid_api_budget_inr = 100.0
+    session.flush()
+    gw, calls = _paid_gateway(session, fresh, tmp_path, monkeypatch, [])
+    approval = _approve_paid(session, fresh, cap=20.0)
+    with pytest.raises(BlockedByBudget) as exc:
+        gw.get("https://example.invalid/unpriced", provider="elsevier",
+               cost_class=CostClass.PAID, expected_cost_inr=price, purpose="unpriced")
+    assert "could not be established" in str(exc.value)
+    assert calls == [], "nothing may leave the machine without an established price"
+    session.refresh(approval)
+    assert approval.consumed_at is None
+    estimates = session.scalars(select(models.CostEntry).where(
+        models.CostEntry.project_id == fresh.id,
+        models.CostEntry.direction == "ESTIMATE")).all()
+    assert estimates == []
 
 
 # ------------------------------------------------------------- call audit accuracy

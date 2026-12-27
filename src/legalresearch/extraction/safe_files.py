@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
+import tempfile
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field
@@ -66,7 +68,22 @@ _WINDOWS_RESERVED = {
 # without rejecting an ordinary Word document (real docx ratios sit far below this).
 ZIP_RATIO_LIMIT = 120.0
 ZIP_UNCOMPRESSED_LIMIT = 5 * 1024 * 1024
+ZIP_ABSOLUTE_LIMIT = 64 * 1024 * 1024
 ZIP_ENTRY_LIMIT = 4000
+ZIP_MAX_DEPTH = 12
+ZIP_RELS_MAX_BYTES = 512 * 1024
+
+ACTIVE_CONTENT_EXTENSIONS = (".exe", ".js", ".vbs", ".ps1", ".bat", ".cmd", ".scr", ".hta")
+
+DEFAULT_EXTRACTION_LIMITS: dict[str, Any] = {
+    "time_limit_s": 30.0,
+    "kill_grace_s": 2.0,
+    "isolate": True,
+    "pdf_max_pages": 2000,
+    "pdf_max_objects": 200000,
+    "docx_max_blocks": 20000,
+    "max_text_chars": 25_000_000,
+}
 
 
 class UploadRejected(Exception):
@@ -102,6 +119,7 @@ class ValidatedFile:
     encrypted_suspected: bool = False
     filename_was_mangled: bool = False
     warnings: list[str] = field(default_factory=list)
+    active_content: list[str] = field(default_factory=list)
 
     @property
     def rejected(self) -> bool:
@@ -123,6 +141,7 @@ class ValidatedFile:
             "encoding": self.encoding,
             "encrypted_suspected": self.encrypted_suspected,
             "warnings": list(self.warnings),
+            "active_content": list(self.active_content),
         }
 
 
@@ -175,7 +194,10 @@ def project_token(project_id: Any) -> str:
     if re.fullmatch(r"-?\d+", text):
         return f"project-{int(text)}" if int(text) >= 0 else "project-invalid"
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._")
-    return (slug or "unassigned")[:64]
+    slug = slug or "unassigned"
+    if slug.upper().split(".")[0] in _WINDOWS_RESERVED:
+        slug = f"_{slug}"
+    return slug[:64]
 
 
 def sanitise_filename(filename: Any, extension: str | None = None) -> str:
@@ -272,10 +294,11 @@ def pdf_looks_encrypted(data: bytes) -> bool:
 
 
 def zip_structure(data: bytes) -> dict[str, Any]:
-    """Sizes pulled straight from the central directory (nothing is decompressed)."""
+    """Sizes and path safety pulled from the central directory (nothing is decompressed)."""
     out: dict[str, Any] = {
         "entries": 0, "uncompressed_bytes": 0, "compressed_bytes": 0,
-        "ratio": 0.0, "names": [], "error": "",
+        "ratio": 0.0, "names": [], "error": "", "max_depth": 0,
+        "unsafe_paths": [], "symlink_entries": [], "encrypted_entries": [],
     }
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -283,12 +306,146 @@ def zip_structure(data: bytes) -> dict[str, Any]:
             out["entries"] = len(infos)
             out["uncompressed_bytes"] = sum(int(i.file_size or 0) for i in infos)
             out["compressed_bytes"] = sum(int(i.compress_size or 0) for i in infos)
-            out["names"] = [i.filename for i in infos][:40]
+            names = [i.filename for i in infos]
+            out["names"] = names[:40]
+            for info in infos:
+                name = info.filename or ""
+                norm = name.replace("\\", "/")
+                parts = [p for p in norm.split("/") if p not in ("", ".")]
+                out["max_depth"] = max(out["max_depth"], len(parts))
+                if (
+                    norm.startswith("/")
+                    or bool(re.match(r"^[A-Za-z]:", norm))
+                    or ".." in parts
+                    or "\x00" in name
+                    or norm != name
+                ):
+                    out["unsafe_paths"].append(name[:160])
+                if ((int(info.external_attr or 0) >> 16) & 0o170000) == 0o120000:
+                    out["symlink_entries"].append(name[:160])
+                if int(info.flag_bits or 0) & 0x1:
+                    out["encrypted_entries"].append(name[:160])
     except (zipfile.BadZipFile, OSError, ValueError) as exc:
         out["error"] = f"not a readable zip container: {exc}"
         return out
     denominator = out["compressed_bytes"] or max(1, len(data))
     out["ratio"] = round(out["uncompressed_bytes"] / denominator, 2)
+    return out
+
+
+def docx_active_content(data: bytes) -> list[str]:
+    """Macro, embedded-object, script and external-relationship markers inside a DOCX.
+
+    These parts are reported as labels so the UI can warn the researcher. Nothing here
+    executes, extracts or fetches any of them.
+    """
+    labels: list[str] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+            for info in infos:
+                name = info.filename or ""
+                lowered = name.lower()
+                safe = re.sub(r"[^A-Za-z0-9._/-]", "?", name)[:80]
+                if lowered.endswith("vbaproject.bin"):
+                    labels.append(f"vba_macro_part:{safe}")
+                elif lowered.startswith("word/embeddings/") or lowered.startswith("word/activex/"):
+                    labels.append(f"embedded_object:{safe}")
+                elif lowered.endswith(ACTIVE_CONTENT_EXTENSIONS):
+                    labels.append(f"active_part:{safe}")
+            for rels_name in ("word/_rels/document.xml.rels", "_rels/.rels"):
+                match = next((i for i in infos if i.filename == rels_name), None)
+                if match is None or int(match.file_size or 0) > ZIP_RELS_MAX_BYTES:
+                    continue
+                try:
+                    rels = archive.read(match).decode("utf-8", "replace")
+                except (zipfile.BadZipFile, OSError, ValueError):
+                    continue
+                external = len(re.findall(
+                    r"""TargetMode\s*=\s*["']External["']""", rels, flags=re.IGNORECASE))
+                if external:
+                    labels.append(f"external_relationship:{external}")
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return []
+    return sorted(set(labels))[:20]
+
+
+def _probe_zip_expansion(data: bytes) -> dict[str, Any]:
+    """Stream-decompress every DOCX part within a hard cap to catch lying headers.
+
+    The central directory can claim small sizes; reading the actual inflated bytes up to
+    ``ZIP_ABSOLUTE_LIMIT`` verifies CRC and the real expansion ratio without writing
+    anything to disk.
+    """
+    total = 0
+    compressed = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if int(info.flag_bits or 0) & 0x1:
+                    return {"ok": False, "code": "ARCHIVE_ENCRYPTED", "actual_bytes": total,
+                            "ratio": 0.0, "error": f"archive part {info.filename!r} is encrypted"}
+                compressed += int(info.compress_size or 0)
+                try:
+                    with archive.open(info) as stream:
+                        while True:
+                            block = stream.read(262144)
+                            if not block:
+                                break
+                            total += len(block)
+                            if total > ZIP_ABSOLUTE_LIMIT:
+                                return {
+                                    "ok": False, "code": "ZIP_BOMB", "actual_bytes": total,
+                                    "ratio": 0.0,
+                                    "error": (
+                                        f"archive inflates past the {ZIP_ABSOLUTE_LIMIT} byte "
+                                        "absolute cap"
+                                    ),
+                                }
+                except (zipfile.BadZipFile, RuntimeError, OSError, ValueError) as exc:
+                    return {
+                        "ok": False, "code": "CORRUPT_ARCHIVE", "actual_bytes": total,
+                        "ratio": 0.0,
+                        "error": f"archive part {info.filename!r} could not be read: {exc}",
+                    }
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+        return {"ok": False, "code": "CORRUPT_ARCHIVE", "actual_bytes": total, "ratio": 0.0,
+                "error": f"not a readable zip container: {exc}"}
+    ratio = round(total / (compressed or max(1, len(data))), 2)
+    if total > ZIP_UNCOMPRESSED_LIMIT and ratio > ZIP_RATIO_LIMIT:
+        return {"ok": False, "code": "ZIP_BOMB", "actual_bytes": total, "ratio": ratio,
+                "error": (f"actual expansion {total} bytes at ratio {ratio} exceeds the "
+                          "zip-bomb guard")}
+    return {"ok": True, "code": "", "actual_bytes": total, "ratio": ratio, "error": ""}
+
+
+def extraction_limits() -> dict[str, Any]:
+    """Bounded-execution knobs for parsers, read from settings when available."""
+    out = dict(DEFAULT_EXTRACTION_LIMITS)
+    try:
+        settings = get_settings()
+    except Exception:  # noqa: BLE001 - callers fall back to conservative defaults
+        return out
+    try:
+        out["time_limit_s"] = float(getattr(settings, "extraction_time_limit_seconds",
+                                            out["time_limit_s"]) or out["time_limit_s"])
+        out["kill_grace_s"] = float(getattr(settings, "extraction_kill_grace_seconds",
+                                            out["kill_grace_s"]))
+        out["isolate"] = bool(getattr(settings, "extraction_isolate", out["isolate"]))
+        out["pdf_max_pages"] = int(getattr(settings, "extraction_max_pdf_pages",
+                                           out["pdf_max_pages"]) or out["pdf_max_pages"])
+        out["pdf_max_objects"] = int(getattr(settings, "extraction_max_pdf_objects",
+                                             out["pdf_max_objects"]) or out["pdf_max_objects"])
+        out["docx_max_blocks"] = int(getattr(settings, "extraction_max_docx_blocks",
+                                             out["docx_max_blocks"]) or out["docx_max_blocks"])
+        out["max_text_chars"] = int(getattr(settings, "extraction_max_text_chars",
+                                            out["max_text_chars"]) or out["max_text_chars"])
+    except (TypeError, ValueError):
+        return dict(DEFAULT_EXTRACTION_LIMITS)
+    out["time_limit_s"] = max(0.05, out["time_limit_s"])
+    out["kill_grace_s"] = max(0.0, out["kill_grace_s"])
     return out
 
 
@@ -441,6 +598,35 @@ def validate_upload(filename: Any, content_bytes: Any) -> ValidatedFile:
             validated.code = "CORRUPT_ARCHIVE"
             validated.reason = structure["error"]
             return validated
+        if structure["unsafe_paths"]:
+            validated.ok = False
+            validated.code = "ARCHIVE_UNSAFE_PATH"
+            validated.reason = (
+                "docx contains entries with absolute, parent-relative or backslash paths: "
+                f"{structure['unsafe_paths'][:3]}"
+            )
+            return validated
+        if structure["symlink_entries"]:
+            validated.ok = False
+            validated.code = "ARCHIVE_SYMLINK"
+            validated.reason = (
+                "docx contains symlink entries, which are refused outright: "
+                f"{structure['symlink_entries'][:3]}"
+            )
+            return validated
+        if structure["max_depth"] > ZIP_MAX_DEPTH:
+            validated.ok = False
+            validated.code = "ARCHIVE_NESTING"
+            validated.reason = (
+                f"docx entry nesting depth {structure['max_depth']} exceeds the "
+                f"{ZIP_MAX_DEPTH}-level limit"
+            )
+            return validated
+        if structure["encrypted_entries"]:
+            validated.ok = False
+            validated.code = "ARCHIVE_ENCRYPTED"
+            validated.reason = "docx contains encrypted parts; encrypted archives are refused"
+            return validated
         if (
             structure["entries"] > ZIP_ENTRY_LIMIT
             or (
@@ -456,6 +642,18 @@ def validate_upload(filename: Any, content_bytes: Any) -> ValidatedFile:
                 f"(ratio {structure['ratio']})"
             )
             return validated
+        probe = _probe_zip_expansion(data)
+        if not probe["ok"]:
+            validated.ok = False
+            validated.code = probe["code"]
+            validated.reason = probe["error"]
+            return validated
+        active = docx_active_content(data)
+        validated.active_content = active
+        if active:
+            validated.warnings.append(
+                "active content present and never executed or fetched: " + ", ".join(active)
+            )
         validated.warnings.append(f"docx container: {structure['entries']} parts")
 
     if extension == ".pdf":
@@ -517,13 +715,34 @@ def store_upload(project_id: Any, filename: Any, data: Any,
         raise UploadRejected("computed storage directory escaped the upload root", verdict)
     target_dir.mkdir(parents=True, exist_ok=True)
     filename_on_disk = f"{sha16}_{safe_name}"
-    target = (target_dir / filename_on_disk).resolve()
+    raw_target = target_dir / filename_on_disk
+    if raw_target.is_symlink():
+        raise UploadRejected("computed storage path is a symlink; refused", verdict)
+    target = raw_target.resolve()
     if root not in target.parents:
         raise UploadRejected("computed storage path escaped the upload root", verdict)
-    existed = target.exists()
+    existed = raw_target.exists()
+    if existed:
+        try:
+            if sha256_file(raw_target) != digest:
+                existed = False  # truncated or tampered copy: rewrite it atomically below
+        except OSError:
+            existed = False
     if not existed:
-        with open(target, "wb") as handle:
-            handle.write(payload)
+        handle_fd, temp_name = tempfile.mkstemp(
+            prefix=".upload-", suffix=".tmp", dir=str(target_dir))
+        try:
+            with os.fdopen(handle_fd, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_name, raw_target)
+        except BaseException:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+            raise
     try:
         relative = target.relative_to(root).as_posix()
     except ValueError:  # pragma: no cover - upload_root moved mid-call
@@ -597,6 +816,8 @@ __all__ = [
     "UploadRejected",
     "ValidatedFile",
     "describe",
+    "docx_active_content",
+    "extraction_limits",
     "looks_like_text",
     "pdf_looks_encrypted",
     "project_token",
