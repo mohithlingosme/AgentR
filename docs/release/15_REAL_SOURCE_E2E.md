@@ -13,12 +13,14 @@ call was made and nothing here claims one.
    project workspace. Results: 18 screenshots in `docs/release/screenshots/`, every page showed
    its heading and no error state; the header honestly reported `providers 0/21 on` and
    `offline on`.
-2. **Automated suite.** 1,829 tests across 68 modules in the full run-set (1,827 passed + 1 skipped
-   + 1 xfailed; 0 failures; measured 2026-12-27 after the task-manifest Phase 4 API and workbench work
-   landed, up from 1,817 across 68 modules after Phase 3 the same day, 1,694 across 63 modules after Phase 2
+2. **Automated suite.** 1,841 tests across 69 modules in the full run-set (1,839 passed + 1 skipped
+   + 1 xfailed; 0 failures; measured 2026-12-27 after the end-to-end manifest walkthrough module landed, up
+   from 1,829 across 68 modules after Phase 4 the same day, 1,817 across 68 modules after Phase 3 the same
+   day, 1,694 across 63 modules after Phase 2
    the same day, 1,500 across 58 modules on 2026-12-24 and 1,431 across 56 modules on
-   2026-12-20) + 54
-   frontend tests over 14 files (re-measured 2026-12-27 after the manifest workbench tests; 44 over 13 files on
+   2026-12-20) + 59
+   frontend tests over 15 files (re-measured 2026-12-27 after the agent-monitor task-attribution tests;
+   54 over 14 files after the manifest workbench tests and 44 over 13 files on
    2026-12-20 after LRAI-TST-007). Provider and tool integrations are tested with fakes and contract checks; the
    real adapters are not exercised against live endpoints.
 3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 322
@@ -35,6 +37,18 @@ call was made and nothing here claims one.
    locator and pinpoint. This exercises the real extraction and search pipeline on real
    constitutional text; it is still a local document fixture, not a live external-provider fetch,
    so the live-network limitation below remains in force.
+5. **Manifest workflow walkthrough (offline transport, real execution path).**
+   `tests/test_task_workflow_e2e.py` plans the shipped `WF-RESEARCH-TO-PUBLICATION` document, drains the
+   compiled graph through `orchestration/engine.py` and `orchestration/flow_runner.py` with the platform's
+   eight own handlers, and lets a named person settle the gate the run parks on. Only
+   `providers/registry.py`'s adapter list is replaced — offline mode is deliberately left off, because it
+   disables every adapter and the fan-out, ingest and dedupe code would never run. With `HttpGateway.get`
+   and `requests.get`/`post` wired as tripwires, the walk records **zero** gateway calls, zero outbound
+   requests, zero `llm_calls` rows, zero `api_usage` rows and ₹0 spent, while genuinely completing
+   TASK-001 and TASK-002, ingesting real source rows, writing content-addressed `export_artifacts` rows,
+   and then refusing TASK-003's empty legal-authority register so TASK-004 is never queued. That is the
+   orchestration claim proven end to end; the provider claim is not, and item 1 of the checklist below is
+   still what would prove it.
 
 ## What a real-source run would require (opt-in checklist)
 

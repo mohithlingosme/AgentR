@@ -65,10 +65,16 @@ def _text(value: Any, limit: int = 300) -> str:
 
 
 def _field_text(field: Any) -> str:
-    """The prose of one ``ResearchProtocol.fields`` entry, which is ``{"text", "basis", ...}``."""
-    if isinstance(field, dict):
-        return _text(field.get("text"), 4000)
-    return _text(field, 4000)
+    """The prose of one ``ResearchProtocol.fields`` entry, newlines kept.
+
+    ``planning/protocol._field`` writes ``{"label", "value", "basis", "state", "why_empty"}`` and its
+    ``value`` is a bullet list joined with newlines, which the callers below re-split into the list a
+    contract asks for — so collapsing whitespace here would fuse the criteria into one string. A bare
+    string is accepted because that is what a protocol row carries when somebody wrote the field by
+    hand, and ``text`` is kept as a secondary key for a caller that stores its prose under it.
+    """
+    raw = field.get("value", field.get("text")) if isinstance(field, dict) else field
+    return "\n".join(line.strip() for line in str(raw or "").splitlines() if line.strip())[:4000]
 
 
 def _bullets(text: str, limit: int = 24) -> list[str]:

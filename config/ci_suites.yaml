@@ -1,23 +1,27 @@
 # Suite ownership for `LRAI-TST-014` (continuous integration and regression protection).
 #
-# Why a file instead of markers on the tests: a marker has to be added to each of 68 modules and
+# Why a file instead of markers on the tests: a marker has to be added to each of 69 modules and
 # silently disappears when a module is renamed, whereas this list is *checked* —
 # `scripts/check_ci_suites.py` fails when a `tests/test_*.py` exists here under no suite, or is
 # listed but absent. So the day a new adversarial test is written, CI notices if nobody decided
 # how fast it must run.
 #
-# The three suites are a latency contract, not three views of the same list. The wall times below
-# were measured on 2026-12-27 after the runtime authority module landed by running each run-set once,
+# The three suites are a latency contract, not three views of the same list. The wall times below were
+# measured on 2026-12-27 after the end-to-end workflow module landed by running each run-set once,
 # sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
 # network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
-# deselected. A CI container is not this machine, so treat them as a ratio rather than a promise: the
-# contract is that the critical rules report in a clear fraction of the time everything takes — 46%
-# measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2 and Phase 3 gate modules, 57% after
-# the event stream, 58% after the per-task budget module, 56% after the authority module and 56% again
-# after the Phase 4 task-API cases (297s of 530s) —
+# deselected, and nothing else running. That last condition is load-bearing rather than ceremonial: the
+# same three run-sets timed 23s / 312s / 410s while a frontend test run shared the machine and 17s /
+# 223s / 402s with the workstation idle, so only the second set is worth quoting and the first is
+# recorded here to say why the figures move. A CI container is not this machine either, so treat them
+# as a ratio rather than a promise: the contract is that the critical rules report in a clear fraction
+# of the time everything takes — 46% measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2
+# and Phase 3 gate modules, 57% after the event stream, 58% after the per-task budget module, 56% after
+# the authority module, 56% again after the Phase 4 task-API cases and 55% after the end-to-end module
+# (223s of 402s) —
 # and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 6 modules, 216 tests, 23s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 17s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -33,18 +37,28 @@
 #               start), what the run can later be read as (the event stream's eleven audit fields, one
 #               project per read) and what one declared task is permitted to spend (its ceilings enforced
 #               at the two doors that make a call, atomic counters, and a halt that survives a resume).
-#               38 modules — this list plus `smoke` — 1003 tests, 297s measured 2026-12-27 after the
-#               Phase 4 task-API cases (they went to `full`, so this tier's contents did not move).
+#               38 modules — this list plus `smoke` — 1,003 tests, 223s measured 2026-12-27 after the
+#               end-to-end workflow module landed. Nothing moved in or out of this tier: the new module
+#               went to `full`, so its collected total is the same 1,003 cases Phase 4 closed with, and
+#               only the clock moved — 312s in the loaded pass above, 223s in this one.
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 530s on 2026-12-27: every module on disk — 68 — and 1,829
-#               collected = 1,827 passed + 1 skipped + 1 xfailed), and that the
-#               fast gate is the one a reviewer watches. The newest work here is the manifest authority
-#               module and the twelve Phase 4 cases that extended `test_task_api.py` in place, which re-opens the refusals that the compile-side modules already
-#               pin and proves the two that only hold at call time — the flush-time privilege guard on
-#               a second session's write, and the absence of any mail or payment transport in the
-#               source — so it belongs with the slow feature-shaped work rather than the fast gate.
+#               whole suite (measured 402s on 2026-12-27: every module on disk — 69 — and 1,841
+#               collected = 1,839 passed + 1 skipped + 1 xfailed), and that the
+#               fast gate is the one a reviewer watches. The newest work here is `test_task_workflow_e2e.py`:
+#               it plans the shipped eight-task manifest, drains the compiled graph through the platform's
+#               own handlers with only the provider adapters replaced, lets a named person settle the gate
+#               the run parks on, and then proves the run stops honestly — TASK-004 is never queued, the
+#               run ends FAILED naming it — because an empty legal-authority register is what a build with
+#               no publisher access genuinely has. It asserts zero gateway calls, zero outbound requests,
+#               zero model calls and ₹0 spent rather than a finished manuscript, and it costs four seconds,
+#               which is the only reason a whole-graph walk is affordable anywhere. The twelve Phase 4 cases
+#               that extended `test_task_api.py` in place sit here for the same reason: they re-open the
+#               refusals the compile-side modules already pin and prove the two that only hold at call time
+#               — the flush-time privilege guard on a second session's write, and the absence of any mail or
+#               payment transport in the source — so they belong with the slow feature-shaped work rather
+#               than the fast gate.
 #
 # `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
 # service or model changes, so a change under `src/legalresearch/db/` runs every module that touches
@@ -140,3 +154,4 @@ full:
   - test_task_artifacts.py        # what a finished task's artifact really holds, and its hash
   - test_task_api.py              # the manifest over HTTP, and observably inert on the way through
   - test_task_authority.py        # the refusal happens at runtime: the guard, the service doors, the verdicts
+  - test_task_workflow_e2e.py     # the shipped graph run by its real handlers: how far it gets, where it honestly stops

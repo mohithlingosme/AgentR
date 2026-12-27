@@ -250,8 +250,9 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
     The rules, all read from persisted rows rather than from memory:
 
     ``validated``  the dependency reached ``COMPLETED`` *and* its declared ``required_output`` is
-    present and non-empty in that task's ``output_payload``. A completed row with an absent output
-    is a task that did the work it names, and this is the difference between "ran" and "produced".
+    present, which ``_produced`` reads either from the task's ``output_payload`` or from the
+    ``export_artifacts`` row its completion settlement wrote. A completed row that produced nothing is
+    a task that did the work it names, and this is the difference between "ran" and "produced".
     Where the dependency's completion also recorded a contract verdict, ``pass_to_dependents: false``
     blocks here too: an output that is present but does not hold what its artifact declared must not
     propagate. ``human_approved`` additionally requires a settled APPROVED record for the
@@ -304,7 +305,7 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
             continue
         wanted = str(dep.required_output or "")
         output = dep_task.output_payload or {}
-        if wanted and (wanted not in output or output.get(wanted) in (None, "", [], {})):
+        if wanted and not _produced(session, dep_task, wanted, output):
             blockers.append(f"{dep_code} completed without producing {wanted!r}")
         else:
             # The output exists, so the question is whether it holds what its contract declared. The
@@ -325,6 +326,40 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
             elif not is_approved(session, project_id, gate, "task", dep_code):
                 blockers.append(f"{dep_code} awaits its {gate.value} decision")
     return not blockers, blockers
+
+
+def _produced(session: Session, dep_task: models.ResearchTask, wanted: str,
+              output: dict) -> bool:
+    """Whether a completed dependency actually holds the output its dependent names.
+
+    Two ways to hold it, because the platform records an artifact in both places. A handler may key its
+    ``output_payload`` by the artifact type, which is what a step that returns one document does. Or the
+    settlement on completion may have written the ``export_artifacts`` row that ``services/task_artifacts.record``
+    owns -- which is what happens for every shipped step, since the eight handlers in
+    ``orchestration/handlers.py`` return their own summary keys and ``orchestration.contract.artifact_body``
+    then treats the whole payload as the artifact body. Requiring the first shape alone would mean a
+    real task could complete its contract and still never release a dependent. The type is compared as
+    stored, which is the manifest's name truncated to the column's width, and the row has to carry
+    bytes: ``byte_count`` is the size of the canonical JSON that was hashed, so a zero-byte artifact is
+    a placeholder rather than a document.
+
+    A row is not a verdict about its contents, which the caller reads from the recorded contract; it is
+    only the evidence that the step handed something over to be recorded. A step that returned an
+    empty payload has no such evidence and is refused before the lookup, since there is nothing for the
+    settlement to have stored as a body. That is the difference between a handler that produced nothing
+    and one that produced a document whose fields do not hold up: the first never made the output, the
+    second made it and is judged by ``validate_contract``.
+    """
+    if wanted in output and output.get(wanted) not in (None, "", [], {}):
+        return True
+    if not output:
+        return False
+    row = session.scalars(
+        select(models.ExportArtifact).where(
+            models.ExportArtifact.task_id == int(dep_task.id),
+            models.ExportArtifact.artifact_type == wanted[:48])
+    ).first()
+    return row is not None and int(row.byte_count or 0) > 0
 
 
 def _gate_of(session: Session, project_id: int, code: str) -> Any:
@@ -933,6 +968,10 @@ def _record_events(session: Session, project_id: int, task: models.ResearchTask,
     platform failed from the agent failed. The ids follow the act, not the task: the artifact a step
     produced is an ``output_artifact_id`` on its creation event, and the same row is an
     ``input_artifact_id`` on the event that checked it.
+
+    Three verdicts, not two, because the contract report itself keeps ``ok`` apart from
+    ``pass_to_dependents``: ``allowed`` for a body that holds everything declared, ``deferred`` for one
+    whose gap was declared in advance and is carried on, ``refused`` for one that stops the graph.
     """
     queue_id = task_events.queue_row_id(session, project_id, str(task.code or ""), run_id)
     ids = [int(a) for a in (artifact_ids or [])]
@@ -944,11 +983,18 @@ def _record_events(session: Session, project_id: int, task: models.ResearchTask,
                          output_artifact_ids=ids,
                          detail={"reused": bool(verdict.get("artifact_reused"))})
     passed = recorded and verdict.get("ok") is True
+    carried = recorded and not passed and verdict.get("pass_to_dependents") is True
     blockers = [str(r) for r in (verdict.get("blocking_reasons") or [])]
+    if carried and not blockers:
+        # A shortfall the manifest declared in advance leaves ``blocking_reasons`` empty while ``ok`` is
+        # still false, so the line would read "refused: no reason recorded" about an output the platform
+        # in fact carried on. The report's own note says what happened, in the same words the artifact
+        # carries.
+        blockers = [str(verdict.get("note") or "carried forward with the recorded shortfall(s)")]
     task_events.emit(
         session, event="task.validation_passed" if passed else "task.validation_failed",
         project_id=project_id, queue_id=queue_id, task=task,
-        decision="allowed" if passed else "refused",
+        decision="allowed" if passed else ("deferred" if carried else "refused"),
         reason=(error or ("contract satisfied" if passed else "; ".join(blockers)) or
                 "no reason recorded")[:600],
         input_artifact_ids=ids,

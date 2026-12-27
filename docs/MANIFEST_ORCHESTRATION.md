@@ -922,6 +922,148 @@ gate now covers 1,003 of 1,829 collected cases (55%) and 297s of 530s on the clo
 the Phase-3 close: the fast tier did not grow, the slow one gained twelve cases. The same two carried cases are
 still the skip and the xfail.
 
-### Phase 5 — quality assurance
+### Phase 5 — quality assurance (complete)
 
-*(appended when landed)*
+Phase 5 was the last phase that could discover anything, because it is the only one that runs the whole
+graph at once. Phases 1–4 each substituted a layer: the scheduler's bookkeeping was watched with fake
+handlers, the contracts were fed by hand, the authority rules were interrogated through the resolver, the
+routes were driven over `TestClient` with the engine never started. Nothing had yet planned the shipped
+document and *executed* it. So this phase added that module, and it found three real defects — all in the
+product, none in the test's expectations.
+
+**Landed files.**
+
+- `tests/test_task_workflow_e2e.py` — new, 12 cases, declared in `full`. It plans
+  `WF-RESEARCH-TO-PUBLICATION`, drains the compiled graph through `orchestration/engine.py` and
+  `orchestration/flow_runner.py` on the platform's own eight handlers, decides the gate it parks on through
+  `services/projects.decide_approval` as a named USER, releases it through `ts.release_task`, and reads the
+  outcome back off stored rows. The substitution boundary is `providers/registry.py`'s adapter list only:
+  three deterministic, free, keyless adapters. Offline mode is deliberately left **off** — it disables every
+  adapter, so the fan-out, ingest and dedupe code would never have run and the proof would have been about
+  nothing. `HttpGateway.get` and `requests.get`/`post` are tripwires that record and raise.
+- `frontend/src/tabs/AgentTaskAttribution.test.tsx` — new, 5 cases over the existing agent monitor's
+  "What each manifest task spent" panel: an unowned call stays listed as unattributed instead of vanishing,
+  the groups' counts sum to the rows the endpoint returned, and "show calls" filters the call log the tab
+  already has rather than opening a second surface.
+- `src/legalresearch/services/task_artifacts.py` — defect 1 below.
+- `src/legalresearch/services/tasks.py` — defects 2 and 3 below.
+- `config/ci_suites.yaml` — the new module registered in exactly one tier, and every figure in its header
+  re-measured rather than copied forward.
+
+**Three defects the walkthrough found, all fixed in the product.**
+
+1. **The artifact collector read a protocol key the protocol never writes.**
+   `services/task_artifacts.py:_field_text` took `field["text"]`, but `planning/protocol.py:_field` writes
+   `{"label", "value", "basis", "state", "why_empty"}`. Every protocol-derived field therefore arrived empty,
+   so TASK-001's contract reported a `search_strategy` missing screening criteria the project actually had.
+   The same helper also collapsed newlines, which fused a bullet list of screening criteria into one
+   unparseable line; the contract wants a list. It now reads `value` (with `text` kept as a secondary key for
+   hand-written rows) and preserves line structure.
+2. **A completed step could never release its dependants.** `services/tasks.py:dependency_ready` required the
+   dependency's `required_output` to be a key of its `output_payload`. No shipped handler emits its artifact
+   type as a payload key — the eight in `orchestration/handlers.py` return their own summary keys, and
+   `orchestration/contract.py:artifact_body` exists precisely because the whole payload *is* the body. So the
+   scheduler asked for a shape that only a synthetic test produced, and a step with a satisfied contract still
+   blocked its dependant forever. Fixed with `_produced()`: the output is held if the payload names it **or** if
+   the completion settlement wrote a byte-bearing `export_artifacts` row for it (`byte_count > 0`, because a
+   zero-byte artifact is a placeholder, not a document). The distinction the existing test
+   `test_a_completed_dependency_without_its_declared_output_does_not_unlock_the_dependant` pins had to survive
+   the fix, and it is the reason the empty-payload case is refused *before* the artifact lookup: a handler that
+   returned nothing never made the output, whereas a handler that returned a document whose fields do not hold
+   up made it and is judged by `validate_contract` instead.
+3. **The audit trail disagreed with the scheduler.** `_record_events` emitted `task.validation_failed` with
+   `policy_decision = "refused: …"` whenever `ok` was false — including the case where the manifest had
+   *declared* the shortfall in advance and `pass_to_dependents` was true, so the graph had continued. Worse,
+   that path's `blocking_reasons` is empty, so the line read `refused: no reason recorded` about work the
+   platform carried forward. `domain/task_events.POLICY_VERDICTS` already had the right verdict for it —
+   `deferred`, until this fix reachable only through `HOP_VERDICT["retry_wait"]`, so a declared gap was the one
+   case the vocabulary could describe and nothing emitted — and the contract report already carried the sentence
+   in its `note`. The emission is three-way now: `allowed` for a body that holds everything declared, `deferred`
+   for a declared gap carried on, `refused` for one that stops the graph. Nothing outside the existing vocabulary
+   was minted.
+
+None of the three was reachable by reading the code: each is a disagreement between two components that are
+individually self-consistent, which is what an end-to-end module is for. No assertion was weakened, skipped or
+deleted anywhere in the phase, and no existing test file was edited to accommodate the fixes — the three rules
+those files already pin (dependency readiness in `test_task_execution.py`, the event vocabulary in
+`test_task_events.py`, artifact collection in `test_task_artifacts.py`) stayed green while the product moved to
+meet them, which is the check that the fixes corrected the behaviour rather than redefined it.
+
+**Tests executed.** `tests/test_task_workflow_e2e.py` — 12 cases, exit 0 in 4s on its own (a module-scoped
+fixture walks the graph once and freezes the outcome, so the twelve assertions cost one execution between
+them). What they hold: eight task rows and one ready task at plan time; only the provider layer replaced
+(enabled adapters are the three stubs, none of them paid, every handler's `__module__` still
+`legalresearch.orchestration.handlers`); TASK-001/002 completed on the handlers' own payloads with real source
+rows ingested and four queue items processed in total; one `export_artifacts` row per completed step with a
+64-hex digest, `storage = "checkpoint"` and provenance pointing at the owning task; TASK-002's clean contract
+(`ok` and `pass_to_dependents` both true) against TASK-001's declared shortfall (`ok` false, one missing field,
+excused by the manifest's own not-emitted list); the gate parking TASK-003, one decision by a named person
+recorded as `decided_by_kind = "USER"`, and the same queue row claimed a second time after release; the empty
+register refused with all seven of its fields blocking and none excused; TASK-004 never handed a queue row and
+the run ending `FAILED` naming it; TASK-005..008 still waiting on their *own* declared gates, with only two
+approval records ever raised; zero gateway calls, zero wire calls, zero `llm_calls`, zero `api_usage`, zero
+cost rows and ₹0 spent; the deferred/refused verdicts on their right tasks with non-empty reasons; and every
+task-bearing event carrying `event_id`, an `actor_type` from the domain's set, a verdict from
+`POLICY_VERDICTS`, the declared role in `detail_json["manifest_role"]`, and an `agent_role` that is filled
+**only** where a registered agent actually ran — TASK-003's is `indian_legal_research` with a 12-hex content
+digest, TASK-001's is empty because no agent ran there.
+
+The suites covering the same ground, re-run after the three fixes, unchanged and green: `test_task_events`,
+`test_task_artifacts`, `test_task_execution`, `test_task_gates` — 56 cases, exit 0. Frontend:
+`npm run typecheck` clean, `npx vitest run` → **15 files / 59 tests** (was 14 / 54), `npm run build` clean.
+`ruff check src tests scripts` clean; `scripts/check_architecture.py` reports 251 modules with no violations —
+this phase added no import on any ratcheted edge, since the new module is a test and the fixes are two
+existing functions in `services/`.
+
+**Phase 5 as closed, measured the same way Phases 1–4 were — one run-set per sequential
+`pytest -m "not network"` invocation on an idle workstation, 2026-12-27.**
+
+| Run-set | Modules | Collected | Result | Wall |
+| --- | --- | --- | --- | --- |
+| `smoke` | 6 | 216 | 216 passed, exit 0 | 17s |
+| `critical` | 38 | 1,003 | 1,003 passed, exit 0 | 223s |
+| `full` | 69 | 1,841 | 1,839 passed + 1 skipped + 1 xfailed, 0 failures, exit 0 | 402s |
+
+One module moved tier in the whole phase, into `full`: `test_task_workflow_e2e.py`. So `smoke` (6) and
+`critical` (38) hold their contents exactly — the same 216 and 1,003 cases Phase 4 closed with — and the
+release-blocking gate did not have to carry a whole-graph walk. The fast tier covers 1,003 of 1,841 collected
+cases (54%) and 223s of 402s on the clock (55%, continuing the chain 46 → 59 → 58 → 57 → 58 → 56 → 56 → 55).
+
+**A measurement caveat that belongs in the record.** The identical three run-sets timed 23s / 312s / 410s
+when a frontend test run shared the machine with them and 17s / 223s / 402s when nothing else did, and the
+ratio is the thing that moves: 76% under load versus 55% idle. Every wall time quoted in this repository and
+in `config/ci_suites.yaml` is an idle-workstation figure for exactly that reason, and the registry now says so
+in its header instead of presenting a number without its conditions.
+
+**Known limits after Phase 5, stated rather than smoothed over.**
+
+- **The walkthrough stops, and that is the finding.** TASK-001, TASK-002 and TASK-003 complete; TASK-004
+  through TASK-008 stay `blocked`, and the run ends `FAILED` naming TASK-004. The cause is upstream and
+  honest: TASK-003's legal-authority register is empty because no legal-publisher adapter is configured, and
+  its contract refuses to pass an empty register on. Seeding sample authorities would have converted a true
+  stop into a fabricated pass, which the directive forbids, so the module asserts the stop instead of the
+  finish. The graph reaches a human gate, is released by a named person, and then refuses; it does not
+  produce a manuscript.
+- **37 declared capability gaps travel with the plan.** `plan_run` reports them (`gaps: 37` measured on the
+  fixed code, 2026-12-27) and the board prints them. They are the resolver's arithmetic over §L, which
+  resolves the manifest's 33 requested tools as **3 with no backing at all**
+  (`authorised_legal_database_search`, `manuscript_diff`, `thesis_repository_search`), **6 adapter-only**
+  searches that stay `available` in the table and are demoted to `gated` at read time by
+  `ToolCapability.view(settings)` when their adapter is not enabled, **7 gated** behind a consequential human
+  verdict or a money-adjacent fan-out, and **23 available** against a local service. With this environment's
+  live registry the measured split is 22 / 8 / 3. §L corrected the earlier working estimate of "seven
+  unbacked" — that figure was written before `research_tools/registry.py` was read — and the plan's Phase-1
+  text still carries it, so §L is the number to quote. Nothing is ever promoted: the resolver may narrow a
+  request, never satisfy one. TASK-001's carried-forward `concepts` shortfall is one of the 37, not a defect.
+- **Two of the sixteen declared event names have no emission point.** `task.tool_requested` and
+  `task.tool_completed` are in the manifest's `observability.emit_events` list and in
+  `domain/task_events.TASK_EVENTS`, but nothing in this build makes a tool call the way that pair would
+  describe — there is no tool transport. They stay declared-and-unemitted rather than being written from a
+  code path that would have to invent their payload.
+- **Attribution is only as complete as the gateway's stamp.** A model call that does not pass through
+  `llm/gateway.py` carries no `task_instance_id` and lands in the unattributed group. The frontend test proves
+  that group is rendered rather than dropped; it cannot prove that every future call site stamps its rows.
+- **The walkthrough is one execution of one graph on one project.** It pins behaviour at the default settings
+  (`llm_backend = "none"`, paid APIs off). With a model configured, the deterministic agents' outputs change
+  and TASK-006..008 would have different contract verdicts; the module would then need its expectations
+  revisited, not its assertions relaxed.
