@@ -922,6 +922,9 @@ AI_STATUSES = {"OK", "CACHE_HIT"}
 def _call_row(r: models.LlmCall) -> dict:
     return {
         "agent": r.agent_name, "purpose": r.purpose, "backend": r.backend, "model": r.model,
+        # The declared task this call belongs to, empty for a call no manifest owns. Without it the log
+        # can only say what a project spent; with it the workbench can say what one task spent.
+        "task": r.task_instance_id or "",
         "status": r.status, "fallback_used": r.fallback_used, "fallback_reason": r.fallback_reason,
         "cache_hit": r.cache_hit, "external_upload": r.external_upload,
         "attempts": int(getattr(r, "attempts", 1) or 1),

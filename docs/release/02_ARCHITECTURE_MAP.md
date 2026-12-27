@@ -7,7 +7,7 @@ SQLite database and serves both the API and the built React client on a single o
 React 19 workbench (frontend/, Vite build → frontend/dist)
    │  fetch /api/v1 only (api/client.ts)
    ▼
-FastAPI app (src/legalresearch/api/app.py)  ── /api/v1/docs (OpenAPI, 310 operations / 274 paths)
+FastAPI app (src/legalresearch/api/app.py)  ── /api/v1/docs (OpenAPI, 322 operations / 286 paths)
    │  route modules in src/legalresearch/api/routes/
    ▼
 Service layer (src/legalresearch/services/, manuscript/, qualification/, source_access/,

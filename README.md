@@ -104,7 +104,7 @@ python -m legalresearch.cli serve web       # the workbench; also: serve api (se
 | Money | `src/legalresearch/cost/` | INR budget controller: estimate → commit → spend, paid APIs off by default |
 | Manuscript | `src/legalresearch/manuscript/` | assembly, formatting, exports, originality assessment, posture reporting |
 | Journals | `src/legalresearch/journals/` | venue records, legitimacy checks, shortlist, submission package — no submission |
-| Interfaces | `frontend/`, `api/`, `cli.py`, `ui/` | React workbench (18 project tabs, served on 8030), FastAPI (`/api/v1`, 310 operations over 274 paths, including the one-button guided flow), `legalresearch` CLI, deprecated legacy Streamlit dashboard (13 tabs, optional `legacy-ui` extra) |
+| Interfaces | `frontend/`, `api/`, `cli.py`, `ui/` | React workbench (18 project tabs, served on 8030), FastAPI (`/api/v1`, 322 operations over 286 paths, including the one-button guided flow), `legalresearch` CLI, deprecated legacy Streamlit dashboard (13 tabs, optional `legacy-ui` extra) |
 | Samples | `src/legalresearch/samples/` | the brief's §11 project, every row labelled as sample data |
 
 Architecture, workflow and usage: [docs/AUTOMATION_ARCHITECTURE.md](docs/AUTOMATION_ARCHITECTURE.md) ·

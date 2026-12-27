@@ -1,26 +1,33 @@
-"""The manifest over HTTP, and the two things a read-only surface has to guarantee.
+"""The manifest over HTTP, and the things this surface has to guarantee about itself.
 
-Phase 1 delivers visibility, not execution: ``GET /projects/{ident}/tasks/manifest`` says what the
-document asks for once it is checked against this build, and ``GET /projects/{ident}/tasks/graph``
-says what falls out of it. The promises worth pinning are therefore not the shapes of the JSON --
-they are that nothing happened because someone looked.
+Phase 1 delivered two reads: ``GET /projects/{ident}/tasks/manifest`` says what the document asks for
+once it is checked against this build, and ``GET /projects/{ident}/tasks/graph`` says what falls out of
+it. Phase 4 added the run commands (``run``, ``resume``), the board reads (``board``, ``workers``,
+``blocked``, ``artifacts``, ``events``, ``{code}``) and three human commands (``retry``, ``cancel``,
+``release``). The promises worth pinning are still not the shapes of the JSON -- they are what a
+caller may not infer from a 200.
 
-Three claims carry that:
+Four claims carry that:
 
-* **A read reads.** Every table holds the same row count after the calls as before, including the
+* **A read reads.** Every table holds the same row count after each read as before, including the
   money tables. A "dashboard" that enqueues work while rendering is not a dashboard.
-* **A refusal is a refusal.** When the document cannot be honoured the route reports the rejection
-  code and returns ``count: 0`` rather than substituting a plan this build can run.
+* **A refusal is a refusal.** When the document cannot be honoured a read reports the rejection code
+  with ``count: 0`` rather than substituting a plan this build can run, and a write answers with an
+  HTTP status, because a command that was not carried out must not look like one that was.
 * **Visibility is not authority.** An ``AGENT`` caller sees the same document as a human and gains
-  nothing from it, and there is no verb on these paths that settles an approval -- decisions stay on
+  nothing from it, and no verb on these paths settles an approval -- decisions stay on
   ``routes/approvals.py``, where the human-signature guard already lives.
+* **A command stops at the row.** Planning, resuming, retrying, cancelling and releasing move
+  database state. None of them submits, contacts, pays, or records a decision a person did not make.
 
 Tests import ``legalresearch.db`` freely: ``scripts/check_architecture.py`` scans ``src`` only, so the
 layer ceilings bind the routes under test, not this file.
 """
 from __future__ import annotations
 
+import ast
 import json
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -34,6 +41,7 @@ from legalresearch.config import Settings
 from legalresearch.db import base as db_base
 from legalresearch.db.base import Base, init_schema, session_scope, set_engine_for_url
 from legalresearch.domain.task_states import MANIFEST_STATES
+from legalresearch.domain.timeutils import utc_now
 from legalresearch.orchestration import manifest as manifest_service
 
 MACHINE = {"X-Actor": "agent-7", "X-Actor-Kind": "AGENT"}
@@ -101,8 +109,41 @@ def row_counts() -> dict[str, int]:
                 for name in TABLES}
 
 
+#: Tables a task-surface read or refused command must never touch. ``audit_logs`` is deliberately
+#: absent: a refused write *is* recorded there, which is the point of having an audit table.
+INERT = ("research_tasks", "run_queue", "run_events", "flow_runs", "cost_ledger", "api_usage",
+         "llm_calls", "export_artifacts", "approval_records")
+
+
+def inert_counts() -> dict[str, int]:
+    counts = row_counts()
+    return {table: counts[table] for table in INERT}
+
+
 def get(client, project, suffix, headers=None):
     return client.get(f"{API_PREFIX}/projects/{project}/tasks/{suffix}", headers=headers)
+
+
+def post(client, project, suffix, body=None, headers=None):
+    return client.post(f"{API_PREFIX}/projects/{project}/tasks/{suffix}",
+                       json=body if body is not None else {}, headers=headers)
+
+
+def hold_lease(step_code: str, owner: str = "probe-worker", *, lease_seconds: int = 600) -> None:
+    """Put a queue row in the state a live worker would leave it in, without running one.
+
+    The timestamps are written in ``queue_service._stamp``'s form (UTC, offset removed) rather than
+    with SQLite's ``datetime('now')``, because that is the only format the claim path produces and a
+    board row fabricated in another one would test the reader against a state no worker can create.
+    A negative ``lease_seconds`` is how an expired lease is simulated: the reclaim sweep, not the
+    worker, decides that row is available again.
+    """
+    moment = (utc_now() + timedelta(seconds=lease_seconds)).strftime("%Y-%m-%d %H:%M:%S.%f")
+    with session_scope() as db:
+        db.execute(text(
+            "UPDATE run_queue SET state='CLAIMED', owner=:owner,"
+            " lease_until=:lease, heartbeat_at=:beat WHERE step_code=:code"),
+            {"owner": owner, "lease": moment, "beat": moment, "code": step_code})
 
 
 # ------------------------------------------------------------------- the manifest read
@@ -265,48 +306,90 @@ def test_the_environment_can_narrow_a_capability_but_never_widen_it(client, proj
 
 
 def test_reading_the_plan_writes_nothing_at_all(client, project):
-    """``GET`` is the whole surface of Phase 1, so it must be observably inert."""
+    """Every read on the task surface must be observably inert, now that writes exist beside it.
+
+    Phase 1 had only two reads; Phase 4 added a board, a pool view, a blocked list, artifacts, events
+    and a task detail beside the run and resume commands. The promise did not change: a screen that
+    enqueues work while rendering is not a screen.
+    """
     before = row_counts()
     assert sum(before.values()) > 0, "the fixture wrote no project, so this proves nothing"
     first = get(client, project, "manifest").json()
-    get(client, project, "graph").json()
     again = get(client, project, "manifest", headers=MACHINE).json()
+    for suffix in ("manifest", "graph", "board", "workers", "blocked", "artifacts", "events",
+                   "TASK-001"):
+        assert get(client, project, suffix, headers=MACHINE).status_code == 200, suffix
     assert row_counts() == before, "a dashboard that enqueues work while rendering is not a dashboard"
     assert first == again, "the same document must not read differently to a machine"
     # No run, no task rows, no spend, no events: the plan is described, never instantiated.
-    inert = ("research_tasks", "run_queue", "run_events", "flow_runs", "cost_ledger", "api_usage",
-             "llm_calls", "export_artifacts", "approval_records")
-    assert {t: before[t] for t in inert} == dict.fromkeys(inert, 0), (
+    assert {t: before[t] for t in INERT} == dict.fromkeys(INERT, 0), (
         "these tables hold nothing but the project row in this fixture, so a row in any of them "
         "is a write made by these reads")
     assert before["audit_logs"] > 0, (
         "the audit table already has rows, so the equality above would catch a GET that logged itself")
 
 
+#: The whole task surface, in declaration order. The literal paths come before ``{code}`` because
+#: FastAPI matches in order, and a misfiled route would answer ``task_not_in_manifest`` for "board".
+TASK_ROUTES: list[tuple[str, list[str]]] = [
+    ("/projects/{ident}/tasks/manifest", ["GET"]),
+    ("/projects/{ident}/tasks/graph", ["GET"]),
+    ("/projects/{ident}/tasks/manifest/validate", ["POST"]),
+    ("/projects/{ident}/tasks/board", ["GET"]),
+    ("/projects/{ident}/tasks/workers", ["GET"]),
+    ("/projects/{ident}/tasks/blocked", ["GET"]),
+    ("/projects/{ident}/tasks/artifacts", ["GET"]),
+    ("/projects/{ident}/tasks/events", ["GET"]),
+    ("/projects/{ident}/tasks/run", ["POST"]),
+    ("/projects/{ident}/tasks/resume", ["POST"]),
+    ("/projects/{ident}/tasks/{code}", ["GET"]),
+    ("/projects/{ident}/tasks/{code}/retry", ["POST"]),
+    ("/projects/{ident}/tasks/{code}/cancel", ["POST"]),
+    ("/projects/{ident}/tasks/{code}/release", ["POST"]),
+]
+
+
 def test_the_task_paths_expose_no_verb_that_can_start_or_approve_anything(client):
+    import inspect
+    from legalresearch.api.routes import tasks as tasks_module
     from legalresearch.api.routes.tasks import router as tasks_router
 
-    # What this phase added, and nothing else: two reads on one router.
-    assert [(r.path, sorted(r.methods)) for r in tasks_router.routes] == [
-        ("/projects/{ident}/tasks/manifest", ["GET"]),
-        ("/projects/{ident}/tasks/graph", ["GET"])], tasks_router.routes
+    # What Phase 4 added, and nothing else: the reads, two run commands, three human commands.
+    assert [(r.path, sorted(r.methods)) for r in tasks_router.routes] == TASK_ROUTES, \
+        tasks_router.routes
+    # There is no verb here that reaches a gate. ``release`` moves a task whose decision a person has
+    # already recorded, and the route that records it is on ``routes/approvals.py``.
+    for route in tasks_router.routes:
+        words = ("approve", "reject", "decision", "sign")
+        assert not any(w in route.path.lower() for w in words), route.path
+        assert not any(w in str(route.name or "").lower() for w in words), route.name
+    tree = ast.parse(inspect.getsource(tasks_module))
+    imported = {str(node.module) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert "legalresearch.db" not in imported and "legalresearch.db.models" not in imported, (
+        f"the api -> db edge is frozen at its ceiling: {sorted(imported)}")
+    assert not any(m.startswith("legalresearch.services.projects") for m in imported), (
+        "importing the approval service would put a second approval system behind these paths")
     app = client.app
     paths = app.openapi()["paths"]
-    # Across the whole surface, every task path is a read. `GET /projects/{ident}/tasks` and
-    # `GET /runs/{run_id}/tasks` already existed for the agent monitor; this phase did not re-add them.
-    task_paths = {p: sorted(m for m in methods if m in VERBS)
-                  for p, methods in paths.items() if "/tasks" in p}
-    assert set(task_paths) == {f"{API_PREFIX}/projects/{{ident}}/tasks",
-                               f"{API_PREFIX}/runs/{{run_id}}/tasks",
-                               f"{API_PREFIX}/projects/{{ident}}/tasks/manifest",
-                               f"{API_PREFIX}/projects/{{ident}}/tasks/graph"}, sorted(task_paths)
-    for path, methods in task_paths.items():
-        assert methods == ["get"], (path, methods)
-    # Permanent: the tasks surface must never grow its own approval system.
-    decision_words = ("approve", "reject", "decision", "sign")
+    # Permanent, across the whole surface: no task path may grow an approval verb.
     for path in paths:
         if "/tasks" in path:
-            assert not any(word in path.lower() for word in decision_words), path
+            assert not any(w in path.lower() for w in ("approve", "reject", "decision", "sign")), path
+    # Every task path is a read or one of the commands above; nothing was added underneath them.
+    task_paths = {p: sorted(m for m in methods if m in VERBS)
+                  for p, methods in paths.items() if "/tasks" in p}
+    assert set(task_paths) == {f"{API_PREFIX}{path}" for path, _ in TASK_ROUTES} | {
+        # These two already served the agent monitor before the manifest existed, and this phase
+        # extended their rows rather than re-adding them under a new name.
+        f"{API_PREFIX}/projects/{{ident}}/tasks", f"{API_PREFIX}/runs/{{run_id}}/tasks"}, \
+        sorted(task_paths)
+    monitor_paths = {f"{API_PREFIX}/projects/{{ident}}/tasks", f"{API_PREFIX}/runs/{{run_id}}/tasks"}
+    for path, methods in task_paths.items():
+        assert set(methods) <= {"get", "post"}, (path, methods)
+        if path in monitor_paths:
+            # The agent monitor's own listing stays a read: it was never given command verbs, and the
+            # manifest surface did not take them away.
+            assert methods == ["get"], (path, methods)
 
 
 # --------------------------------------------------------------------------- refusals
@@ -362,19 +445,272 @@ def test_a_missing_manifest_file_is_a_refusal_not_an_empty_plan(client, project,
 
 
 def test_an_unknown_project_is_a_four_oh_four_on_both_reads(client, project):
-    for suffix in ("manifest", "graph"):
+    for suffix in ("manifest", "graph", "board", "workers", "blocked", "artifacts", "events",
+                   "TASK-001"):
         r = client.get(f"{API_PREFIX}/projects/NOTHING-HERE/tasks/{suffix}")
         assert r.status_code == 404, (suffix, r.text)
         assert r.json()["error"]["code"] == "not_found", r.text
         assert r.json()["error"]["kind"] == "http_error", r.json()["error"]
         assert r.json()["error"]["request_id"], "an error a log cannot be found by is not an error"
+    for suffix in ("run", "resume"):
+        r = client.post(f"{API_PREFIX}/projects/NOTHING-HERE/tasks/{suffix}", json={})
+        assert r.status_code == 404, (suffix, r.text)
 
 
 def test_a_caller_without_a_human_signature_still_cannot_reach_a_write(client, project):
-    """GET needs no signature; the absence of one must not imply a verb exists."""
-    for suffix in ("manifest", "graph"):
+    """GET needs no signature; the absence of one must not imply a state-changing verb exists.
+
+    Phase 4 added writes, so the claim moved: not "there is no POST" but "the POSTs that reopen, stop
+    or release a task belong to a named human, and an automated caller is refused before it touches a
+    row".
+    """
+    before = inert_counts()
+    logged = row_counts()["audit_logs"]
+    for suffix in ("manifest", "graph", "board", "workers", "blocked", "artifacts", "events"):
         assert get(client, project, suffix, headers=MACHINE).status_code == 200, suffix
         assert client.post(f"{API_PREFIX}/projects/{project}/tasks/{suffix}").status_code == 405, suffix
-        assert client.post(f"{API_PREFIX}/projects/{project}/tasks/run").status_code == 404
     assert get(client, project, "manifest", headers=HUMAN).json() == \
         get(client, project, "manifest", headers=MACHINE).json()
+    assert inert_counts() == before, "these reads stay inert whoever asks for them"
+
+    for suffix in ("retry", "cancel", "release"):
+        # An agent-shaped name, however it arrives, is not a person with a decision recorded.
+        refused = post(client, project, f"TASK-001/{suffix}", {"actor": "agent-7"}, headers=MACHINE)
+        assert refused.status_code == 403, (suffix, refused.text)
+        assert refused.json()["error"]["code"] == "human_actor_required", refused.json()
+        assert refused.json()["error"]["kind"] == "policy_refusal", refused.json()
+        # A caller that names nobody is refused by the body itself, not defaulted into a signature.
+        assert post(client, project, f"TASK-001/{suffix}", {}).status_code == 422, suffix
+    assert inert_counts() == before, (
+        "a refused command must not have moved anything: the task rows, the queue, the gates and the "
+        "money tables are all counted")
+    assert row_counts()["audit_logs"] > logged, (
+        "an automated caller being turned away is exactly the kind of thing the audit trail exists "
+        "to show afterwards")
+
+
+def test_a_run_command_refuses_a_document_this_build_cannot_honour(client, project, monkeypatch):
+    """Reads report a refusal as an answer; writes refuse with an HTTP status.
+
+    One document, two routes, two envelopes: a screen has to be able to render the first, and a caller
+    that asked for work must not have to parse a body to learn that nothing was asked of the queue.
+    """
+    def _boom(*args, **kwargs):
+        raise manifest_service.ManifestRejected(
+            "manifest_unsafe_permission", "the manifest asks to relax a prohibition this platform "
+            "will not lift")
+
+    monkeypatch.setattr(manifest_service, "load_manifest", _boom)
+    before = inert_counts()
+    read = get(client, project, "board")
+    assert read.status_code == 200, read.text
+    assert read.json()["status"] == "rejected" and read.json()["count"] == 0
+    assert read.json()["error"]["code"] == "manifest_unsafe_permission"
+    assert get(client, project, "workers").json()["status"] == "rejected"
+    assert get(client, project, "blocked").json()["status"] == "rejected"
+    assert get(client, project, "TASK-001").json()["status"] == "rejected"
+    refused = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert refused.status_code == 400, refused.text
+    err = refused.json()["error"]
+    assert err["code"] == "manifest_unsafe_permission" and err["kind"] == "validation", err
+    # Resume has no verdict of its own to repeat: there is no run to resume, because the run command
+    # refused to plan one. A 404 naming the missing row is truer than restating a validation error
+    # for a document this call never got as far as reading.
+    nothing = post(client, project, "resume", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert nothing.status_code == 404, nothing.text
+    assert nothing.json()["error"]["code"] == "no_manifest_run", nothing.text
+    assert inert_counts() == before, "a document this build cannot honour may not leave rows behind"
+
+
+# --------------------------------------------------------------------- planning a run
+
+
+def test_planning_a_run_creates_the_rows_the_board_then_reads(client, project):
+    """``POST /tasks/run`` writes rows in the existing tables and performs no gated act."""
+    before = row_counts()
+    r = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ok" and body["created"] is True
+    assert body["planned"] == 8 and body["count"] == len(body["ready"]) == 1
+    assert body["ready"][0]["task_id"] == "TASK-001", body["ready"]
+    assert body["performs_gated_action"] is False
+    assert "submitted" in body["guarantee"] and "approval was decided" in body["guarantee"]
+    assert body["actor"] == "Meera Krishnan" and body["actor_kind"] == "USER"
+    after = row_counts()
+    assert after["flow_runs"] == before["flow_runs"] + 1, "a manifest run is a flow_runs row"
+    assert after["research_tasks"] == before["research_tasks"] + 8
+    assert after["run_queue"] > before["run_queue"], "planning must reach the queue the worker reads"
+    assert after["run_events"] > before["run_events"], "the plan is auditable from the moment it exists"
+    for table in ("approval_records", "cost_ledger", "api_usage", "llm_calls", "export_artifacts"):
+        assert after[table] == before[table], f"{table}: planning a run neither opened a gate nor spent"
+    # Idempotent: a second call re-plans the same run instead of competing with it.
+    again = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert again.status_code == 200, again.text
+    assert again.json()["created"] is False, "a double click cannot start two runs of one project"
+    assert row_counts()["research_tasks"] == after["research_tasks"], "no duplicate task rows"
+    board = get(client, project, "board").json()
+    assert board["run"] and board["count"] == 8
+    assert sum(board["states"].values()) == 8, board["states"]
+    assert board["states"].get("ready") == 1 and board["states"].get("blocked") == 7, board["states"]
+    assert board["waiting_human"] == [], "no gate was decided, so none can be shown as waiting"
+
+
+def test_a_task_with_a_live_lease_is_not_replanned_under_the_worker(client, project):
+    """409 ``task_already_active``: the board says which task, and nothing moves while it runs."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    before = row_counts()
+    hold_lease("TASK-001")
+    r = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert r.status_code == 409, r.text
+    err = r.json()["error"]
+    assert err["code"] == "task_already_active" and err["kind"] == "conflict", err
+    assert err["run_code"], "a refusal that does not name the run cannot be looked up in the audit"
+    assert row_counts()["research_tasks"] == before["research_tasks"]
+    pools = get(client, project, "workers").json()
+    assert pools["active"] == 1, "the pool view must show the lease the refusal is about"
+    holder = [p for p in pools["pools"] if p["active"]]
+    assert holder and holder[0]["held_by"][0]["task_id"] == "TASK-001", pools["pools"]
+    assert holder[0]["held_by"][0]["lease_expired"] is False, holder[0]["held_by"]
+    assert holder[0]["held_by"][0]["lease_until"].endswith("+00:00"), holder[0]["held_by"]
+
+    # The same row with its lease in the past: the board says so, and the refusal still stands,
+    # because it is the reclaim sweep that decides a dead worker's row is queueable again -- not a
+    # re-plan that would quietly re-seed a task whose owner may still be writing its output.
+    hold_lease("TASK-001", lease_seconds=-30)
+    expired = [p for p in get(client, project, "workers").json()["pools"] if p["active"]][0]
+    assert expired["held_by"][0]["lease_expired"] is True, expired["held_by"]
+    stale = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "task_already_active", stale.text
+
+
+def test_one_project_holds_one_run_at_a_time(client, project):
+    """409 ``flow_run_active``: the manifest queue and the directed flow share one active slot.
+
+    This is the conflict the plan named rather than worked around. Two schedulers writing one
+    project's task rows is how a run ends up half-planned by each of them.
+    """
+    started = client.post(f"{API_PREFIX}/projects/{project}/flow/start",
+                          json={"actor": "Meera Krishnan", "max_steps": 1}, headers=HUMAN)
+    assert started.status_code == 200, started.text
+    r = post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert r.status_code == 409, r.text
+    err = r.json()["error"]
+    assert err["code"] == "flow_run_active" and err["kind"] == "conflict", err
+    assert err["run_code"].startswith("FLOW-"), err
+    assert get(client, project, "board").json()["run"] is None, (
+        "the manifest board must not invent a run of its own beside the flow run")
+
+
+def test_resume_reports_what_is_still_waiting_on_a_person(client, project):
+    """A resume with no decision recorded changes the plan's readiness, never a gate."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    before = row_counts()
+    r = post(client, project, "resume", {"actor": "directed-flow"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ok" and body["count"] == len(body["released"]) == 0
+    assert body["performs_gated_action"] is False
+    assert set(body["waiting_human"]) <= {"TASK-003", "TASK-005", "TASK-006", "TASK-007", "TASK-008"}
+    assert row_counts()["approval_records"] == before["approval_records"], (
+        "resuming a run may read approvals, it may not create or settle one")
+
+
+@pytest.mark.parametrize(("verb", "code"), [("retry", "retry_not_allowed"),
+                                            ("release", "task_not_parked")])
+def test_a_human_command_refuses_a_task_whose_state_does_not_allow_it(client, project, verb, code):
+    """The state machine is the authority, so a signed command still cannot walk an illegal edge."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    before = row_counts()
+    # TASK-001 is ``ready``: it has no failed attempt to reopen and no gate parked on a person.
+    r = post(client, project, f"TASK-001/{verb}", {"actor": "Meera Krishnan", "note": "because"},
+             headers=HUMAN)
+    assert r.status_code == 409, (verb, r.text)
+    err = r.json()["error"]
+    assert err["code"] == code, err
+    assert err["kind"] == "conflict", err
+    assert row_counts()["run_queue"] == before["run_queue"], (verb, "a refused command wrote a row")
+
+
+def test_cancelling_a_task_stops_its_queued_row_and_names_what_it_took_with_it(client, project):
+    """``ready -> cancelled`` is a declared edge, so the command is carried out rather than refused.
+
+    The part worth pinning is not the task row -- it is that the queue stops offering work the
+    researcher has called off, and that the dependents say *why* they are blocked now.
+    """
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    before = row_counts()
+    r = post(client, project, "TASK-001/cancel",
+             {"actor": "Meera Krishnan", "note": "the research question changed"}, headers=HUMAN)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"] == "cancelled", body
+    assert body["leases_released"] == 1, body
+    assert body["left_to_finish"] == [], body
+    assert set(body["dependents_blocked"]) >= {"TASK-002", "TASK-003"}, body
+    assert "2 dependent task(s)" in body["note"], body["note"]
+    with session_scope() as db:
+        stored = {row[0]: str(row[1]) for row in db.execute(text(
+            "SELECT step_code, state FROM run_queue WHERE step_code IN ('TASK-001','TASK-002')"))}
+    assert stored == {"TASK-001": "CANCELLED"}, stored
+    board = {t["task_id"]: t for t in get(client, project, "board").json()["tasks"]}
+    assert board["TASK-001"]["manifest_state"] == "cancelled", board["TASK-001"]
+    assert board["TASK-002"]["manifest_state"] == "blocked", board["TASK-002"]
+    assert board["TASK-002"]["queue_state"] == "", (
+        "a task that was never ready has no queue row to cancel, and inventing one would be a lie")
+    assert "blocks TASK-001 (cancelled)" in board["TASK-002"]["blockers"], board["TASK-002"]["blockers"]
+    assert row_counts()["approval_records"] == before["approval_records"], (
+        "a cancellation is not a decision and must not read as one")
+
+
+def test_cancelling_a_task_leaves_an_in_flight_lease_to_finish(client, project):
+    """A handler mid-model-call is not stolen: the cancellation stops the *next* thing it would run."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    hold_lease("TASK-001")
+    r = post(client, project, "TASK-001/cancel", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["leases_released"] == 0 and len(body["left_to_finish"]) == 1, body
+    assert "in-flight" in body["note"], body["note"]
+
+
+def test_an_unknown_task_code_is_a_four_oh_four_not_an_empty_detail(client, project):
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    r = get(client, project, "TASK-999")
+    assert r.status_code == 404, r.text
+    err = r.json()["error"]
+    assert err["code"] == "task_not_in_manifest" and err["kind"] == "http_error", err
+    assert err["request_id"], "an error a log cannot be found by is not an error"
+
+
+def test_the_detail_route_answers_from_the_declaration_and_the_row(client, project):
+    """One read holds both halves: what the document asked for and what the database recorded."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    body = get(client, project, "TASK-001").json()
+    assert body["status"] == "ok" and body["count"] == 1
+    assert set(body) >= {"task", "declared", "budget", "row", "artifacts", "events", "run", "note"}
+    assert body["task"]["task_id"] == "TASK-001" and body["task"]["ready"] is True
+    assert body["declared"]["task_id"] == "TASK-001"
+    assert body["declared"]["step"]["code"] == "TASK-001"
+    assert body["budget"]["ceilings"], "a budget block with no ceilings cannot be enforced or read"
+    assert set(body["budget"]["used"]) == {"model_calls", "input_tokens", "output_tokens",
+                                          "external_requests"}
+    assert body["budget"]["halted_by"] == {}
+    assert body["artifacts"] == [] and body["row"]["task_status"] in ("", "PENDING", "QUEUED")
+    assert body["row"]["max_attempts"] == body["task"]["max_attempts"]
+    assert "null cost_limit" in body["budget"]["unset_means"], "an unset ceiling must not read as none"
+
+
+def test_the_board_and_the_manifest_describe_one_plan(client, project):
+    """Two routes, one graph: a board that disagreed with the plan would be a second opinion."""
+    post(client, project, "run", {"actor": "Meera Krishnan"}, headers=HUMAN)
+    board = get(client, project, "board").json()
+    graph = get(client, project, "graph").json()
+    assert [t["task_id"] for t in board["tasks"]] == graph["graph"]["order"]
+    assert {g["code"] for g in board["gaps"]} == {g["code"] for g in graph["graph"]["gaps"]}
+    assert board["platform_states"] == list(MANIFEST_STATES)
+    blocked = get(client, project, "blocked").json()
+    assert blocked["count"] == sum(1 for t in board["tasks"] if not t["ready"])
+    for row in blocked["tasks"]:
+        assert row["needs"], f"{row['task_id']} is stuck without saying what would move it"

@@ -34,9 +34,9 @@ from legalresearch.cost import task_budget
 from legalresearch.db import models
 from legalresearch.domain.enums import ApprovalGate, TaskStatus
 from legalresearch.domain.task_states import (
-    automatic_successors, is_manifest_state, is_terminal, project, successors,
+    automatic_successors, can_transition, is_manifest_state, is_terminal, project, successors,
 )
-from legalresearch.domain.timeutils import utc_now
+from legalresearch.domain.timeutils import iso, utc_now
 from legalresearch.services import queue as queue_service
 from legalresearch.services import task_artifacts, task_events
 from legalresearch.services.projects import audit, is_approved
@@ -291,6 +291,12 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
             continue
         status = str(getattr(dep_task.status, "value", dep_task.status) or "")
         if status != TaskStatus.COMPLETED.value:
+            if current_state(dep_task) == "cancelled":
+                # ``TaskStatus`` has no cancelled member, so the engine's column still reads PENDING
+                # for a task a person called off. Its dependent is stopped, not waiting: the
+                # prerequisite it declares is never going to complete now.
+                blockers.append(f"blocks {dep_code} (cancelled)")
+                continue
             kind = "blocks" if status in (TaskStatus.FAILED.value, TaskStatus.BLOCKED.value,
                                           TaskStatus.BUDGET_HALTED.value,
                                           TaskStatus.SKIPPED.value) else "awaits"
@@ -1387,10 +1393,433 @@ def blocked_views(session: Session, project_id: int, graph: Any) -> list[dict[st
     return out
 
 
+# ------------------------------------------------------------------ the API's reads
+
+
+def graph_for_project(session: Session, project_id: int, settings: Any = None
+                      ) -> tuple[Any, Any]:
+    """``(run, graph)`` for this project as it stands, which every task route has to agree on.
+
+    A project with an active manifest run is read and commanded against *that run's own* document --
+    the file it names, or the document it was started from -- so the board cannot show one plan while a
+    worker executes another. A project with no run gets the committed file. This is the rule
+    ``plan_run`` and ``resume_after_decision`` already follow, lifted out so a route asks the same
+    question the scheduler does rather than re-deriving it.
+
+    Raises ``ManifestRejected`` from ``load_graph`` when the committed document cannot compile; the
+    route renders that as a refusal, never as an empty board.
+    """
+    run = _manifest_run(session, project_id)
+    if run is None:
+        return None, load_graph(settings)
+    return run, graph_for_run(run, settings)
+
+
+def pool_view(session: Session, project_id: int, graph: Any, *,
+              threads: int) -> dict[str, Any]:
+    """Who holds a lease, on which pool, and what that pool is permitted to hold.
+
+    The ceilings come from ``pool_caps``, the same function the claim path calls inside its
+    ``BEGIN IMMEDIATE`` transaction -- so the number on the screen is the number a worker enforces,
+    not a second count assembled from payload JSON. ``threads`` is what this process actually runs:
+    a pool cannot exceed the workers that could serve it, which is why the figure moves with the
+    setting rather than with the document.
+    """
+    codes = tuple(graph.order)
+    rows = list(session.scalars(
+        select(models.RunQueue).where(
+            models.RunQueue.project_id == int(project_id),
+            models.RunQueue.step_code.in_(codes if codes else ("",)))
+        .order_by(models.RunQueue.id.desc())).all())
+    newest: dict[str, models.RunQueue] = {}
+    for row in rows:
+        newest.setdefault(str(row.step_code), row)
+    caps = pool_caps(graph, threads=threads)
+    live = [row for row in newest.values() if str(row.state) in ("CLAIMED", "RUNNING")]
+    # ``queue_service._stamp`` writes ``run_queue`` timestamps UTC with the offset removed, which is
+    # what makes its SQL lease comparisons work. Read back through the ORM they are therefore naive,
+    # so the expiry test is done in the storage's own convention: this clock minus its offset. The
+    # strings handed to the caller go through ``iso``, which puts the offset back, because a board
+    # that shows a lease ending at "17:16" does not say whether that was an hour ago.
+    now = utc_now().replace(tzinfo=None)
+
+    def entry_for(name: str) -> dict[str, Any]:
+        pool = name or "unpooled"
+        return pools.setdefault(pool, {
+            "pool": pool, "capacity": int(caps.get(pool, 0)), "declared": 0,
+            "active": 0, "queued": 0, "waiting_approval": 0, "held_by": [], "rows": 0})
+
+    # Every declared pool is listed, empty or not: a ceiling a person is meant to trust has to be
+    # readable before the first task reaches it, and "no row yet" is a fact about the run, not about
+    # what the manifest permits. A pool with no declaration gets no capacity of its own.
+    pools: dict[str, dict[str, Any]] = {}
+    for node in graph.nodes.values():
+        entry_for(str(node.task.execution.worker_pool or ""))["declared"] += 1
+    for code, row in newest.items():
+        node = graph.nodes.get(code)
+        entry = entry_for(str(row.worker_pool or (node.task.execution.worker_pool if node else "")
+                            or ""))
+        entry["rows"] += 1
+        state = str(row.state)
+        if state in ("CLAIMED", "RUNNING"):
+            entry["active"] += 1
+            lease = row.lease_until
+            entry["held_by"].append({
+                "task_id": code, "owner": row.owner, "state": state,
+                "attempt": int(row.attempt or 0),
+                "lease_until": iso(lease) or "",
+                "lease_expired": bool(lease is not None and lease < now),
+                "heartbeat_at": iso(row.heartbeat_at) or "",
+            })
+        elif state == "QUEUED":
+            entry["queued"] += 1
+        elif state == "WAITING_APPROVAL":
+            entry["waiting_approval"] += 1
+    per_task = {str(node.task_id): int(node.task.execution.max_parallel_instances)
+                for node in graph.nodes.values()}
+    return {
+        "pools": sorted(pools.values(), key=lambda p: p["pool"]),
+        "active": len(live),
+        "rows": len(newest),
+        "threads": int(threads),
+        "per_task_instances": per_task,
+        "note": (f"{len(live)} of {len(newest)} queue row(s) hold a lease across {len(pools)} "
+                 f"pool(s), served by {threads} worker thread(s); capacity is what the claim path "
+                 "refuses to exceed, an expired lease is what a reclaim takes back, and a pool with "
+                 "no row yet is empty rather than unavailable"),
+    }
+
+
+def detail_view(session: Session, project_id: int, graph: Any, code: str) -> dict[str, Any]:
+    """One task in full: its board row, what it spent, what it produced, what it was recorded doing.
+
+    Every field is read from a persisted row. Nothing here re-judges a dependency, re-checks a gate or
+    recomputes a verdict -- a detail view that disagreed with the scheduler would be a second opinion,
+    and the researcher would have no way to tell which one the worker followed.
+    """
+    node = graph.nodes.get(code)
+    if node is None:
+        raise ManifestRefused("task_not_in_manifest",
+                              f"{code} is not a task in the workflow this project is running",
+                              task_id=code)
+    board = next((r for r in task_views(session, project_id, graph) if r["task_id"] == code), None)
+    task = _task_row(session, project_id, code)
+    compiled = node.view()
+    spent = ({
+        "model_calls": int(task.actual_model_calls or 0),
+        "input_tokens": int(task.actual_input_tokens or 0),
+        "output_tokens": int(task.actual_output_tokens or 0),
+        "external_requests": int(task.actual_external_requests or 0),
+    } if task is not None else {})
+    checkpoint = dict((task.checkpoint or {}) if task is not None else {})
+    # Artifacts hang off the task *row*, which is what makes this filter exact: the same code in a
+    # second project, or a row recreated after a re-plan, cannot lend this task its evidence.
+    artifacts = ([a for a in task_artifacts.artifact_view(session, project_id,
+                                                           limit=task_artifacts.ROW_LIMIT)
+                  if a["task_id"] == task.id] if task is not None else [])
+    events = [task_events.event_view(e) for e in
+              task_events.replay(session, project_id, task_code=code, limit=40)]
+    return {
+        "task": board or {},
+        # The declaration is the compiler's own view of this task, the same shape ``/tasks/manifest``
+        # reports -- a detail page that re-derived it would be free to disagree with the plan.
+        "declared": compiled,
+        "budget": {
+            "ceilings": compiled["budget"], "used": spent,
+            "cost_inr": float(task.actual_cost_inr or 0.0) if task is not None else 0.0,
+            "halted_by": checkpoint.get("budget") or {},
+            "unset_means": ("a counter the document left alone is 0, and a null cost_limit is absent "
+                            "rather than unlimited; money additionally needs the paid-API switch, so a "
+                            "null cost_limit with paid APIs off is still a refusal"),
+        },
+        "row": {
+            "task_status": str(getattr(task.status, "value", task.status) or "") if task else "",
+            "manifest_state": current_state(task) if task is not None else "pending",
+            "attempts": int(task.attempts or 0) if task else 0,
+            "max_attempts": int(node.step.max_attempts),
+            "idempotency_key": str(task.idempotency_key or "") if task else "",
+            "resumable": bool(task.resumable) if task else False,
+            "last_error": (task.last_error or "")[:900] if task else "",
+            "error_log": list((task.error_log or [])[-6:]) if task else [],
+            "checkpoint_keys": sorted(checkpoint),
+            "approval_id": task.approval_id if task else None,
+        },
+        "artifacts": artifacts, "events": events,
+        "note": (f"{code} is {board['manifest_state'] if board else 'pending'}: {len(artifacts)} "
+                 f"artifact(s), {len(events)} recorded event(s), and the gaps list says what this "
+                 "build does not have for it"),
+    }
+
+
+# ---------------------------------------------------------------- the run commands
+
+
+def start_run(session: Session, project: models.ResearchProject, *, actor: str,
+              settings: Any = None, document: dict | None = None,
+              path: str = "") -> dict[str, Any]:
+    """Queue the declared workflow, refusing to re-plan underneath a task that is running.
+
+    A second press while a lease is held would ``_seed_rows`` over tasks a worker is mid-flight on and
+    re-derive the ready set from state that is changing under it. A second press while nothing holds a
+    lease -- a paused run, or one parked on a gate -- is instead the re-plan the operator means: the
+    same run, re-derived, with the parked work left parked.
+
+    The refusal is a ``ManifestRefused`` for the route to render as 409, because a caller that asked for
+    a run and got the existing one needs the code, not a paragraph.
+    """
+    run = _manifest_run(session, int(project.id))
+    if run is not None:
+        held = session.scalars(
+            select(models.RunQueue.id).where(
+                models.RunQueue.flow_run_id == int(run.id),
+                models.RunQueue.state.in_(("CLAIMED", "RUNNING"))).limit(1)
+        ).first()
+        if held is not None:
+            raise ManifestRefused(
+                "task_already_active",
+                f"manifest run {run.code} has a task holding a lease, so it is still executing; the "
+                "board shows which one, and a re-plan would move state under the worker running it",
+                run_code=str(run.code), run_id=int(run.id))
+    return plan_run(session, project, actor=actor, settings=settings, document=document,
+                    path=path or None)
+
+
+def resume_run(session: Session, project: models.ResearchProject, *, actor: str,
+               settings: Any = None) -> dict[str, Any]:
+    """Re-plan a manifest run and wake only the gates a person has already settled.
+
+    Two acts, in order: ``resume_after_decision`` moves rows whose gate now has an APPROVED record,
+    and ``plan_run`` rebuilds the ready set so a dependency that was satisfied while nothing was running
+    gets offered. Neither of them decides anything -- a task parked on a pending gate is still parked
+    when this returns, and the response says how many.
+    """
+    run = _manifest_run(session, int(project.id))
+    if run is None:
+        raise ManifestRefused("no_manifest_run",
+                              "this project has no manifest run to resume; start one first",
+                              project=str(project.code))
+    woken = resume_after_decision(session, int(project.id), run)
+    planned = plan_run(session, project, actor=actor, settings=settings)
+    admitted = [str(row["task_id"]) for row in planned["ready"]]
+    parked = [c for c, s in dict((run.detail or {}).get("states") or {}).items()
+              if s == "needs_human_review"]
+    return {**planned, "released": woken["tasks"], "resumed": bool(woken["resumed"]),
+            "waiting_human": parked, "ready_now": admitted,
+            "note": (f"resumed {len(woken['tasks'])} task(s) whose gate a person had approved and "
+                     f"re-queued {len(admitted)} ready task(s); {len(parked)} still wait on a decision, "
+                     "which this request cannot make")}
+
+
+# ------------------------------------------------------ the human-authored commands
+
+
+def retry_task(session: Session, project_id: int, code: str, *, actor: str,
+               note: str = "", settings: Any = None) -> dict[str, Any]:
+    """A person asking for another attempt at a task that stopped.
+
+    Four cases are refused rather than retried, because each is a different act wearing the word
+    "retry": a task parked on a gate needs a *decision* (the approvals route, and nothing here decides),
+    a task that completed has nothing left to attempt, a task halted by its own budget needs the
+    document's ceiling raised -- rerunning it would refuse the same call and add one more attempt row --
+    and a task that is mid-flight already has its attempt.
+
+    The attempt counter is not reset. ``attempts`` is the ledger of what the task has already been
+    charged for, and a human authorising one more round adds a round; it does not erase the history
+    that explains why the round is being discussed.
+    """
+    run = _manifest_run(session, project_id)
+    if run is None:
+        raise ManifestRefused("no_manifest_run",
+                              f"{code} has no manifest run to retry: nothing is planned for this "
+                              "project, so start one instead", task_id=code)
+    graph = graph_for_run(run, settings)
+    node = graph.nodes.get(code)
+    if node is None:
+        raise ManifestRefused("task_not_in_manifest",
+                              f"{code} is not a task in the run this project is executing",
+                              task_id=code)
+    task = _task_row(session, project_id, code)
+    if task is None:
+        raise ManifestRefused("task_not_planned",
+                              f"{code} is declared but has no task row, so there is no state to "
+                              "retry from", task_id=code)
+    state = current_state(task)
+    gate = node.step.approval_gate.value if node.step.approval_gate else "a gate"
+    if state == "needs_human_review":
+        raise ManifestRefused("gate_undecided",
+                              f"{code} is waiting on {gate}, which is a decision rather than a retry; "
+                              "resolve it on the approval route and the run resumes on its own",
+                              task_id=code, state=state)
+    if state == "completed":
+        raise ManifestRefused("task_already_completed",
+                              f"{code} finished; retrying it would run the work a second time and "
+                              "replace an artifact nobody asked to replace",
+                              task_id=code, state=state)
+    if state in ("claimed", "running", "validating"):
+        raise ManifestRefused("task_in_flight",
+                              f"{code} is {state}, so an attempt is already underway; a retry would "
+                              "add a second worker to the same task", task_id=code, state=state)
+    block = dict((task.checkpoint or {}).get("budget") or {})
+    if block:
+        raise ManifestRefused("task_budget_exhausted",
+                              f"{code} stopped because its declared ceiling was reached "
+                              f"({str(block.get('detail', ''))[:300]}); a retry refuses the same call, "
+                              "so raise the ceiling in the manifest or clear the spend",
+                              task_id=code, ceilings=list(block.get("exhausted") or []))
+    if not can_transition(state, "ready"):
+        raise ManifestRefused("retry_not_allowed",
+                              f"{code} is {state}, which the declared transitions do not reopen; no "
+                              "attempt was added", task_id=code, state=state)
+    moved = advance(session, task, "ready", human=True, actor=actor,
+                    reason=(f"retry authorised by {actor}" + (f": {note}" if note else ""))[:900],
+                    run_id=int(run.id))
+    if moved != "ready":
+        raise ManifestRefused("retry_not_allowed",
+                              f"{code} stayed in {moved}: another writer settled the row between the "
+                              "request and this attempt, so nothing was queued",
+                              task_id=code, state=moved)
+    # A backoff belongs to the attempt that failed. A person authorising another round replaces that
+    # automatic wait with a decision, and leaving the timer in place would have the row say "ready"
+    # while ``unlock_ready`` refused to offer it until an interval nobody chose.
+    checkpoint = dict(task.checkpoint or {})
+    if checkpoint.pop("retry_at", None) is not None:
+        task.checkpoint = checkpoint
+        session.flush()
+    # ``unlock_ready`` rather than a direct enqueue: the retry has to pass the same dependency and
+    # budget re-check a scheduler run passes, and it re-opens any dependent this task was holding.
+    admitted = unlock_ready(session, project_id, graph, int(run.id), actor=actor)
+    row = next((a for a in admitted if a["task_id"] == code), {})
+    refresh_run_state(session, run, graph, project_id, actor=actor)
+    session.commit()
+    return {"status": "ok", "task_id": code, "state": moved,
+            "queue_id": int(row.get("queue_id") or 0), "enqueued": bool(row.get("enqueued")),
+            "attempts": int(task.attempts or 0), "reopened": [a["task_id"] for a in admitted],
+            "note": (f"{code} is {moved} for attempt {int(task.attempts or 0) + 1}"
+                     + (f", and {len(admitted) - 1} dependent task(s) were re-checked"
+                        if len(admitted) > 1 else "")
+                     + "; the earlier attempts stay on the row because they are the reason for this one")}
+
+
+def cancel_task(session: Session, project_id: int, code: str, *, actor: str,
+                reason: str = "", settings: Any = None) -> dict[str, Any]:
+    """Stop one task and the work hanging off it, leaving any in-flight handler to finish.
+
+    Same boundary ``cancel_run`` holds: a step in the middle of a model call is allowed to complete,
+    because killing it there leaves a task that is neither done nor recorded. What is stopped is the
+    *next* thing this task would have started, plus every dependent that needed it.
+    """
+    run = _manifest_run(session, project_id)
+    if run is None:
+        raise ManifestRefused("no_manifest_run",
+                              f"{code} has no manifest run to cancel", task_id=code)
+    graph = graph_for_run(run, settings)
+    if code not in graph.nodes:
+        raise ManifestRefused("task_not_in_manifest",
+                              f"{code} is not a task in the run this project is executing",
+                              task_id=code)
+    task = _task_row(session, project_id, code)
+    if task is None:
+        raise ManifestRefused("task_not_planned", f"{code} has no task row to cancel", task_id=code)
+    state = current_state(task)
+    if state in ("completed", "cancelled", "skipped"):
+        return {"status": "ok", "task_id": code, "state": state, "changed": False,
+                "note": f"{code} is already {state}; cancelling it again writes nothing"}
+    if not can_transition(state, "cancelled"):
+        raise ManifestRefused("task_not_cancellable",
+                              f"{code} is {state}, which the declared transitions do not lead to "
+                              "'cancelled'; a failed task is already stopped, so its record stays a "
+                              "failure unless a retry reopens it", task_id=code, state=state)
+    dependents = [tid for tid, n in graph.nodes.items()
+                  if any(str(d.task_id) == code for d in n.task.dependencies)]
+    moved = advance(session, task, "cancelled", human=True, actor=actor,
+                    reason=f"cancelled by {actor}: {reason or 'no reason given'}"[:900],
+                    run_id=int(run.id))
+    # Committed before the queue is touched, for the reason ``cancel_run`` already documents:
+    # ``queue_service.cancel`` opens its own ``BEGIN IMMEDIATE`` on a second connection, and a write
+    # transaction left open here would have it wait on this session's lock and lose.
+    session.commit()
+    bind = session.get_bind()
+    released, in_flight = [], []
+    for row in session.scalars(
+            select(models.RunQueue).where(
+                models.RunQueue.flow_run_id == int(run.id),
+                models.RunQueue.step_code == code,
+                models.RunQueue.state.in_(("QUEUED", "CLAIMED", "RUNNING", "WAITING_APPROVAL")))
+    ).all():
+        # Only work that has not started is taken back. A row a worker is holding keeps its lease and
+        # finishes; stealing it mid-handler is the inconsistency ``cancel_run`` refuses to create.
+        if str(row.state) in ("CLAIMED", "RUNNING"):
+            in_flight.append(int(row.id))
+            continue
+        try:
+            if queue_service.cancel(bind, int(row.id),
+                                    reason=f"{code} cancelled by {actor}"[:200]):
+                released.append(int(row.id))
+        except Exception:  # noqa: BLE001 - a lost race is settled by the next reclaim
+            log.warning("could not cancel queued task row %s", row.id, exc_info=True)
+    _block_dependents(session, project_id, graph, code, "cancelled", actor)
+    blocked = [tid for tid in dependents
+               if (row := _task_row(session, project_id, tid)) is not None
+               and current_state(row) == "blocked"]
+    refresh_run_state(session, run, graph, project_id, actor=actor)
+    session.commit()
+    return {"status": "ok", "task_id": code, "state": moved, "leases_released": len(released),
+            "left_to_finish": in_flight, "dependents_blocked": blocked,
+            "note": (f"{code} is {moved}; {len(released)} unstarted queue row(s) gave up their place"
+                     + (f", {len(in_flight)} in-flight lease(s) were left to finish" if in_flight else "")
+                     + f", and {len(blocked)} dependent task(s) now name this cancellation as their "
+                       "blocker")}
+
+
+def release_task(session: Session, project_id: int, code: str, *, actor: str,
+                 settings: Any = None) -> dict[str, Any]:
+    """Put parked work back after a human decision -- without deciding anything.
+
+    This route cannot approve. It reads the gate the task is parked on and, only when a named person
+    has already settled it, hands the run to ``resume_after_decision`` (the hook the directed flow
+    uses). A still-pending gate is a 409 that says where the decision belongs; a second place that
+    resolves gates would be a second approval system, which is what this whole surface avoids.
+    """
+    run = _manifest_run(session, project_id)
+    if run is None:
+        raise ManifestRefused("no_manifest_run", f"{code} has no manifest run to release",
+                              task_id=code)
+    graph = graph_for_run(run, settings)
+    if code not in graph.nodes:
+        raise ManifestRefused("task_not_in_manifest",
+                              f"{code} is not a task in the run this project is executing",
+                              task_id=code)
+    task = _task_row(session, project_id, code)
+    if task is None:
+        raise ManifestRefused("task_not_planned", f"{code} has no task row to release", task_id=code)
+    state = current_state(task)
+    if state != "needs_human_review":
+        raise ManifestRefused("task_not_parked",
+                              f"{code} is {state}, which is not a task waiting on a decision; release "
+                              "only wakes work that a gate stopped", task_id=code, state=state)
+    gate = _gate_of(session, project_id, code)
+    if gate is None:
+        raise ManifestRefused("gate_missing",
+                              f"{code} says it is waiting for a human but has no gate record to wait "
+                              "on, so there is nothing to release it", task_id=code)
+    if not is_approved(session, project_id, gate, "task", code):
+        raise ManifestRefused("gate_undecided",
+                              f"{gate.value} has no approved decision from a named human for {code}; "
+                              "decide it on POST /approvals/{id}/decision and the run resumes",
+                              task_id=code, gate=gate.value)
+    outcome = resume_after_decision(session, project_id, run)
+    return {**outcome, "gate": gate.value, "task_id": code,
+            "note": (f"{gate.value} was decided by a person, so this released "
+                     f"{len(outcome['tasks'])} parked task(s) -- the run resumes every gate a human has "
+                     "settled, which is the existing rule rather than a per-task exception")}
+
+
 __all__ = ["ACTION_DONE", "ACTION_ERROR", "ACTION_FAIL", "ACTION_PARK", "ACTION_RELEASE",
            "ManifestRefused", "OUTCOME_BLOCKED", "OUTCOME_CANCELLED", "OUTCOME_DONE",
-           "OUTCOME_NOT_READY", "OUTCOME_PARK", "RUN_KIND", "advance", "blocked_views",
-           "cancel_run", "current_state", "dependency_ready", "enqueue_task", "execute_step",
-           "graph_for_run", "load_graph", "plan_run", "pool_caps", "recover",
-           "refresh_run", "refresh_run_state", "resume_after_decision", "task_views",
-           "unlock_ready", "workflow_id"]
+           "OUTCOME_NOT_READY", "OUTCOME_PARK", "RUN_KIND", "active_manifest_run", "advance", "blocked_views",
+           "cancel_run", "cancel_task", "current_state", "dependency_ready", "detail_view",
+           "enqueue_task", "execute_step", "graph_for_project", "graph_for_run", "load_graph",
+           "plan_run", "pool_caps", "pool_view", "recover", "refresh_run", "refresh_run_state",
+           "release_task", "resume_after_decision", "resume_run", "retry_task", "start_run",
+           "task_views", "unlock_ready",
+           "workflow_id"]

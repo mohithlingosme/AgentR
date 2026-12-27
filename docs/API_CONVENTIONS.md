@@ -111,11 +111,14 @@ Measured across `deps.refuse` call sites: `400` × 50, `403` × 42, `409` × 30,
    service's `ValueError` and answer `400 invalid_value`. `tests/test_planning_api.py:568` pins the 400 for the
    protocol editor as a deliberate contract, so it is **not** silently changed here. New code follows the 404
    rule: *not found in this project* is a scope answer, not a bad value. Closing the gap needs a service-level
-   not-found exception and a charter-approved test update, tracked as debt in §8.
-2. **`response_model=` is declared on 0 of 305 operations.** Return annotations are `dict`, so the generated
+   not-found exception and a charter-approved test update, tracked as debt in §8. The task-manifest routes
+   follow the 404 rule: `api/routes/tasks.py:48 _NOT_FOUND` names the four service
+   refusals that mean *not here* (`gate_missing`, `no_manifest_run`, `task_not_in_manifest`,
+   `task_not_planned`) and maps them to 404, while every other refusal stays a 409 or 400 about state.
+2. **`response_model=` is declared on 0 of 322 operations.** Return annotations are `dict`, so the generated
    OpenAPI documents the paths and the error schema but not the row shape. The row shape is documented by
    `frontend/src/api/types.ts` (which the routes' tests pin) and by the contract tests in §7. New consequential
-   writes declare a Pydantic response model; retrofitting the existing 304 is not scheduled.
+   writes declare a Pydantic response model; retrofitting the existing 322 is not scheduled.
 
 ## 4. Codes that carry product meaning
 
@@ -227,7 +230,7 @@ Recorded rather than fixed in this pass, so the next reader inherits the measure
 | Drift | Where | Why it is open |
 |---|---|---|
 | `400 invalid_value` for a missing child-by-code | `planning/protocol.py:467`, `planning/topics.py:612` | A pinned test makes the 400 the contract for that route (§3.1). Needs a service-level not-found type plus a charter-approved test change. |
-| 0 `response_model=` declarations | all routes | Typing 305 operations is a work package of its own; the row shapes are pinned by tests and mirrored in `frontend/src/api/types.ts`. |
+| 0 `response_model=` declarations | all routes | Typing 322 operations is a work package of its own; the row shapes are pinned by tests and mirrored in `frontend/src/api/types.ts`. |
 | No `Idempotency-Key` request header | anywhere under `src/legalresearch/api/` | Repeat-suppression is carried by natural keys and state claims instead: `RunQueue.idempotency_key` (+ the partial unique index that keeps one active row per key), `ResearchTask.idempotency_key`, and `services/versioning.claim_state` for the decided writes. A request-level replay cache would need a table, and the live database is not migrated without approval. The consequence for a client: retrying a *successful* consequential POST is safe only where the route is naturally idempotent, so the versioned writes above answer 409 on replay rather than duplicating a decision. |
 | `offset` on 1 route, `total` on 2 | list routes | The convention is stated in §6; migrating existing lists changes their response bodies, which the "without breaking existing clients" clause forbids doing casually. |
 | The client invents an actor fallback (`actor.name \|\| "workspace"`) | `frontend/src/tabs/ProjectSettingsTab.tsx:206` | The server's classification is what governs, and a name shaped like a machine's stays `AGENT` — but the fallback should be absent, letting the backend record an unnamed caller. |

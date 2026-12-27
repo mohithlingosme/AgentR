@@ -28,6 +28,8 @@ from legalresearch.api import deps
 from legalresearch.config import Settings
 from legalresearch.db import models
 from legalresearch.domain.enums import TaskStatus
+from legalresearch.domain.task_states import is_manifest_state
+from legalresearch.domain.task_states import project as project_state
 from legalresearch.orchestration import workflow as wf
 from legalresearch.orchestration.engine import _headline
 from legalresearch.services import pipeline_requests
@@ -62,6 +64,8 @@ def _iso(value: Any) -> str:
 
 def task_row(task: models.ResearchTask) -> dict:
     out = task.output_payload or {}
+    stored = str(getattr(task, "manifest_state", "") or "")
+    status = str(getattr(task.status, "value", task.status) or "")
     return {
         "id": task.id,
         "code": task.code,
@@ -72,6 +76,10 @@ def task_row(task: models.ResearchTask) -> dict:
         "provider": task.provider,
         "cost_class": str(task.cost_class or ""),
         "status": str(task.status or ""),
+        # The manifest's name for the same row, projected when a step predates the column. Both are
+        # reported because ``status`` is what the existing monitor and every existing assertion read,
+        # and the 12-state name is what the declared workflow thinks the row is doing.
+        "manifest_state": stored if is_manifest_state(stored) else project_state("", status, ""),
         "attempts": int(task.attempts or 0),
         "max_attempts": int(task.max_attempts or 0),
         "depends_on": list(task.depends_on or []),
@@ -81,6 +89,12 @@ def task_row(task: models.ResearchTask) -> dict:
         "resumable": bool(task.resumable),
         "estimated_cost_inr": float(task.estimated_cost_inr or 0),
         "actual_cost_inr": float(task.actual_cost_inr or 0),
+        # Counted by the run, never by the plan: a manifest declares ceilings, these are the calls
+        # that were made against them.
+        "actual_model_calls": int(getattr(task, "actual_model_calls", 0) or 0),
+        "actual_input_tokens": int(getattr(task, "actual_input_tokens", 0) or 0),
+        "actual_output_tokens": int(getattr(task, "actual_output_tokens", 0) or 0),
+        "actual_external_requests": int(getattr(task, "actual_external_requests", 0) or 0),
         "headline": _headline(out) if isinstance(out, dict) else "",
         "error": task.last_error or "",
         "started_at": _iso(task.started_at),

@@ -13,10 +13,11 @@
 # deselected. A CI container is not this machine, so treat them as a ratio rather than a promise: the
 # contract is that the critical rules report in a clear fraction of the time everything takes — 46%
 # measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2 and Phase 3 gate modules, 57% after
-# the event stream, 58% after the per-task budget module, 56% now —
+# the event stream, 58% after the per-task budget module, 56% after the authority module and 56% again
+# after the Phase 4 task-API cases (297s of 530s) —
 # and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 6 modules, 216 tests, 21s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 23s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -32,16 +33,15 @@
 #               start), what the run can later be read as (the event stream's eleven audit fields, one
 #               project per read) and what one declared task is permitted to spend (its ceilings enforced
 #               at the two doors that make a call, atomic counters, and a halt that survives a resume).
-#               38 modules — this list plus `smoke` — 1003 tests, 258s measured 2026-12-27 after the
-#               runtime authority module (the module itself went to `full`, so this tier's contents did
-#               not move).
+#               38 modules — this list plus `smoke` — 1003 tests, 297s measured 2026-12-27 after the
+#               Phase 4 task-API cases (they went to `full`, so this tier's contents did not move).
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 462s on 2026-12-27: every module on disk — 68 — and 1817
-#               collected = 1815 passed + 1 skipped + 1 xfailed), and that the
-#               fast gate is the one a reviewer watches. The newest addition here is the manifest
-#               authority module, which re-opens the refusals that the compile-side modules already
+#               whole suite (measured 530s on 2026-12-27: every module on disk — 68 — and 1,829
+#               collected = 1,827 passed + 1 skipped + 1 xfailed), and that the
+#               fast gate is the one a reviewer watches. The newest work here is the manifest authority
+#               module and the twelve Phase 4 cases that extended `test_task_api.py` in place, which re-opens the refusals that the compile-side modules already
 #               pin and proves the two that only hold at call time — the flush-time privilege guard on
 #               a second session's write, and the absence of any mail or payment transport in the
 #               source — so it belongs with the slow feature-shaped work rather than the fast gate.

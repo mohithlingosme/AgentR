@@ -2,19 +2,20 @@
 
 Generated from `create_app().openapi()` on 2026-12-17 with `PYTHONPATH=src`, counted exactly the
 way `tests/test_truthful_claims.py` pins it, recomputed on 2026-12-18 after the closest-work
-route was added, and recomputed again on 2026-12-24 after the venue-assessment history route was
-added for LRAI-JRN-003. The headline numbers and the segment table below are from that last run;
-the route-by-route tables further down still describe the 2026-12-18 surface they were written for.
+route was added, again on 2026-12-24 after the venue-assessment history route was
+added for LRAI-JRN-003, and again on 2026-12-27 after the twelve task-manifest routes landed. The
+headline numbers and the segment table below are from that last run; the route-by-route tables
+further down still describe the 2026-12-18 surface they were written for.
 
 ## Headline numbers
 
 | Measure | Value |
 |---|---|
-| `/api/v1` paths with at least one verb | **274** |
-| Operations (GET/POST/PUT/PATCH/DELETE) | **310** |
+| `/api/v1` paths with at least one verb | **286** |
+| Operations (GET/POST/PUT/PATCH/DELETE) | **322** |
 | Docs URL | `/api/v1/docs` |
 | Base prefix | `/api/v1` (constant `API_PREFIX`) |
-| README pin | "310 operations over 274 paths" (asserted by `test_readme_counts_are_pinned_to_the_code`; 308/272 before `GET /api/v1/projects/{ident}/tasks/manifest` and `GET /api/v1/projects/{ident}/tasks/graph` were added by the manifest-orchestration work; 305/269 before `GET /api/v1/ops/diagnostics/preview` was added by LRAI-OPS-002; 304/268 before `GET /api/v1/system/data-transfer` was added by LRAI-SEC-003; 306/270 before `GET /api/v1/projects/{ident}/cfp/{code}/history` was added for LRAI-OPP-011; 307/271 before `GET /api/v1/projects/{ident}/journals/{journal_id}/assessments` was added for LRAI-JRN-003) |
+| README pin | "322 operations over 286 paths" (asserted by `test_readme_counts_are_pinned_to_the_code`; 310/274 before the six task-manifest reads and six commands (`tasks/board`, `tasks/{code}`, `tasks/blocked`, `tasks/workers`, `tasks/artifacts`, `tasks/events`, `tasks/manifest/validate`, `tasks/run`, `tasks/resume`, `tasks/{code}/retry`, `tasks/{code}/release`, `tasks/{code}/cancel`) were added by the manifest-orchestration workbench; 308/272 before `GET /api/v1/projects/{ident}/tasks/manifest` and `GET /api/v1/projects/{ident}/tasks/graph` were added by the manifest-orchestration work; 305/269 before `GET /api/v1/ops/diagnostics/preview` was added by LRAI-OPS-002; 304/268 before `GET /api/v1/system/data-transfer` was added by LRAI-SEC-003; 306/270 before `GET /api/v1/projects/{ident}/cfp/{code}/history` was added for LRAI-OPP-011; 307/271 before `GET /api/v1/projects/{ident}/journals/{journal_id}/assessments` was added for LRAI-JRN-003) |
 
 Every operation on the workbench goes through this prefix; there is no second data source or
 fixture file. One operation lives outside it — `GET /`, the service-identity document, which the
@@ -25,7 +26,7 @@ that the published number means "the surface the workbench is built on".
 
 | Segment | Ops | Segment | Ops |
 |---|---|---|---|
-| `projects` | 130 | `evidence` | 4 |
+| `projects` | 142 | `evidence` | 4 |
 | `ops` | 18 | `governance` | 4 |
 | `manuscript` | 14 | `profiles` | 4 |
 | `research-control` | 14 | `scheduler` | 4 |

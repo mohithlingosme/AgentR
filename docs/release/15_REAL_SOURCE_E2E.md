@@ -13,17 +13,19 @@ call was made and nothing here claims one.
    project workspace. Results: 18 screenshots in `docs/release/screenshots/`, every page showed
    its heading and no error state; the header honestly reported `providers 0/21 on` and
    `offline on`.
-2. **Automated suite.** 1817 tests across 68 modules in the full run-set (1815 passed + 1 skipped
-   + 1 xfailed; 0 failures; measured 2026-12-27 after the task-manifest Phase 3 authority module landed,
-   up from 1694 across 63 modules after Phase 2 the same day, 1500 across 58 modules on 2026-12-24 and
-   1431 across 56 modules on
-   2026-12-20) + 44
-   frontend tests (measured 2026-12-20 after LRAI-TST-007). Provider and tool integrations are tested with fakes and contract checks; the
+2. **Automated suite.** 1,829 tests across 68 modules in the full run-set (1,827 passed + 1 skipped
+   + 1 xfailed; 0 failures; measured 2026-12-27 after the task-manifest Phase 4 API and workbench work
+   landed, up from 1,817 across 68 modules after Phase 3 the same day, 1,694 across 63 modules after Phase 2
+   the same day, 1,500 across 58 modules on 2026-12-24 and 1,431 across 56 modules on
+   2026-12-20) + 54
+   frontend tests over 14 files (re-measured 2026-12-27 after the manifest workbench tests; 44 over 13 files on
+   2026-12-20 after LRAI-TST-007). Provider and tool integrations are tested with fakes and contract checks; the
    real adapters are not exercised against live endpoints.
-3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 310
-   operations / 274 paths, 18 tabs, 87 declared tables) are asserted against live code (re-checked
-   2026-12-27 after the two manifest `GET` routes landed; the step, adapter, approval-step, tab and
-   table counts did not move — the manifest compiles its steps on demand and adds no table).
+3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 322
+   operations / 286 paths, 18 tabs, 87 declared tables) are asserted against live code (re-checked
+   2026-12-27 after the twelve task-manifest routes landed; the step, adapter, approval-step, tab and
+   table counts did not move — the manifest compiles its steps on demand, adds no table and no tab, and
+   `GET /api/v1/tasks` for the agent monitor keeps serving the same rows it always did).
 4. **Reproducible local real-text document scenario (LRAI-REL-002).**
    `tests/test_growth_spine.py::test_e2e_01_profile_led_topic_to_reviewed_package` creates real
    PDF bytes from public-domain text of Articles 14 and 21 of the Constitution of India, uploads

@@ -221,11 +221,12 @@ is a verdict that changed, with the code that changed it.
 
 | Requirement | Verdict | Evidence |
 | --- | --- | --- |
-| REST surface, versioned prefix | `implemented` | `api/app.py:59 API_PREFIX = "/api/v1"`, mounted at `:552`, index at `:562`; `api/routes/__init__.py:39 ALL_ROUTERS` with 29 routers (`:40-68`). |
-| Task/manifest endpoints | `missing` | No router exposes a manifest. Phase 4 adds `api/routes/tasks.py`; **no** approve route — decisions stay on `api/routes/approvals.py:202`. |
-| Worker activity visibility | `partial` | Queue rows and `RunEvent` are queryable, and `OverviewTab.tsx:64-66` already reads `api.pipeline.steps` / `api.pipeline.runs`; no per-pool or per-task worker view. |
-| Dependency graph visibility | `missing` | Nothing serialises `depends_on` into a graph for the client. |
-| No duplicate dashboard, no duplicate agent monitor | `constraint` | The workbench is 18 tabs (`frontend/src/tabs/index.ts:23-42`); `OverviewTab.tsx` sections are "Run the workflow" `:87`, "Workflow steps" `:172`, "Working thesis" `:212`, "Runs" `:224`, "Gates opened by this workflow" `:245`, "Platform guarantees on record" `:250`; `AgentsTab.tsx` sections are "What the roster can honestly claim" `:248`, "Run the roster" `:280`, "Model call log" `:355`, reading `api.analysis.agents` `:222` and `api.analysis.modelLog` `:223`. Manifest execution extends these two; `api` object at `api/client.ts:252`, `Envelope` at `api/types.ts:181`. |
+| REST surface, versioned prefix | `implemented` | `api/app.py:59 API_PREFIX = "/api/v1"`, mounted at `:552`, index at `:562`; `api/routes/__init__.py:39 ALL_ROUTERS` with 30 routers (`:40-70`, `tasks_router` imported at `:37`). |
+| Task/manifest endpoints | `implemented` | `api/routes/tasks.py:45` (`APIRouter(tags=["tasks"])`) carries 14 operations: seven reads — manifest `:163`, graph `:177`, board `:229`, workers `:256`, blocked `:284`, artifacts `:307`, events `:327`, detail `:414` — and six commands — validate `:197`, run `:351`, resume `:385`, retry `:440`, cancel `:468`, release `:496`. `_signed:133` is the only actor gate, and it is on the three human-only commands. **Still no approve route** — decisions stay on `api/routes/approvals.py:202`, and `tests/test_task_api.py` asserts the task surface exposes no verb that settles a gate. |
+| Worker activity visibility | `implemented` | `GET …/tasks/workers` (`api/routes/tasks.py:256`) → `services/tasks.py pool_view()` returns each declared pool with its `pool_caps` ceiling, active count and the queue rows holding a lease (`owner`, `lease_until`, `heartbeat_at`, `attempt`). Rendered by the "What each manifest task spent" panel at `frontend/src/tabs/AgentsTab.tsx:400`, with the expired-lease and "asked for / enforced" distinctions shown as pills at `:519` and `:549`. |
+| Per-task spend attribution | `implemented` | `llm_calls.task_instance_id` (`db/models_cost.py:134`) is stamped by `llm/gateway.py` on every call and surfaced by `llm/gateway.py:922 _call_row()` as `task`; `AgentsTab.tsx:240 usageByTask` groups the existing call log by it and `:617` prints the code per row. A call no task owns is listed as unattributed (`:434`) rather than dropped or folded into a task's total. |
+| Dependency graph visibility | `implemented` | `GET …/tasks/graph` (`api/routes/tasks.py:177`) serialises `depends_on` plus each edge's readiness verdict; `frontend/src/tabs/OverviewTab.tsx:411 TaskGraph` renders it under "What depends on what" (`:988`). Blocked work has its own read — `…/tasks/blocked` `:284`, rendered at `:1008` — so a stalled task is shown with the reason, not as an absent row. |
+| No duplicate dashboard, no duplicate agent monitor | `constraint` | The workbench is still 18 tabs (`frontend/src/tabs/index.ts:23-42`) and no new one was added. `OverviewTab.tsx` sections: "Run the workflow" `:106`, "Workflow steps" `:191`, "Working thesis" `:231`, "Runs" `:243`, "Gates opened by this workflow" `:266`, "Platform guarantees on record" `:271`, plus the new "Manifest execution" `:808` and its sub-panels. `AgentsTab.tsx`: "What the roster can honestly claim" `:293`, "Run the roster" `:325`, "What each manifest task spent" `:400`, "Model call log" `:572`. `frontend/src/tabs/TaskMonitor.test.tsx` proves the constraint holds by asserting the board renders zero approve/reject/decide controls and never calls `api.approvals.decide`. Client: `api` object at `api/client.ts:252`, `tasks` namespace at `:396`; `Envelope` at `api/types.ts:183`. |
 
 ## L. Capability map: what the 33 requested tools actually rest on
 
@@ -820,7 +821,106 @@ the suite. The skip and the xfail are still the same two carried cases.
 
 ### Phase 4 — API and workbench
 
-*(appended when landed)*
+**Landed.** Twelve operations joined the two Phase-1 reads, so `api/routes/tasks.py` now carries the whole
+manifest surface: one validation command, two run commands, six reads over persisted rows, one read of a
+single task, and three human-only commands. The workbench renders them — a "Manifest execution" section in
+the existing Overview tab and a per-task drill-down in the existing agent monitor. No new tab, no second
+dashboard, no second agent monitor, and **no approve route**: §K says which file proves each of those.
+
+| File | State | Holds |
+| --- | --- | --- |
+| `src/legalresearch/api/routes/tasks.py` | 2 ops → 14 | validate `:197`, run `:351`, resume `:385`, board `:229`, workers `:256`, blocked `:284`, artifacts `:307`, events `:327`, `{code}` `:414`, retry `:440`, cancel `:468`, release `:496`. `_refused:118` is the single place a service refusal becomes an HTTP status, `_signed:133` the single human gate, and `task_detail` is deliberately declared after every literal sibling because FastAPI matches in route order (`:426`). |
+| `src/legalresearch/services/tasks.py` | extended | the shapes the routes answer with — `task_views:1325`, `blocked_views:1380`, `pool_view:1418`, `detail_view:1493` — and the commands behind the writes: `start_run:1557`, `resume_run:1587`, `retry_task:1616`, `cancel_task:1703`, `release_task:1774`. No handler imports a model, so a route cannot invent a state the scheduler would have to obey. |
+| `src/legalresearch/api/routes/pipeline.py` | extended, not duplicated | `task_row()` now also emits `manifest_state` (the stored column when set, else `project()` of the existing `TaskStatus`) and the four `actual_*` counters. One row, both vocabularies: the 47-step monitor keeps reading `status`. |
+| `src/legalresearch/llm/gateway.py` | +1 field | `_call_row:922` publishes `task` from `llm_calls.task_instance_id`, which turns the existing call log into a per-task spend report with no new table and no new join. |
+| `frontend/src/api/client.ts` | +42 lines | `api.tasks` (`:396`) as a namespace on the one `api` object (`:252`) — twelve helpers over the same fetch, error and actor-signing path. |
+| `frontend/src/api/types.ts` | +401 lines | the manifest block: `ManifestTaskRow`, `TaskBudgetView` / `TaskBudgetCeilings`, the board, workers, blocked, detail, artifact and event shapes, each extending `Envelope` (`:183`). |
+| `frontend/src/tabs/OverviewTab.tsx` | +841 lines | "Manifest execution" `:808` with `StateStrip:358`, `Refusal:388`, `TaskGraph:411`, `BudgetBars:565`, `ArtifactTable:591`, `TaskDetail:648` and the exported `ManifestExecution:781`; the declared-gaps panel `:1064` stays visible with no run at all. |
+| `frontend/src/tabs/AgentsTab.tsx` | +252 lines | "What each manifest task spent" `:400` — pool ceilings against leases held, and the call log grouped by `task` (`usageByTask:240`, the column at `:617`). |
+| `frontend/src/tabs/TaskMonitor.test.tsx` | new | 10 cases, including the one that proves the no-duplicate-monitor constraint by asserting the board renders no approve/reject/decide control and never calls `api.approvals.decide`. |
+| `tests/test_task_api.py` | 11 new functions (28 collected) | the four self-guarantees: a read reads, a refusal is a refusal, visibility is not authority, a command stops at the row. |
+| docs pins | re-measured | `README.md:107` → **322 operations over 286 paths**; `docs/charter/api-operations.json` regenerated (`git diff` shows exactly the 12 added routes, none removed); `docs/release/05_API_OPENAPI_REPORT.md` headline, README-pin chain and the `projects` segment count 130 → 142; `docs/API_CONVENTIONS.md` §3 `response_model` totals and the 404-rule drift note now cites the task routes. |
+
+**Three places the plan and the code disagreed, and the smallest safe extension.**
+
+1. **`GET …/tasks` was already someone else's path.** The plan named the board `GET …/tasks`; that route has
+   served the agent monitor's task list from `api/routes/pipeline.py` for a long time. Moving it would break
+   live callers, and shadowing it would put two answers behind one URL. So the board is
+   `GET …/tasks/board` — the reason is written into `_BOARD_NOTE` at `api/routes/tasks.py:54-58` — and the
+   pipeline rows were extended with the manifest fields instead of being reimplemented. One queue, one row
+   per task, two questions asked of it.
+2. **One active run per project is a schema constraint, not a preference.** `flow_run` carries the unique
+   `(project_id, active_slot)` guard, so a manifest run and a directed-flow run cannot both hold the slot.
+   `POST …/tasks/run` answers 409 `flow_run_active` (`services/tasks.py:411`, said in the route docstring at
+   `routes/tasks.py:365`) rather than taking the slot from a run already
+   in progress. Nothing about the guard was relaxed to make the manifest runnable.
+3. **`resume` with no manifest run answers 404, not 200 `rejected`.** Reads may answer 200 with a rejection,
+   because the refusal is the answer; `resume` is a write that names a run, and §3's rule is that *not found
+   in this project* is a scope answer. `_NOT_FOUND` (`routes/tasks.py:48`) is the one list that decides which
+   refusals mean "not here" (`gate_missing`, `no_manifest_run`, `task_not_in_manifest`, `task_not_planned`);
+   everything else stays a 409 or 400 about state. The workbench treats the 404 as "nothing to resume yet"
+   and shows the validate-and-plan panel instead.
+
+**Two frontend defects the new tests found, both fixed in the product.**
+
+- **Two exported `TaskRow` interfaces in one file.** TypeScript declaration merging silently unions
+  same-named exported interfaces into a type requiring *both* sets of fields, so neither route's rows
+  satisfied it and nothing complained until a fixture was rendered. The manifest's row is
+  `ManifestTaskRow` now (`api/types.ts:2984`); the older name keeps meaning the 47-step runner's row, which
+  shares only its English name with it. A scan of the whole file for duplicated exported names afterwards
+  found none.
+- **The money ceiling always read as undeclared.** `BudgetBars` gated every bar on
+  `ceilings.declared.has(name)`, but `orchestration/manifest.py:373 BUDGET_COUNTERS` lists only the four
+  counters precisely because their default of `0` cannot distinguish "fetches nothing" from "nobody said" —
+  `cost_limit: null` already carries that distinction, so it is never in `declared`. A document that set a
+  money limit was shown as having set none. The bar now keys off `typeof ceilings.cost_limit === "number"`
+  (`OverviewTab.tsx:571`).
+
+**Known limits, stated rather than smoothed over.**
+
+- **The board reports a plan; it cannot make one.** With nothing planned yet, `board` renders an empty strip
+  with the note that says so and `detail`/`blocked` answer `no_manifest_run`. Only `run` creates rows, and it
+  refuses to re-plan while a worker holds a lease (`task_already_active`) so the board cannot describe one
+  plan while a worker executes another.
+- **Asked-for parallelism and enforced parallelism are both shown, and they differ.** `pool_view` returns the
+  document's number and the platform's (the smaller), and the run command reports
+  `worker_threads_live` for *this process* (`routes/tasks.py:374`), with a blunt note appended when it is
+  zero — a queue nobody is driving looks exactly like a queue that is idle on purpose.
+- **Per-task spend is only as complete as the gateway's stamp.** A call made without going through
+  `llm/gateway.py` carries no `task_instance_id` and is listed as unattributed (`AgentsTab.tsx:434`) rather
+  than dropped or folded into a task's total.
+- **`release` hands work back; it cannot open a gate.** `release_task` refuses with `gate_undecided` (`:1806`)
+  while the mapped approval is unsettled, and `retry_task` refuses a spent budget (`task_budget_exhausted`,
+  `:1664`) because reopening a budget is a policy decision, not a retry. The UI mirrors that: the parked row
+  says *needs a person* and offers no decision control.
+
+**Tests executed.** `tests/test_task_api.py` — 28 cases over 25 functions (three parametrised pairs), the 11
+new ones covering planning, the lease guard, the single-active-run refusal, resume's waiting report, a signed
+command that still cannot walk an illegal edge (`retry` → `retry_not_allowed`, `release` → `task_not_parked`),
+cancel taking its dependents with it while leaving an in-flight lease alone, the unknown-code 404, and the
+detail/board/manifest agreement. Every read in the module is followed by
+a re-count of every table, and nothing runs with `LRP_OFFLINE_MODE`: no provider is contacted. Frontend:
+`npx vitest run` → **14 files / 54 tests** (was 13 / 44), `npx tsc -b` clean, `npm run build` clean.
+`ruff check src tests scripts` clean; `scripts/check_architecture.py` reports 251 modules with no violations
+— the `api→db` edge is still at its ceiling of 37, which is the point: the new router adds 12 operations and
+zero storage imports.
+
+**Phase 4 as closed, measured the same way Phases 1–3 were — one run-set per sequential
+`pytest -m "not network"` invocation on an idle workstation, 2026-12-27.**
+
+| Run-set | Modules | Collected | Result | Wall |
+| --- | --- | --- | --- | --- |
+| `smoke` | 6 | 216 | 216 passed, exit 0 | 23s |
+| `critical` | 38 | 1,003 | 1,003 passed, exit 0 | 297s |
+| `full` | 68 | 1,829 | 1,827 passed + 1 skipped + 1 xfailed, 0 failures, exit 0 | 530s |
+
+Nothing moved tier: Phase 4 extended an existing module (`test_task_api.py`, declared in `full`) instead of
+adding a backend module, so the module counts held at 6/38/68 while the collected total went 1,817 → 1,829 —
+the twelve new API cases. The critical run-set is the same 38 modules and 1,003 tests Phase 3 closed with; its
+wall time (258s → 297s) and smoke's (21s → 23s) moved with workstation load rather than contents. The fast
+gate now covers 1,003 of 1,829 collected cases (55%) and 297s of 530s on the clock (56%), both unchanged from
+the Phase-3 close: the fast tier did not grow, the slow one gained twelve cases. The same two carried cases are
+still the skip and the xfail.
 
 ### Phase 5 — quality assurance
 
