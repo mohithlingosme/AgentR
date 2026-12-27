@@ -108,8 +108,9 @@ STATE_EVENTS: dict[str, tuple[str, ...]] = {
 #: all eleven are in place; ``tests/test_manifest_schema.py`` holds every other row against the model.
 RUNTIME_FIELD_DESTINATIONS: dict[str, dict[str, str]] = {
     "current_status": {"attribute": "ResearchTask.status",
-                       "note": "plus RunQueue.state for the lease, and the manifest projection column "
-                               "ResearchTask.manifest_state once the scheduler writes it (Phase 2)"},
+                       "note": "plus RunQueue.state for the lease, and ResearchTask.manifest_state, "
+                               "which services/tasks.py writes on every scheduler transition; "
+                               "domain/task_states.project() reads the three back as one state"},
     "attempt_count": {"attribute": "ResearchTask.attempts",
                       "note": "RunQueue.attempt carries the worker-visible count"},
     "worker_id": {"attribute": "RunQueue.owner",

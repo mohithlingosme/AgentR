@@ -81,7 +81,7 @@ GROUP_META: tuple[dict[str, str], ...] = (
 _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
     "general": (
         "app_name", "environment", "debug", "currency", "default_jurisdiction",
-        "enable_scheduler", "run_worker_in_process", "task_max_attempts",
+        "enable_scheduler", "run_worker_in_process", "task_worker_threads", "task_max_attempts",
         "checkpoint_keep_versions",
     ),
     "local_llm": (
@@ -143,6 +143,7 @@ _TEXT: dict[str, tuple[str, str]] = {
     "enable_scheduler": ("Enable scheduler", "Allow the timer process to run scheduled maintenance jobs. Off by default."),
     "run_worker_in_process": ("Run queue worker in-process", "Let the API process host the background flow worker. Restart required."),
     "task_max_attempts": ("Task maximum attempts", "How many times a failed pipeline task may be retried."),
+    "task_worker_threads": ("Queue worker threads", "How many queue-worker threads this process runs. Each holds its own lease; a declared task pool caps how many of them may work the same pool at once. Restart required."),
     "checkpoint_keep_versions": ("Checkpoint versions to keep", "How many earlier checkpoints are retained per task."),
     "llm_backend": ("LLM backend", "Model path: none (deterministic only), local ollama, or hosted openai_compatible."),
     "ollama_base_url": ("Ollama base URL", "Loopback address of the local Ollama service. Non-loopback hosts are refused."),
@@ -296,6 +297,7 @@ _NUMERIC_BOUNDS: dict[str, tuple[float | None, float | None]] = {
     "llm_max_output_tokens": (1, 100_000),
     "llm_temperature": (0.0, 2.0),
     "task_max_attempts": (1, 20),
+    "task_worker_threads": (1, 8),
     "checkpoint_keep_versions": (1, 100),
     "backup_retention": (0, 1000),
     "log_max_bytes": (1024, 1_073_741_824),

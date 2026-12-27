@@ -56,7 +56,7 @@ which is the distinction [Section G](#g-declared-versus-enforced-gates) keeps ex
 | Reject unknown `task_type` | `missing` | `TaskKind` (`domain/enums.py:270`) has 4 members and is a *step-kind*, not a manifest task type; nothing maps the 8 declared `task_type` values. |
 | Reject unregistered handler | `implemented` (mechanism) | `orchestration/engine.py:44 HANDLERS` + `handler_for():81` is the registry, and 47 keys exist (`S01-scope` … `A08-payment`). The validator must consult it; the registry itself needs no change. |
 | Reject undeclared tool | `partial` | `providers/registry.py:60 all_adapters()` / `:70 get_adapter()` and `research_tools/registry.py:76 _specs()` are the two authoritative catalogs. No function answers "is this tool name backed?" — Phase 1 adds the resolver. |
-| Reject invalid or circular dependencies | `missing` | `ResearchTask.depends_on` (`models_core.py:197`) is a free-form JSON list; `Orchestrator.ready()` (`engine.py:389`) reads dependencies but no cycle detector exists. |
+| Reject invalid or circular dependencies | `missing` | `ResearchTask.depends_on` (`models_core.py:202`) is a free-form JSON list; `Orchestrator.ready()` (`engine.py:389`) reads dependencies but no cycle detector exists. |
 | Reject unsafe permission requests | `partial` | Platform prohibitions are hard-coded, not declarative, so a manifest *cannot* relax them today: `evidence/ledger.py:394-405`, `journals/shortlist.py:63-72`, `services/projects.py:336-348`. What is missing is refusing the request *at validation time* with a code, instead of failing later at execution. |
 | Never fabricate a capability for a missing one | `implemented` (mechanism) | `research_tools/registry.py:76-159` is the precedent: 16 tools recorded with `default_status` `UNAVAILABLE_NOT_VERIFIED` / `PLAN_REQUIRED` / `USER_ACTION_REQUIRED` and `supports=frozenset()` where nothing is automatable. `manifest_state: declared_unimplemented` reuses that honesty pattern rather than inventing it. |
 
@@ -98,7 +98,25 @@ which is the distinction [Section G](#g-declared-versus-enforced-gates) keeps ex
 | Cooperative cancellation | `implemented` | `cancellation.py:17 RequestCancelled` / `:29 checkpoint`, and `_cancellation_watch()` (`flow_runner.py:318`) which polls `FlowRun.cancel_requested` at ≤2 reads/second through its own session and also reports lease loss. `queue.cancel():416`; `flow_runner.cancel():210` sets the flag and audits `flow.run.cancel_requested` at `:223`. |
 | Graceful shutdown | `implemented` | `start_worker` (`flow_runner.py:598`) starts one daemon thread named `queue-worker` (`:605-608`); `stop_worker():614` signals an event and joins with a 5 s timeout; `api/app.py:338-354` wires both to the FastAPI lifespan through `LRP_RUN_WORKER_IN_PROCESS` (`config.py:202`). |
 | Recovery after restart | `partial` | `recover_stale()` (`flow_runner.py:269`, called from `api/app.py:336`) marks runs left `RUNNING` by a dead process as `PAUSED` with stop reason *"interrupted by a process restart; resume to continue"* — deliberately **not** auto-resumed, because a restart is not a human decision. `queue.reclaim_expired()` is called by the worker loop itself (`flow_runner.py:560`). **Conflict, stated:** the manifest asks for policy-driven resumption; the product's existing rule is that no machine may decide to continue a person's run. Smallest safe extension: recovery rebuilds the *ready set* and reclaims leases mechanically (no new decision), while *starting* work stays behind the existing resume action. |
-| Multiple workers | `missing` | One thread today. Phase 2 raises this to a bounded pool that drives the same `claim()` path, so SQLite still sees one writer. |
+| Multiple workers | `missing` | One thread today. Phase 2 raises this to a bounded pool that drives the same `claim()` path, so SQLite still sees one writer. **(Phase 2, landed:** `start_worker` runs `settings.task_worker_threads` threads, capped at `MAX_WORKER_THREADS = 8`, all sharing one ceiling map — see the Phase log.)** |
+
+## D2. What Phase 2 moved in sections C and D
+
+The tables above are the Phase-0 baseline and are left standing so the delta stays measurable. These are
+the rows whose verdict has changed, with the code that changed it.
+
+| Requirement | Now | Proof |
+| --- | --- | --- |
+| Dependency graph compiled before execution | `implemented` | `orchestration/manifest.py compile_graph()` → `services/tasks.py load_graph()` (`tasks.py:96`), planned by `plan_run()` (`tasks.py:335`) |
+| Dependency-aware selection | `partial`, closer | `dependency_ready()` (`tasks.py:237`) is injected into the engine through `Orchestrator(dependency_check=…)` (`engine.py:255`, consulted at `:410`); the `contract_ok` clause is still Phase 3 |
+| Independent tasks run concurrently | `implemented` | `start_worker()` (`flow_runner.py:698`) runs `settings.task_worker_threads` loops, each taking its own lease through the existing `claim()` |
+| Bounded parallel instances per task | `implemented` | `_capacity_open()` (`queue.py:161`) counts `CLAIMED`/`RUNNING` rows per `(project_id, step_code)` against `payload["max_parallel_instances"]`, inside the same `BEGIN IMMEDIATE` as the lease |
+| Per-project concurrency limit | `implemented` at the claim layer | the same function counts `worker_pool` active rows against `pool_caps` (`queue.py:171-178`); `FlowRun.active_slot` still bounds one manifest run per project |
+| Worker pool membership | `implemented` | additive `run_queue.worker_pool` (`models_queue.py:59`) + `ix_run_queue_pool_state` (`:77`), written by `enqueue_task()` (`tasks.py:476`) |
+| Independent manifest state vocabulary on the row | `implemented` | additive `research_tasks.manifest_state` (`models_core.py:202`), written only through `advance()` (`tasks.py:189`), which walks `domain/task_states` |
+| Cooperative cancellation reaching a manifest step | `implemented` | `cancellation_checkpoint()` at the step boundary (`engine.py:576`) plus `cancel_run()` (`tasks.py:962`); no thread is cut off mid-handler |
+| Recovery after restart, for manifest rows | `implemented`, mechanical | `recover()` (`tasks.py:1042`) → `reclaim_expired()`, rebuild from persisted rows, and `abandon_attempt()` (`tasks.py:1019`) when no lease covers a `claimed`/`running` row; **starting** a stopped run remains a human action |
+| Graceful shutdown | `implemented` | thread names are now `queue-worker-1…N` (`flow_runner.py:722`); `stop_worker()` signals one shared event and joins each with the same 5 s timeout |
 
 ## E. Capability and authority
 
@@ -413,7 +431,126 @@ to this build.
 
 ### Phase 2 — execution integration
 
-*(appended when landed)*
+**Landed.** The compiled graph now runs. Planning writes the rows, the existing queue leases them, the
+existing engine executes each one, and the states a person reads come back out of those rows rather than
+from a parallel bookkeeping system. Two columns and one index are the whole schema cost; no table, no
+migration step, no second worker, pool, registry or monitor.
+
+| File | State | Holds |
+| --- | --- | --- |
+| `src/legalresearch/services/tasks.py` | new | the scheduler: `plan_run`, `enqueue_task`, `unlock_ready`, `dependency_ready`, `execute_step`, `_settle`, `refresh_run_state`, `resume_after_decision`, `cancel_run`, `recover`, `task_views`, `blocked_views`, `pool_caps`, `advance` |
+| `src/legalresearch/db/models_core.py` | +1 column | `research_tasks.manifest_state` (`String(24)`, default `""` = "never declared") |
+| `src/legalresearch/db/models_queue.py` | +1 column, +1 index | `run_queue.worker_pool` (`String(32)`) and `ix_run_queue_pool_state`; the count that caps a pool needs a column, not payload JSON |
+| `src/legalresearch/services/queue.py` | extended | `claim(..., pool_caps=)` and `_capacity_open()` inside the same `BEGIN IMMEDIATE` as the lease; `enqueue(..., worker_pool=)` |
+| `src/legalresearch/orchestration/flow_runner.py` | extended | `AUTO_CAPS`, `MAX_WORKER_THREADS = 8`, `manifest_pool_caps`, `worker_threads`, `start_worker(count=)`, `drain_queue`, and `kind == "task"` items routed to `tasks.execute_step` |
+| `src/legalresearch/orchestration/engine.py` | extended | `Orchestrator(dependency_check=…)` consulted in `ready()`; `cancellation_checkpoint()` at the step boundary |
+| `src/legalresearch/config.py` | +1 setting | `task_worker_threads = 4` |
+| `src/legalresearch/services/environment_config.py` | allowlist | the new setting's label, help text and `(1, 8)` bounds |
+| `src/legalresearch/orchestration/manifest.py` | corrected | `RUNTIME_FIELD_DESTINATIONS["current_status"]` names a writer that now exists |
+| `tests/test_task_execution.py` | new | 18 tests, **critical** |
+
+**What is reused rather than rebuilt.** `Orchestrator.run(only=code)` executes a manifest step, so the
+gate check, the cost precheck, the RUNNING-committed-before-handler rule, the step deadline and the
+retry backoff apply to `TASK-001` exactly as to the 47 pipeline steps. `services/queue.py` still owns the
+lease; the only new idea in it is "count before you take". `plan(reset_failed=False,
+release_approved=True)` still decides whether a row may be resurrected. `handoff_approved_step()` in
+`services/projects.py` remains the only path from a human decision to a queued row.
+
+**Four defects writing the tests found, each fixed in the product rather than in the expectation.**
+
+1. `refresh_run` was reachable only when the lease was still held, so a worker that closed its lease
+   first left the run record stale. It now runs for every task item (`flow_runner.py`).
+2. A redelivered lease could settle a task that had already failed as `DONE`. `execute_step` now
+   refuses an already-settled row instead of re-running it, and
+   `test_a_row_redelivered_for_a_failed_task_ends_failed_not_done` pins the direction: a failed task
+   stays failed after a second delivery.
+3. `resume_after_decision` returned `resumed: True` while the engine's row stayed parked
+   (`TaskStatus.WAITING_APPROVAL`), because `handoff_approved_step` had already moved the *queue* row
+   and nothing had moved the *task* row. The release now goes through the platform's own rule —
+   `_seed_rows()` calls `plan(release_approved=True)` — so a resume reaches the row a worker runs. The
+   return payload distinguishes the three real outcomes (`released`, `woken`, `already_queued`) rather
+   than reporting one of them as all of them.
+4. Recovery reported a worker that no longer existed. `recover()` now asks `_lease_held()` before it
+   projects `claimed`/`running`, and `abandon_attempt()` records the interruption in `error_log` as
+   `worker_stopped` while leaving the counted attempt counted. Proven by killing a real subprocess
+   mid-handler and letting the next process finish the run.
+
+**Measured on 2026-12-27, one run-set per sequential `pytest -m "not network"` invocation, exactly as the
+workflow runs it — every number larger than the Phase-1 baseline, none smaller.**
+
+| Run-set | Modules | Collected | Result | Wall |
+| --- | --- | --- | --- | --- |
+| `smoke` | 6 | 216 | 216 passed, exit 0 | 20s |
+| `critical` | 35 | 927 | 927 passed, exit 0 | 234s |
+| `full` | 63 | 1694 | 1692 passed + 1 skipped + 1 xfailed, 0 failures, exit 0 | 406s |
+
+The skip and the xfail are the same two carried cases Phase 1 recorded. `scripts/check_architecture.py`
+reports 246 modules (one new service module) with no violations and no shrink note, and
+`ruff check src tests scripts` is clean. Registering the module broke the tier ceiling pin
+(`test_the_fast_suites_stay_fast`, 34 → 35) and the reason went into that test's docstring rather than
+into a skip.
+
+**What each part of the execution contract is pinned by.** `test_task_execution.py` runs the platform's
+own loop — `drain()` calls `flow_runner.drain_queue(pool_caps=ts.pool_caps(graph, threads=4))`, the same
+claim path a real worker uses — against a temporary SQLite file and stub handlers, so nothing below needs
+a provider, a network call or a spend.
+
+| Contract | Test |
+| --- | --- |
+| Planning writes rows only for what is actually runnable | `test_planning_creates_rows_only_for_the_entry_task` |
+| Idempotent creation, and a duplicate enqueue collapses onto the row | `test_a_run_is_planned_once_and_a_second_enqueue_collapses_onto_the_same_row` |
+| One active run per project (`FlowRun.active_slot`) | `test_a_second_run_cannot_share_the_projects_active_slot` |
+| Dependency order, and a run that closes itself out and frees the slot | `test_the_graph_runs_in_dependency_order_and_closes_itself_out` |
+| `validated` needs the declared output, not just a completed dependency | `test_a_completed_dependency_without_its_declared_output_does_not_unlock_the_dependant` |
+| `human_approved` needs a real decision from a named human | `test_a_human_approved_dependency_waits_for_a_real_decision` |
+| An approval the build cannot record stays a blocker, not a pass | `test_an_approval_the_build_cannot_record_leaves_the_dependant_blocked` |
+| Retryable failure spends an attempt and waits out the backoff | `test_a_retryable_failure_spends_an_attempt_and_waits_out_the_backoff` |
+| Declared-terminal failure escalates instead of burning the budget | `test_a_terminal_failure_ends_the_row_without_burning_the_retry_budget`, `test_a_failure_class_the_manifest_calls_terminal_is_not_retried` |
+| `max_parallel_instances` under claims from **separate engines** | `test_max_parallel_instances_holds_when_two_workers_claim_at_once` |
+| Pool capacity counted with the lease, in one transaction | `test_pool_capacity_is_counted_with_the_lease` |
+| Lease expiry, takeover, and one settlement | `test_a_stale_lease_is_taken_over_and_settled_once` |
+| Restart recovery across a real process boundary | `test_a_worker_killed_mid_handler_is_recovered_by_the_next_process` |
+| Cooperative cancellation releases the slot and the queued rows | `test_cancelling_a_run_closes_queued_rows_and_frees_the_slot`, `test_a_step_that_finished_before_the_stop_lands_is_recorded_as_finished` |
+| A redelivered lease cannot turn a failure into a success | `test_a_row_redelivered_for_a_failed_task_ends_failed_not_done` |
+| The board reads persisted rows | `test_task_views_report_the_state_the_rows_hold` |
+
+**Failure isolation is a property of the graph, not of the first error.** `_block_dependents` marks only
+the dependants of a failed task; siblings keep running; `refresh_run_state` derives the run's status from
+all rows, so a run where one branch failed and another completed reports `FAILED` with the failing code in
+`stop_reason` and never reports the completed branch as the whole outcome. That is the difference between
+"a failed task must not silently become successful" and a sentence about it.
+
+**Honest limits after this phase.**
+
+- *Parallelism is bounded by SQLite, and the claim discipline is what makes that safe.* Worker threads
+  parallelise across projects; inside one project the engine's per-project `RLock` still serialises
+  handlers, because a pipeline step writes the shared mirror. Concretely: `max_parallel_instances: 6`
+  on TASK-004 is honoured as a **claim ceiling** (proved with two separate engines), and a same-project
+  fan-out of one task code will still execute one handler at a time. The queue never over-delivers; the
+  remaining serialization lives in the handler layer.
+- *Restart resumption is mechanical, not a decision.* `recover()` reclaims leases, rebuilds the ready set
+  from persisted rows, and records an interrupted attempt as `worker_stopped` — it does not *start* a
+  stopped run. The product's existing rule, which this phase deliberately keeps, is that a process
+  restart is not a human decision: `recover_stale()` still reports "interrupted by a process restart;
+  resume to continue", and starting stays behind the resume action.
+- *The shipped `terminal_errors` vocabulary is only partly reachable.* `tasks.json` names provider-shaped
+  strings (`provider_timeout`, `rate_limited`) while `failures.classify_failure()` returns platform
+  categories (`transient`, `http_client`, …). `_settle` therefore matches a declared terminal class against
+  the classifier category **and** the exception name, which is why
+  `test_a_failure_class_the_manifest_calls_terminal_is_not_retried` exercises a name that exists on both
+  sides rather than pretending the two vocabularies agree. A declared class with no counterpart is
+  ignored by the retry decision and stays visible as a gap, not honoured as a pass.
+- *Dependency readiness is "produced the declared output", not "the output passed a contract check".*
+  `dependency_ready` requires the dependency row to be settled **and** its `required_output` to be present
+  in `output_payload`. The stronger clause — `contract_ok` from a validated artifact — is Phase 3, and the
+  §C row of this matrix stays `partial` until it lands.
+- *Only three of the manifest's five gates are recordable today.* TASK-003 and TASK-005 park on gates that
+  do not exist as `ApprovalGate` members yet, which is a stated refusal rather than an implicit approval,
+  and `test_an_approval_the_build_cannot_record_leaves_the_dependant_blocked` proves a run cannot walk past
+  one. Phase 3 adds the two members with their enforcement points.
+- *Budget enforcement is inherited, not extended.* The engine's cost precheck runs for a manifest step as
+  it does for a pipeline step; per-task ceilings (`actual_model_calls`, token counts) and
+  `llm_calls.task_instance_id` attribution are Phase 3 work.
 
 ### Phase 3 — governance, artifact contracts, provenance
 

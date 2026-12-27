@@ -194,6 +194,12 @@ class ResearchTask(Base, TimestampMixin):
     status: Mapped[TaskStatus] = mapped_column(
         EnumText(TaskStatus), default=TaskStatus.PENDING, nullable=False, index=True
     )
+    #: The declared manifest's own vocabulary (12 states), written by the scheduler. Kept beside
+    #: ``status`` rather than inside it: ``TaskStatus`` has eight members and the manifest has
+    #: twelve, and the difference (``ready``, ``claimed``, ``retry_wait``, ``cancelled``) is
+    #: scheduling information the engine does not carry. ``domain/task_states.project`` is the one
+    #: place the two agree, and empty means "this task was never declared in a manifest".
+    manifest_state: Mapped[str] = mapped_column(String(24), default="", nullable=False)
     depends_on: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     input_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     output_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)

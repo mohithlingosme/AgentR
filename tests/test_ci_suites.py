@@ -93,17 +93,30 @@ def test_the_fast_suites_stay_fast(suites):
     went to `smoke` rather than here because it needs no database and its failure mode is a document
     that will not load at all. Nothing was moved out to make room.
 
-    Re-measured on 2026-12-27, one run-set per sequential `pytest` invocation on the development
-    workstation: smoke 19s (216 passed), critical 268s (909 passed), full 454s (1676 collected =
-    1674 passed + 1 skipped + 1 xfailed), all exit 0. The contract that matters — the critical rules
-    report in roughly half the time the whole suite takes, with nothing skipped to get there — has
-    drifted to 59%: `critical` grew 161 tests while `full` measured faster than the 481s recorded on
-    2026-12-22. The margin a reviewer actually feels is the absolute one, 4m28s against 7m34s, so the
-    split still earns its keep; if the ratio reaches parity the honest response is to move a module
-    down, not to describe the split as a latency contract in one breath and run everything in the next.
+    The reason recorded on 2026-12-27 for 34 -> 35: `tests/test_task_execution.py` is the first module
+    that pins the *execution* rules of a declared workflow, and those are the same rules the tier
+    already exists for — a lost race must not write (two workers claiming the same lease, a pool at its
+    ceiling, a redelivered lease settling a failed task as done), a decision must not be invented (a
+    `human_approved` dependency stays blocked until a named human settles the gate, and an approval the
+    build cannot record does not quietly become one), and work must survive a death (stale-lease
+    takeover settles once; a worker killed mid-handler is recovered by the next process). A regression
+    in any of those lets a run report success it did not earn, which blocks a release rather than
+    degrading a screen of it. 18 tests, all against a temporary SQLite file and stub handlers, no
+    network and no provider call. Nothing was moved out to make room.
+
+    Re-measured on 2026-12-27 after that module landed, one run-set per sequential `pytest` invocation
+    on the development workstation: smoke 20s (216 passed), critical 234s (927 passed), full 406s
+    (1694 collected = 1692 passed + 1 skipped + 1 xfailed), all exit 0. The contract that matters — the
+    critical rules report in roughly half the time the whole suite takes, with nothing skipped to get
+    there — measures 58%, back from the 59% recorded on 2026-12-27 after Phase 1 and still short of the
+    46% of 2026-12-22 because `critical` keeps absorbing manifest rules while `full` measures faster than
+    the 481s recorded on 2026-12-22. The margin a reviewer actually feels is the absolute one, 3m54s
+    against 6m46s, so the split still earns its keep; if the ratio reaches parity the honest response is
+    to move a module down, not to describe the split as a latency contract in one breath and run
+    everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 34
+    assert len(ci.run_set(suites, "critical")) <= 35
 
 
 # ============================================================ the run-set, as CI reads it

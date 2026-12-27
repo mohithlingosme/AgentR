@@ -53,6 +53,10 @@ class RunQueue(Base, TimestampMixin):
         ForeignKey("workflow_runs.id", ondelete="SET NULL"), index=True
     )
     step_code: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    #: The manifest's execution pool (``research``, ``connectors``, …), empty for every row the
+    #: platform queued before a manifest existed. ``claim`` counts active rows per pool so a pool
+    #: at its ceiling cannot be handed another lease; the count needs a column, not payload JSON.
+    worker_pool: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     state: Mapped[str] = mapped_column(String(24), default=QUEUED, nullable=False, index=True)
     outcome: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
@@ -70,6 +74,7 @@ class RunQueue(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_run_queue_claim", "state", "available_at", "priority", "id"),
         Index("ix_run_queue_project_state", "project_id", "state"),
+        Index("ix_run_queue_pool_state", "worker_pool", "state"),
         Index("ux_run_queue_active_idem", "idempotency_key", unique=True,
               sqlite_where=text(_ACTIVE_SQL)),
     )

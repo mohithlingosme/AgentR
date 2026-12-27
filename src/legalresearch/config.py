@@ -200,6 +200,11 @@ class Settings(BaseSettings):
     #: The API process hosts one queue worker so a queued request runs without a second command.
     #: Set false to keep the server read/write-only and run ``legalresearch worker`` yourself.
     run_worker_in_process: bool = True
+    #: How many queue-worker threads this process runs. Each one claims its own lease, so more
+    #: threads mean more concurrent leases across projects; inside one project the engine's
+    #: per-project lock still serialises handlers, because a step writes the shared pipeline mirror.
+    #: Bounded above by the manifest's own pool ceilings, which ``claim`` enforces at claim time.
+    task_worker_threads: int = 4
     task_max_attempts: int = 3
     checkpoint_keep_versions: int = 5
     auto_run_llm_tasks: bool = True

@@ -110,7 +110,8 @@ def _event(cursor, queue_id: int, project_id: int, kind: str, detail: dict | Non
 def enqueue(session: Session, *, project_id: int, step_code: str, idempotency_key: str,
             payload: dict | None = None, priority: int = 100,
             flow_run_id: int | None = None, workflow_run_id: int | None = None,
-            available_at: datetime | None = None, max_attempts: int = 3) -> int:
+            available_at: datetime | None = None, max_attempts: int = 3,
+            worker_pool: str = "") -> int:
     """Insert one queued row, or return the id of the active row with the same key."""
     key = (idempotency_key or "").strip()
     if not key:
@@ -126,6 +127,7 @@ def enqueue(session: Session, *, project_id: int, step_code: str, idempotency_ke
         flow_run_id=flow_run_id,
         workflow_run_id=workflow_run_id,
         step_code=step_code or "",
+        worker_pool=(worker_pool or "")[:32],
         state=QUEUED,
         priority=int(priority),
         available_at=available_at or utc_now(),
@@ -156,8 +158,47 @@ def enqueue(session: Session, *, project_id: int, step_code: str, idempotency_ke
 # ----------------------------------------------------------------------- claim
 
 
-def claim(engine: Engine, owner: str, *, lease_seconds: int = 600) -> dict | None:
-    """Claim one available item for ``owner``. Returns None when the queue is empty."""
+def _capacity_open(cursor, candidate, pool_caps: dict[str, int] | None) -> bool:
+    """Whether this queued row may take a lease without breaking a declared limit.
+
+    Counted inside the caller's ``BEGIN IMMEDIATE``, so the count and the write are one decision:
+    two workers asking at the same moment cannot both see "one below the ceiling". A row with no
+    pool and no declared parallelism is judged by its own payload alone, which means every row the
+    platform queued before manifests exist behaves exactly as it did -- ``pool_caps=None`` skips the
+    pool question entirely.
+    """
+    _queue_id, project_id, step_code, pool, payload_raw = candidate
+    if pool and pool_caps:
+        ceiling = pool_caps.get(str(pool))
+        if ceiling is not None:
+            cursor.execute(
+                "SELECT COUNT(*) FROM run_queue WHERE worker_pool=? AND state IN ('CLAIMED','RUNNING')",
+                (str(pool),))
+            if int(cursor.fetchone()[0]) >= max(0, int(ceiling)):
+                return False
+    try:
+        payload = json.loads(payload_raw or "{}") or {}
+    except ValueError:
+        payload = {}
+    allowed = payload.get("max_parallel_instances")
+    if isinstance(allowed, int) and allowed >= 1 and step_code:
+        cursor.execute(
+            "SELECT COUNT(*) FROM run_queue WHERE project_id=? AND step_code=? "
+            "AND state IN ('CLAIMED','RUNNING')", (int(project_id), str(step_code)))
+        if int(cursor.fetchone()[0]) >= max(1, int(allowed)):
+            return False
+    return True
+
+
+def claim(engine: Engine, owner: str, *, lease_seconds: int = 600,
+          pool_caps: dict[str, int] | None = None, scan: int = 16) -> dict | None:
+    """Claim one available item for ``owner``. Returns None when the queue is empty.
+
+    ``pool_caps`` is a pool-name to concurrent-lease ceiling map, consulted per candidate; a row
+    whose pool is full is passed over rather than delayed, so the next tick tries it again once a
+    lease ends. Candidates are read in the existing priority order and the first one that fits wins,
+    which keeps a full pool from starving the rows behind it.
+    """
     now = utc_now()
     stamp = _stamp(now)
     lease = _stamp(now + timedelta(seconds=max(30, int(lease_seconds))))
@@ -166,9 +207,17 @@ def claim(engine: Engine, owner: str, *, lease_seconds: int = 600) -> dict | Non
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         cur.execute(
-            "SELECT id FROM run_queue WHERE state='QUEUED' AND available_at <= ? "
-            "ORDER BY priority DESC, id ASC LIMIT 1", (stamp,))
-        picked = cur.fetchone()
+            "SELECT id, project_id, step_code, worker_pool, payload_json FROM run_queue "
+            "WHERE state='QUEUED' AND available_at <= ? "
+            "ORDER BY priority DESC, id ASC LIMIT ?", (stamp, max(1, int(scan))))
+        picked = None
+        for candidate in cur.fetchall() or []:
+            if pool_caps is None:
+                picked = candidate
+                break
+            if _capacity_open(cur, candidate, pool_caps):
+                picked = candidate
+                break
         if picked is None:
             cur.execute("COMMIT")
             return None
@@ -369,12 +418,21 @@ def fail(engine: Engine, queue_id: int, owner: str, *, error: str,
         restore()
 
 
-def release(engine: Engine, queue_id: int, owner: str, *,
+def release(engine: Engine, queue_id: int, owner: str, *, delay_seconds: int = 0,
             fencing_token: int | None = None) -> None:
-    """Return a claimed row to the queue without consuming an attempt."""
-    _transition(engine, queue_id, owner,
-                sets="state=?, owner='', lease_until=NULL",
-                params=(QUEUED,), kind="RELEASED", detail={}, fencing_token=fencing_token)
+    """Return a claimed row to the queue without consuming an attempt.
+
+    ``delay_seconds`` pushes ``available_at`` out, which is how a row that is waiting on a sibling
+    comes back later instead of being claimed again the instant it is released.
+    """
+    sets = "state=?, owner='', lease_until=NULL"
+    params: tuple = (QUEUED,)
+    if int(delay_seconds or 0) > 0:
+        sets += ", available_at=?"
+        params = (QUEUED, _stamp(utc_now() + timedelta(seconds=int(delay_seconds))))
+    _transition(engine, queue_id, owner, sets=sets, params=params, kind="RELEASED",
+                detail={"delay_seconds": int(delay_seconds)} if int(delay_seconds or 0) > 0 else {},
+                fencing_token=fencing_token)
 
 
 def park(engine: Engine, queue_id: int, owner: str, *, reason: str = "",

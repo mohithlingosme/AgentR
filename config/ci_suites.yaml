@@ -7,15 +7,15 @@
 # how fast it must run.
 #
 # The three suites are a latency contract, not three views of the same list. The wall times below
-# were measured on 2026-12-27 after the four manifest modules landed by running each run-set once,
+# were measured on 2026-12-27 after the manifest execution module landed by running each run-set once,
 # sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
 # network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
 # deselected. A CI
 # container is not this machine, so treat them as a ratio rather than a promise: the contract is that
 # the critical rules report in a clear fraction of the time everything takes — 46% measured on
-# 2026-12-22, 59% now — and that nothing is skipped to get there.
+# 2026-12-22, 59% after Phase 1, 58% now — and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 6 modules, 216 tests, 19s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 20s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -25,12 +25,13 @@
 #               policy), whether what an agent touches at runtime stays inside its declared scope,
 #               what may leave the machine as manuscript or confidential text, and whether the
 #               schema can be built and rebuilt (migrations), and what a declared workflow may ask
-#               for (the manifest graph compiles, and its states are the platform's own).
-#               34 modules, 909 tests, 268s measured 2026-12-27 after the manifest Phase 1 modules.
+#               for and then actually do (the manifest graph compiles, its states are the platform's
+#               own, and its execution honours gating, capacity, leases and recovery).
+#               35 modules, 927 tests, 234s measured 2026-12-27 after the manifest Phase 2 module.
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 454s on 2026-12-27: 62 modules, 1676 collected), and that the
+#               whole suite (measured 406s on 2026-12-27: 63 modules, 1694 collected), and that the
 #               fast gate is the one a reviewer watches.
 #
 # `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
@@ -88,6 +89,7 @@ critical:
   # what a declared workflow may ask for
   - test_manifest_graph.py        # the declared graph compiles to steps, or it names the cycle
   - test_task_states.py           # the manifest states, and which ones only a human may leave
+  - test_task_execution.py        # the queue runs that graph: gating, budget, capacity, lease, recovery
 
 full:
   # the surfaces a researcher actually touches

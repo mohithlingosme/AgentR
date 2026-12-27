@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from legalresearch import deadline as step_deadline
-from legalresearch.cancellation import RequestCancelled
+from legalresearch.cancellation import RequestCancelled, checkpoint as cancellation_checkpoint
 from legalresearch.config import Settings, get_settings
 from legalresearch.cost.ledger import CostController
 from legalresearch.db import models
@@ -251,7 +251,8 @@ class Orchestrator:
     def __init__(self, session: Session, project_id: int, steps: list[Step],
                  *, run_name: str = "pipeline", settings: Settings | None = None,
                  max_steps: int = 60, halt_on_block: bool = True,
-                 actor: str = "orchestrator", commit_steps: bool = True):
+                 actor: str = "orchestrator", commit_steps: bool = True,
+                 dependency_check: Callable[[Step, Any], bool] | None = None):
         self.session = session
         self.project_id = project_id
         self.steps = steps
@@ -265,6 +266,11 @@ class Orchestrator:
         #: engine flush-only, which is what a caller running a trial pass inside its own
         #: transaction wants.
         self.commit_steps = commit_steps
+        #: A caller that needs a stricter dependency rule than "my dependency reached a settled
+        #: state" supplies it here. ``None`` keeps the engine's own meaning, which is what every
+        #: existing workflow relies on: a manifest asks for a *validated* output and a settled human
+        #: gate, and that judgement belongs to the layer that can read artifacts and approvals.
+        self.dependency_check = dependency_check
         self.notes: list[str] = []
         self.project = session.get(models.ResearchProject, project_id)
         if self.project is None:  # pragma: no cover - guarded by callers
@@ -398,9 +404,12 @@ class Orchestrator:
             retry_at = float((task.checkpoint or {}).get("retry_at") or 0.0)
             if retry_at > now:
                 continue
-            if all(self._dep_state(d) in ("COMPLETED", "SKIPPED")
-                   for d in step.depends_on):
-                out.append(task)
+            if not all(self._dep_state(d) in ("COMPLETED", "SKIPPED")
+                       for d in step.depends_on):
+                continue
+            if self.dependency_check is not None and not self.dependency_check(step, task):
+                continue
+            out.append(task)
         return out
 
     def _retry_wait(self) -> float:
@@ -560,6 +569,11 @@ class Orchestrator:
             task.finished_at = utc_now()
             self._settle(task)
             return TaskStatus.SKIPPED
+
+        # The step boundary is where a cancellation is honoured: whatever the previous step produced
+        # stands, and this one never starts. Asking here rather than only inside a handler means a
+        # step whose handler never checks still stops, and no thread is cut off mid-write.
+        cancellation_checkpoint()
 
         task.status = TaskStatus.RUNNING
         task.started_at = task.started_at or utc_now()
