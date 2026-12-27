@@ -3,7 +3,7 @@
 Generated from `create_app().openapi()` on 2026-12-17 with `PYTHONPATH=src`, counted exactly the
 way `tests/test_truthful_claims.py` pins it, recomputed on 2026-12-18 after the closest-work
 route was added, again on 2026-12-24 after the venue-assessment history route was
-added for LRAI-JRN-003, and again on 2026-12-27 after the twelve task-manifest routes landed. The
+added for LRAI-JRN-003, and again on 2026-12-27 after the fourteen task-manifest routes landed. The
 headline numbers and the segment table below are from that last run; the route-by-route tables
 further down still describe the 2026-12-18 surface they were written for.
 

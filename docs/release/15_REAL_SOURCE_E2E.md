@@ -25,7 +25,7 @@ call was made and nothing here claims one.
    real adapters are not exercised against live endpoints.
 3. **Truth pins.** README counts (47 steps / 16 stages, 21 adapters, 7 approval steps, 322
    operations / 286 paths, 18 tabs, 87 declared tables) are asserted against live code (re-checked
-   2026-12-27 after the twelve task-manifest routes landed; the step, adapter, approval-step, tab and
+   2026-12-27 after the fourteen task-manifest routes landed; the step, adapter, approval-step, tab and
    table counts did not move — the manifest compiles its steps on demand, adds no table and no tab, and
    `GET /api/v1/tasks` for the agent monitor keeps serving the same rows it always did).
 4. **Reproducible local real-text document scenario (LRAI-REL-002).**
