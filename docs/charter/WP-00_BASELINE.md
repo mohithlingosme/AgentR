@@ -2639,6 +2639,13 @@ gate decisions in `config/release_gates.json` remain untouched and human-owned.
 - **No independent penetration test or hosted-runner scan.** Scans ran on this workstation with
   local tool versions; the CI `dependency-advisories` job remains advisory because the workflow has
   not executed on a hosted runner.
+  *Superseded in part on 2026-12-27, and this bullet is left as written because it records the
+  evidence available at audit time:* the workflow has since run on `ubuntu-latest`, and the advisory
+  job's first hosted execution found a live `pillow 13.0.0` advisory (`CVE-2026-137940`, no fix
+  version listed) that no local scan on 2026-12-20 could have known about. The job **remains
+  advisory** — that is the decision being recorded here, and it still holds. What changed is only the
+  parenthetical reason. See `docs/release/19_CONTINUOUS_INTEGRATION.md` §6.1. Independent penetration
+  testing remains absent.
 - **Prompt containment is a defence in depth, not mathematical immunity.** The architecture is what
   prevents authority gain (human-only gates/verification, no tools on the gateway, scoped agent
   writes); a sufficiently novel instruction shape can still pass the named detection patterns.
