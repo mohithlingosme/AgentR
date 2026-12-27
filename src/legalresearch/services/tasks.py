@@ -30,6 +30,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from legalresearch.cost import task_budget
 from legalresearch.db import models
 from legalresearch.domain.enums import ApprovalGate, TaskStatus
 from legalresearch.domain.task_states import (
@@ -246,7 +247,7 @@ def advance(session: Session, task: models.ResearchTask, target: str, *,
 def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool, list[str]]:
     """Whether a declared task may start, and every reason it may not.
 
-    Three rules, all read from persisted rows rather than from memory:
+    The rules, all read from persisted rows rather than from memory:
 
     ``validated``  the dependency reached ``COMPLETED`` *and* its declared ``required_output`` is
     present and non-empty in that task's ``output_payload``. A completed row with an absent output
@@ -257,8 +258,27 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
     dependency's own gate.
     Where that gate is not an ``ApprovalGate`` member yet, the task is *not* ready and says so:
     inventing a pass for an unenforced gate is how a review step becomes decorative.
+
+    A task's own spent ``resource_budget`` blocks it as firmly as a failed dependency does, and is
+    answered here rather than only at the step boundary. Whichever code asks "may this task start" has
+    to hear the same answer, or the pass that lifts a dependency block also lifts a budget halt --
+    writing ``ready`` over ``blocked`` in the same settlement that recorded the halt, and re-offering a
+    row whose first call will be refused again. The blocker carries the ``blocks `` prefix because no
+    upstream completion changes it: only a person raising the manifest's numbers does.
     """
     blockers: list[str] = []
+    code = str(node.task.task_id or "")
+    own = session.scalars(
+        select(models.ResearchTask).where(
+            models.ResearchTask.project_id == project_id,
+            models.ResearchTask.code == code)
+    ).first()
+    if own is not None:
+        own_status = str(getattr(own.status, "value", own.status) or "")
+        if own_status == TaskStatus.BUDGET_HALTED.value:
+            block = (own.checkpoint or {}).get("budget") or {}
+            spent = ", ".join(str(c) for c in (block.get("exhausted") or [])) or "its declared ceiling"
+            return False, [f"blocks {code} (resource_budget spent: {spent})"]
     for dep in node.task.dependencies:
         dep_code = str(dep.task_id)
         dep_task = session.scalars(
@@ -659,14 +679,22 @@ def execute_step(session: Session, project_id: int, task_code: str, payload: dic
                           max_steps=1, halt_on_block=False, actor=actor, commit_steps=True,
                           dependency_check=lambda step, row: _check_dependencies(
                               session, project_id, graph, step))
+    # The task's identity travels with the step rather than with the call chain: installing it here is
+    # what lets the two doors that spend a budget -- the model gateway and the outbound gateway -- see
+    # which declared task is asking, without every agent, adapter and research tool in between
+    # needing a task argument. The settle below reads what those doors refused, so it stays inside.
+    token = task_budget.install(task)
     try:
-        engine.run(only=task_code, commit=False)
-    except Exception as exc:  # noqa: BLE001 - the queue must still settle the row it claimed
-        _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings,
-                error=f"{type(exc).__name__}: {exc}")
-        session.commit()
-        raise
-    return _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings)
+        try:
+            engine.run(only=task_code, commit=False)
+        except Exception as exc:  # noqa: BLE001 - the queue must still settle the row it claimed
+            _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings,
+                    error=f"{type(exc).__name__}: {exc}")
+            session.commit()
+            raise
+        return _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings)
+    finally:
+        task_budget.clear(token)
 
 
 def _check_dependencies(session: Session, project_id: int, graph: Any, step: Any) -> bool:
@@ -711,6 +739,44 @@ def _retry_information(task: models.ResearchTask) -> dict[str, Any]:
     }
 
 
+def _budget_block(session: Session, task: models.ResearchTask) -> dict[str, Any]:
+    """Fold this step's budget verdict onto the task row; ``{}`` when no ceiling refused anything.
+
+    The refusals are what the two doors recorded while the handler ran -- a model call, a token count or
+    an outbound request the task's own ``resource_budget`` would not permit. They go on the row beside
+    the totals rather than only into the queue's outcome string, which is 32 characters long, because the
+    person deciding whether to raise a ceiling needs to know which ceiling was hit and what it held.
+
+    The status is overwritten only where the task would otherwise be read as having finished its work:
+    a step that failed for some other reason keeps that failure as its own story, and the block stays on
+    the row as evidence. A task whose budget ran out never reports success, which is the difference
+    between a ceiling doing its job and a ceiling being noticed afterwards.
+    """
+    task_budget.flush_pending(session)
+    denied = task_budget.refusals(consume=True)
+    if not denied:
+        return {}
+    seen: dict[str, dict[str, Any]] = {str(d.get("ceiling")): d for d in denied}
+    exhausted = sorted(seen)
+    usage = task_budget.view(session)
+    block = {
+        "code": "task_budget_exhausted",
+        "exhausted": exhausted,
+        "calls_refused": len(denied),
+        "detail": "; ".join(str(seen[c]["detail"]) for c in exhausted)[:900],
+        "ceilings": usage.get("ceilings", {}),
+        "cost_limit": usage.get("cost_limit"),
+        "used": usage.get("used", {}),
+        "actual_cost_inr": usage.get("actual_cost_inr", 0.0),
+    }
+    task.checkpoint = {**(task.checkpoint or {}), "budget": block}
+    if task.status in (TaskStatus.COMPLETED, TaskStatus.RUNNING, TaskStatus.PENDING):
+        task.status = TaskStatus.BUDGET_HALTED
+        task.last_error = block["detail"]
+    session.flush()
+    return block
+
+
 def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, task_code: str,
             *, actor: str, error: str = "", settings: Any = None) -> tuple[str, str]:
     """Project the step's real ending into the manifest state, then move the graph forward."""
@@ -722,6 +788,7 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
     if task is None:  # pragma: no cover - execute_step guarantees the row
         return ACTION_DONE, "task_row_missing"
 
+    budget = _budget_block(session, task)
     status = str(getattr(task.status, "value", task.status) or "")
     node = graph.nodes.get(task_code)
     policy = dict((node.task.failure_policy.model_dump() if node else {}) or {})
@@ -754,7 +821,8 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
     elif status == TaskStatus.FAILED.value:
         target, action, outcome = "failed", ACTION_FAIL, "task_failed"
     elif status in (TaskStatus.BLOCKED.value, TaskStatus.BUDGET_HALTED.value):
-        target, action, outcome = "blocked", ACTION_FAIL, "task_blocked"
+        target, action = "blocked", ACTION_FAIL
+        outcome = "task_budget_exhausted" if budget else "task_blocked"
     elif status == TaskStatus.SKIPPED.value:
         target, action, outcome = "skipped", ACTION_DONE, "task_skipped"
     elif requested:
@@ -777,8 +845,16 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
 
     if action in (ACTION_FAIL, ACTION_ERROR) and error:
         retryable = retryable and str(policy.get("on_failure", "")).startswith("retry")
+    if budget:
+        # The ceiling lives on the row, so it does not loosen between attempts. Re-queueing would spend
+        # the retry budget on a refusal that stays true until a person raises the manifest's numbers.
+        retryable = False
 
     reason = outcome or info["error"]
+    if budget:
+        # The hop reason names the ceiling and its numbers, because the queue's outcome string has
+        # thirty-two characters and a researcher reading the trail needs to know what to raise.
+        reason = f"task_budget_exhausted: {budget['detail']}"
     if target == "completed" and node is not None:
         reason = _record_output(session, project_id, node, task, settings=settings,
                                 run_id=int(run.id), reason=reason)

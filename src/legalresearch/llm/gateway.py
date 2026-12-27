@@ -7,7 +7,9 @@ Gates applied before a single token leaves the process:
     clear the cost controller;
   * text flagged confidential, or manuscript text, may not go to an external backend
     unless `LRP_ALLOW_MANUSCRIPT_TEXT_TO_EXTERNAL_LLM=true` and an
-    `EXTERNAL_MODEL_UPLOAD` approval exists.
+    `EXTERNAL_MODEL_UPLOAD` approval exists;
+  * a call made while a declared task is running must fit inside the `resource_budget` the
+    task manifest gave it, which `cost/task_budget.py` counts and refuses.
 
 Every attempt, refusal and fallback is written to `llm_calls`.
 """
@@ -27,6 +29,7 @@ from sqlalchemy.orm import Session
 from legalresearch import deadline as step_deadline
 from legalresearch.cancellation import checkpoint as check_cancelled
 from legalresearch.config import Settings, get_settings
+from legalresearch.cost import task_budget
 from legalresearch.cost.ledger import CostController
 from legalresearch.db import models
 from legalresearch.domain.enums import CostClass
@@ -321,6 +324,13 @@ class LLMGateway:
             return self._refused(refusal, backend, model, prompt, purpose, agent, allow_fallback,
                                  profile.key)
 
+        # Asked before the estimate is booked: a call the task's own budget cannot pay for must not leave
+        # an open ESTIMATE behind, because an estimate is committed money and this call was never made.
+        refusal = task_budget.model_call_refusal(self.session)
+        if refusal:
+            return self._refused(refusal, backend, model, prompt, purpose, agent, allow_fallback,
+                                 profile.key)
+
         self._book_paid_estimate()
         text, usage, failure = self._invoke(backend, model, prompt, system, budget,
                                             temperature, purpose, agent,
@@ -420,6 +430,12 @@ class LLMGateway:
                 *, attempt: int = 1, num_ctx: int = 0) -> tuple[str, dict, tuple[str, str] | None]:
         """Run one transport call. Returns ``(text, usage, failure)``; failure is (status, reason)."""
         try:
+            # The task's own ceiling, asked here rather than in ``complete`` because this is the one
+            # door every dispatch goes through -- including a JSON repair, which is a second call and
+            # spends a second time. A refusal records nothing in the counters: the model was not asked.
+            refusal = task_budget.model_call_refusal(self.session)
+            if refusal:
+                raise ModelUnavailable(refusal, "no prompt was sent", status="BLOCKED")
             if backend == "ollama":
                 text, usage = self._call_ollama(prompt, system, max_tokens, temperature,
                                                 num_ctx=num_ctx)
@@ -430,6 +446,12 @@ class LLMGateway:
                     "no LLM backend configured",
                     "deterministic fallback in use; set LRP_LLM_BACKEND to enable model analysis",
                     status="NO_BACKEND")
+            # Counted once the transport answered. A call that failed to reach the model spent nothing
+            # of the task's budget, and a retry of it must not be refused for money the task never used.
+            task_budget.count_model_call(
+                self.session,
+                input_tokens=int(usage.get("input_tokens") or 0),
+                output_tokens=int(usage.get("output_tokens") or 0))
             return text, usage, None
         except ModelUnavailable as exc:
             reason = f"{exc}" if exc.detail else exc.reason
@@ -785,6 +807,7 @@ class LLMGateway:
         usage = usage or {}
         self.session.add(models.LlmCall(
             project_id=self.project_id, agent_name=agent or "", purpose=purpose or "",
+            task_instance_id=task_budget.task_code(),
             backend=backend, model=usage.get("model") or model,
             prompt_code=re.sub(r"[^a-z0-9]+", "", (purpose or "prompt").lower())[:48],
             prompt_fingerprint=hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:32],

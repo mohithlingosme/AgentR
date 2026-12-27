@@ -466,9 +466,10 @@ def test_the_runtime_fields_the_document_forbids_editing_have_real_homes():
             assert "until" in dest["note"].lower() or "arrives" in dest["note"].lower() \
                 or "needs" in dest["note"].lower(), field
             deferred.append(field)
-    assert sorted(deferred) == ["actual_token_usage"], (
-        "one runtime field still needs its Phase-3 columns; a second means the table drifted, and "
-        "keeping a field deferred after its column landed would claim less than the schema does")
+    assert deferred == [], (
+        "every runtime field the document forbids editing now names a column that exists; a phase "
+        "marker left on one of them means the table cites a home the schema does not have, and a "
+        "field deferred after its column landed would claim less than the schema does")
 
 
 def test_the_platform_state_vocabulary_was_not_grown_for_the_manifest():

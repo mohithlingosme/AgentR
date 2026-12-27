@@ -106,10 +106,11 @@ RUNTIME_FIELD_DESTINATIONS: dict[str, dict[str, str]] = {
                            "note": "one provenance row per artifact body or package file, addressed by "
                                    "(task_id, artifact_type, sha256); the JSON body itself is the "
                                    "versioned checkpoint row its provenance row points at"},
-    "actual_token_usage": {"attribute": "LlmCall.input_tokens", "phase": "Phase 3",
-                           "note": "with LlmCall.output_tokens, one row per call. The per-task total "
-                                   "needs ResearchTask.actual_input_tokens and llm_calls.task_instance_id "
-                                   "as additive columns; ApiCall.task_id already shows that pattern"},
+    "actual_token_usage": {"attribute": "LlmCall.input_tokens",
+                           "note": "with LlmCall.output_tokens, one row per call, and "
+                                   "llm_calls.task_instance_id naming the declared task that made it; "
+                                   "the per-task totals are ResearchTask.actual_input_tokens and "
+                                   "actual_output_tokens, which cost/task_budget keeps and enforces"},
     "actual_cost": {"attribute": "ResearchTask.actual_cost_inr",
                     "note": "estimated_cost_inr is the plan beside it; LlmCall.cost_inr and "
                             "ApiCall.cost_inr give the per-request breakdown"},
@@ -365,6 +366,31 @@ class ResourceBudget(_Strict):
     max_external_requests: int = 0
     cost_limit: float | None = None
     currency: str | None = None
+
+
+#: The counted ceilings a task may declare. Each one defaults to ``0``, which is why the compiled payload
+#: also records which of them the document wrote (see ``budget_block``).
+BUDGET_COUNTERS: tuple[str, ...] = ("max_model_calls", "max_input_tokens", "max_output_tokens",
+                                    "max_external_requests")
+
+
+def budget_block(resource: ResourceBudget) -> dict[str, Any]:
+    """One task's ceilings as a payload block, plus which fields the document actually wrote.
+
+    ``declared`` exists because every counter defaults to ``0``: without the marker, a task that writes
+    ``max_external_requests: 0`` to mean "this task fetches nothing" is indistinguishable from one that
+    left the field alone, and the stricter reading would then be quietly dropped. ``cost_limit`` needs no
+    marker because ``null`` already means unset while a number means a rule.
+    """
+    return {
+        "max_model_calls": resource.max_model_calls,
+        "max_input_tokens": resource.max_input_tokens,
+        "max_output_tokens": resource.max_output_tokens,
+        "max_external_requests": resource.max_external_requests,
+        "cost_limit": resource.cost_limit,
+        "currency": resource.currency,
+        "declared": sorted(name for name in BUDGET_COUNTERS if name in resource.model_fields_set),
+    }
 
 
 class Task(_Strict):
@@ -758,6 +784,13 @@ def _check_task(task: Task, known: set[str], outputs: dict[str, str]) -> None:
                                f"{tid}.resource_budget.cost_limit needs a currency; a bare number "
                                "cannot be compared against the rupee ceilings the platform enforces",
                                task_id=tid)
+    if negative := sorted(name for name in BUDGET_COUNTERS
+                          if getattr(task.resource_budget, name) < 0):
+        raise ManifestRejected(
+            "manifest_schema",
+            f"{tid}.resource_budget names {', '.join(negative)} as a negative count; a ceiling below "
+            "zero cannot be met by any call, and reading it as 'no rule' would hand the task the "
+            "unlimited budget its own document forbade", task_id=tid)
 
     base = BASE_STEP_BY_TASK_TYPE.get(task.task_type)
     if base is None:  # pragma: no cover - TASK_TYPES and the table are kept in step by a test
@@ -819,12 +852,7 @@ class CompiledTask:
             "roles": self.roles,
             "gate": self.gate,
             "prohibited_actions": sorted(set(self.task.prohibited_actions)),
-            "budget": {"max_model_calls": self.task.resource_budget.max_model_calls,
-                       "max_input_tokens": self.task.resource_budget.max_input_tokens,
-                       "max_output_tokens": self.task.resource_budget.max_output_tokens,
-                       "max_external_requests": self.task.resource_budget.max_external_requests,
-                       "cost_limit": self.task.resource_budget.cost_limit,
-                       "currency": self.task.resource_budget.currency},
+            "budget": budget_block(self.task.resource_budget),
             "failure_policy": {"on_failure": self.task.failure_policy.on_failure,
                                "retryable_errors": list(self.task.failure_policy.retryable_errors),
                                "terminal_errors": list(self.task.failure_policy.terminal_errors)},
@@ -1033,7 +1061,7 @@ def _compile_task(task: Task, base_steps: dict[str, Any], settings: Any) -> Comp
             "quality_checks": list(task.quality_checks),
             "acceptance_criteria": list(task.acceptance_criteria),
             "human_gate": gate_info,
-            "resource_budget": task.resource_budget.model_dump(),
+            "resource_budget": budget_block(task.resource_budget),
             "failure_policy": task.failure_policy.model_dump(),
             "inputs": [i.model_dump() for i in task.inputs],
         },

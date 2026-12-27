@@ -359,8 +359,10 @@ def test_the_gaps_name_every_shortfall_the_document_cannot_close(graph):
     # reported: a stale shortfall line in the panel is as misleading as a hidden one.
     assert "gate_pending_implementation" not in by_code
     assert "gate_not_declared" not in by_code
+    # No runtime field is waiting for a column any more (Phase 3), and the same rule applies as above.
+    assert "runtime_field_pending" not in by_code
     assert {g["code"] for g in graph.gaps} >= {"input_held_outside_manifest", "role_agent_mismatch",
-                                              "retry_granularity", "runtime_field_pending",
+                                              "retry_granularity",
                                               "state_without_event", "declared_role_unavailable",
                                               "capability_unavailable"}
     # Two states have no declared event: the platform persists them, the document never promised one.

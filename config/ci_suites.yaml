@@ -1,21 +1,22 @@
 # Suite ownership for `LRAI-TST-014` (continuous integration and regression protection).
 #
-# Why a file instead of markers on the tests: a marker has to be added to each of 62 modules and
+# Why a file instead of markers on the tests: a marker has to be added to each of 67 modules and
 # silently disappears when a module is renamed, whereas this list is *checked* —
 # `scripts/check_ci_suites.py` fails when a `tests/test_*.py` exists here under no suite, or is
 # listed but absent. So the day a new adversarial test is written, CI notices if nobody decided
 # how fast it must run.
 #
 # The three suites are a latency contract, not three views of the same list. The wall times below
-# were measured on 2026-12-27 after the manifest event stream landed by running each run-set once,
+# were measured on 2026-12-27 after the per-task budget rules landed by running each run-set once,
 # sequentially, on the development workstation exactly as the workflow runs it — `pytest -m "not
 # network" $(python scripts/check_ci_suites.py --list <suite>)`, Python 3.11, Windows, nothing else
 # deselected. A CI container is not this machine, so treat them as a ratio rather than a promise: the
 # contract is that the critical rules report in a clear fraction of the time everything takes — 46%
-# measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2 and Phase 3 gate modules, 57% now —
+# measured on 2026-12-22, 59% after Phase 1, 58% after the Phase 2 and Phase 3 gate modules, 57% after
+# the event stream, 58% now —
 # and that nothing is skipped to get there.
 #
-#   smoke     — the repository's own consistency. 6 modules, 216 tests, 23s. The checks that catch
+#   smoke     — the repository's own consistency. 6 modules, 216 tests, 20s. The checks that catch
 #               the failures a large diff makes most often: a dependency direction that broke, a
 #               documented count that no longer matches the code, a network call that slipped into
 #               the default offline path.
@@ -28,15 +29,16 @@
 #               for and then actually do (the manifest graph compiles, its states are the platform's
 #               own, and its execution honours gating, capacity, leases and recovery), what a finished
 #               step really produced (the output-contract verdict that decides whether dependents may
-#               start) and what the run can later be read as (the event stream's eleven audit fields,
-#               one project per read).
-#               37 modules — this list plus `smoke` — 983 tests, 254s measured 2026-12-27 after the
-#               manifest event-stream module.
+#               start), what the run can later be read as (the event stream's eleven audit fields, one
+#               project per read) and what one declared task is permitted to spend (its ceilings enforced
+#               at the two doors that make a call, atomic counters, and a halt that survives a resume).
+#               38 modules — this list plus `smoke` — 1003 tests, 282s measured 2026-12-27 after the
+#               per-task budget module.
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 443s on 2026-12-27: every module on disk — 66 — and 1763
-#               collected = 1761 passed + 1 skipped + 1 xfailed), and that the
+#               whole suite (measured 487s on 2026-12-27: every module on disk — 67 — and 1783
+#               collected = 1781 passed + 1 skipped + 1 xfailed), and that the
 #               fast gate is the one a reviewer watches.
 #
 # `affected` is not a suite. It is the selection the CI derives from `tests/` imports when a shared
@@ -97,6 +99,7 @@ critical:
   - test_task_execution.py        # the queue runs that graph: gating, budget, capacity, lease, recovery
   - test_task_gates.py            # the five gates the shipped manifest parks on, and who may release them
   - test_task_events.py           # the event stream: eleven audit fields, a resumable cursor, one project per read
+  - test_task_budgets.py          # a task spends only the budget its own document declared, and stops there
 
 full:
   # the surfaces a researcher actually touches

@@ -201,9 +201,9 @@ is a verdict that changed, with the code that changed it.
 | --- | --- | --- |
 | Per-project budget envelope | `implemented` | `research_projects.budget_max_inr`, `paid_api_budget_inr`, `paid_api_approved`, `allow_network` (`models_core.py:78-82`), `budget_spent_inr` / `budget_remaining_inr` properties (`:132-138`). |
 | Estimate → commit → spend | `implemented` | `cost/ledger.py:96 CostController`, `precheck():270` (offline `:294`, `remaining_inr <= 0` `:306`, paid budget `:349`, per-call ceiling `:371`), `record_estimate():424`, `record_spend():435`, `_cap_block():237` (per-run `:252-255`, global `:262-265`), `assert_budget_allows():700`. |
-| Per-task budget counters | `missing` | `actual_cost_inr` exists on the task row (`models_core.py:213`); model calls, input/output tokens and external requests do not. Four additive columns. |
-| Per-call cost attribution to a task | `missing` | `llm/gateway.py:779 _log()` inserts `models.LlmCall` (`:786-800`) with no task reference. Additive `llm_calls.task_instance_id`. |
-| Token/ceiling breach stops the task | `partial` | `_refused()` (`gateway.py:407`) and `_gate()` (`:474`) refuse a call; nothing maps a refusal to a *task* state transition yet. |
+| Per-task budget counters | `implemented` | Four additive columns on the task row (`models_core.py:227-230`), written only by the door that let the call through: `llm/gateway.py:451 count_model_call`, `providers/http.py:599 count_external_request`, `cost/ledger.py:500 count_cost`. Increments are `SET col = col + n` guarded on `(id, project_id)` (`cost/task_budget.py:338 _add`), so two workers counting the same row both land; a session-less gateway buffers on the attempt (`cost/task_budget.py:365 flush_pending`) and the step owner persists it once. |
+| Per-call cost attribution to a task | `implemented` | `llm_calls.task_instance_id` (`models_cost.py:140`) is filled from the installed context at `gateway.py:810`, and `CostEntry.task_id` — a column the ledger has always had and never wrote — is stamped by `cost/ledger.py:447 _task_row_id`, which confirms the row belongs to *this* project before naming it. Nothing outside a declared task borrows one: the context is installed for the duration of one step at `services/tasks.py:686` and cleared at `:697`. |
+| Token/ceiling breach stops the task | `implemented` | The two doors ask before they act (`gateway.py:329`/`:436`, `providers/http.py:647`) and the ledger adds the money ceiling as a third check (`ledger.py:272`, inside `_cap_block():241`, reached only after the offline, network, paid-switch, single-call and project-budget tests). What they refused rides on the attempt; `services/tasks.py:742 _budget_block` reads it at the step boundary, stamps `checkpoint["budget"]` with the ceiling, its number and how to clear it, and turns a would-be `completed` row into `BUDGET_HALTED`, non-retryable, whose dependents stay blocked. `dependency_ready():247` reports the spent budget as a blocker, so neither a scheduling pass that lifts dependency blocks nor a reclaimed lease revives the task. Proven by `tests/test_task_budgets.py` (20 tests). |
 | Paid spend needs consent | `implemented` | `LRP_ALLOW_PAID_APIS` + `PAID_API_SPEND` gate + `require_approval_for_any_paid_call`; `max_single_paid_call_inr=0` in the shipped configuration; `paid_providers_enabled()` returns `[]` by design (`config.py:314-317`). |
 | External-model upload needs consent | `implemented` | `allow_manuscript_text_to_external_llm` + `EXTERNAL_MODEL_UPLOAD` gate, enforced at `handlers.py:1388` and via `_open_upload_approval()` (`gateway.py:556`). |
 | No submission, editorial contact, payment | `implemented` | `journals/shortlist.py:63-72`, 409 `submission_not_automated` (`api/routes/*`), `publication.py:43/:211/:453`, and the `A06-contact-editor` / `A07-submit` / `A08-payment` steps carrying their own gates. |
@@ -320,6 +320,17 @@ producing a synthetic result.
    UI. Resolution: a separate persisted `manifest_state` projection; `TaskStatus` stays 8 members.
 5. **`cost_limit: null`.** The manifest's null means "unset" here, not "unlimited": with
    `allow_paid_apis=false` and `max_single_paid_call_inr=0` a null ceiling cannot authorise spend.
+6. **An escalation event.** This plan asked for a budget breach to write `task.escalated`. The
+   manifest's own `observability.emit_events` list has sixteen names and none of them is that: its
+   vocabulary escalates through the `policy_decision` *field* (`domain/task_events.POLICY_VERDICTS` =
+   allowed / refused / deferred / **escalated** / halted), not through a name. Minting a seventeenth
+   event would be the fabrication this phase exists to avoid, so a breach is recorded where a reader
+   can query it — `research_tasks.status = BUDGET_HALTED`, `manifest_state = blocked`,
+   `checkpoint["budget"]` with the exhausted ceilings named, `last_error`, and one `AuditLog`
+   `task.state.blocked` row carrying the refusal sentence — and the missing event name for `blocked`
+   stays a published gap (`state_without_event`) rather than becoming an invented one. `emit()` raises
+   on any name outside the sixteen, so adding an escalation event takes both a declared name and an
+   emission point — it cannot be half-written.
 
 ## Phase log
 
@@ -579,10 +590,9 @@ all rows, so a run where one branch failed and another completed reports `FAILED
 
 ### Phase 3 — governance, artifact contracts, provenance
 
-**Partly landed.** Gates, output contracts, artifact provenance and the event stream are in. Per-task
-budget counters, the four budget columns and the invariant modules (`test_task_budgets.py`,
-`test_task_authority.py`) are still open in this phase, so this is a partial report and §H2 and §I say
-which rows each part makes true.
+**Partly landed.** Gates, output contracts, artifact provenance, the event stream and the per-task
+budgets are in. `test_task_authority.py` is still open in this phase, so this is a partial report and
+§H2 and §I say which rows each part makes true.
 
 | File | State | Holds |
 | --- | --- | --- |
@@ -630,11 +640,87 @@ violations.
   `PRAGMA foreign_keys=ON`, so a task that never reached the queue — blocked before it was offered, then
   cancelled — is recorded in the access ledger alone. `emit()` returns `None` there instead of inventing a
   parent row.
-- *Per-task budgets are still the engine's, not the task's.* `research_tasks.actual_model_calls`,
-  `actual_input_tokens`, `actual_output_tokens`, `actual_external_requests` and
-  `llm_calls.task_instance_id` are the next change in this phase; until then the §I rows
-  "Per-task budget counters" and "Per-call cost attribution to a task" stay `missing`, and
-  `RUNTIME_FIELD_DESTINATIONS["actual_token_usage"]` keeps its `phase: "Phase 3"` marker.
+- *Per-task budgets are the task's own now.* See part 3(f) below for what landed and for the limits
+  that stay open.
+
+#### Phase 3, part f — the budget a declared task may spend (landed)
+
+`resource_budget` compiles onto the row it governs and is enforced at the two places a call is actually
+made. The semantics, all of them tested rather than described: a **declared** number is a rule, including
+`0`, which is a prohibition (the shipped TASK-006 declares `max_external_requests: 0`); an **undeclared**
+counter is no rule at all; a negative or unusable one is refused at validation instead of being read as
+zero; and `cost_limit: null` means *unset* — neither unlimited nor zero. The `declared` marker is what
+separates the first two cases, which is why it travels in the payload.
+
+| File | State | Holds |
+| --- | --- | --- |
+| `src/legalresearch/db/models_core.py` | +4 columns | `actual_model_calls`, `actual_input_tokens`, `actual_output_tokens`, `actual_external_requests` on `research_tasks` (`:227-230`); `head_version` stays 16, so the additions come from `sync_additions()` and no migration step 17 |
+| `src/legalresearch/db/models_cost.py` | +1 column | `llm_calls.task_instance_id` (`:140`) — the manifest task code on the call row, so one call is attributable without a join |
+| `src/legalresearch/cost/task_budget.py` | new | the rule as data: `install`/`clear` carry the attempt in a contextvar, `_declared`/`_limit` read the payload's marker, `_breached` names *which* ceiling in its own words, `model_call_refusal`/`external_request_refusal`/`cost_rule` are what the two doors and the ledger ask, `_add` moves the columns with one atomic `UPDATE … SET col = col + n` guarded on `(id, project_id)`, `flush_pending` applies a session-less worker's buffer at the step boundary, `view` renders spent against declared |
+| `src/legalresearch/llm/gateway.py` | extended | the model-call door (`:329`, `:436`) refuses before anything is sent and counts the four usage figures after a real response (`:451`), stamping `task_instance_id` with the task code (`:810`). A cache hit is answered before the check, so it consumes nothing and keeps its attribution |
+| `src/legalresearch/providers/http.py` | extended | the external-request door: the per-task ceiling sits beside the per-run one (`:639`, then `:647`) and both are asked before the URL is validated or a byte is sent, so a refusal is `deferred` — nothing left the machine. A request that was dispatched and failed still counts (`:599`) |
+| `src/legalresearch/cost/ledger.py` | extended | the money ceiling as a third block inside `_cap_block()` (`:272-289`), and `actual_cost_inr` raised only when the ledger entry is attributed to this attempt's own row |
+| `src/legalresearch/services/tasks.py` | extended | the attempt is installed and cleared around the handler (`:686`, `:697`); `_budget_block()` stamps `checkpoint["budget"]`, makes the end non-retryable and says which ceiling (`:742`); `dependency_ready()` answers a spent budget as a `blocks ` blocker (`:247`) so the halt survives re-scheduling and re-claiming |
+| `src/legalresearch/orchestration/manifest.py` | extended | `budget_block()` (`:377`) writes the four counters, `cost_limit`, `currency` and pydantic's `model_fields_set` into `Step.payload["resource_budget"]` — the marker that makes a declared zero differ from an absent field |
+
+**A gap the compiler stopped reporting.** `runtime_field_pending` left the declared-gaps list with this
+part: every runtime field the manifest forbids editing in the document now names a column that exists, so
+`tests/test_manifest_schema.py` asserts *none* are deferred and `tests/test_manifest_graph.py` asserts the
+code is absent rather than present. Both changes tighten an assertion, and the panel a researcher reads is
+shorter by one honest shortfall rather than by a deleted check.
+
+**Tests executed.** `tests/test_task_budgets.py` — 20 cases, 9s, a temporary SQLite file, only the
+transports stubbed: the ceiling that refuses after N calls with nothing sent; refusals accumulating
+without spending allowance; declared zero as a prohibition; the token ceiling naming its side; the cache
+hit that costs nothing; a ceiling stopping dispatch before the socket (and the deferred retry saying so);
+the run ceiling and the task ceiling as different questions; a session-less worker buffering and
+`flush_pending` applying it once; `cost_limit: null` under paid-apis-off refused by the paid switch with
+no budget refusal alongside it; a cross-project row never charged; forty increments from two real
+Sessions all landing; the compiled ceilings reaching the row; a step out of budget becoming `blocked`,
+staying blocked through `unlock_ready()` and a re-issued `execute_step`, and a genuine failure keeping
+its own story. Registered in **`critical`**, so the tier went 37 → 38 modules; re-measured run-sets:
+smoke 216 / 20s, critical 1,003 / 282s, full 67 modules and 1,783 collected (1,781 passed + 1 skipped +
+1 xfailed) / 487s — the fast gate is 58% of the whole. The `critical` run-set was re-executed after the
+documentation settled: 1,003 tests over 38 modules, no failure, exit 0, which carries the queue, engine,
+orchestrator, gateway, cost, provider and manifest modules alongside the new one. `ruff check src tests
+scripts` clean; `scripts/check_architecture.py` reports 251 modules, no violations.
+
+**Two defects this module's own tests found.**
+
+- *The counting was dead on arrival.* `_add()` filtered increments against the **keys** of
+  `USAGE_COLUMNS` — which are the manifest's `max_*` names — while every caller passes the `actual_*`
+  column names, so each increment was silently discarded and every counter would have stayed at zero
+  forever. Thirteen of the twenty tests failed before the fix; the constant is now `COUNTER_COLUMNS`,
+  derived from `USAGE_COLUMNS.values()`. The test that caught it is the two-Sessions-one-row race: a
+  filter with a typo in it passes every single-counter test, because there is nothing to compare a
+  dropped write against.
+- *The scheduler undid the halt.* `unlock_ready()` deliberately revisits `blocked` rows to lift
+  dependency blocks, so it wrote `ready` over the row that had just been halted and re-offered a task
+  whose first call would be refused again — an endless refuse-block-ready loop. The fix went *inside*
+  `dependency_ready()` rather than as a second guard in `unlock_ready()`, because `execute_step`,
+  `unlock_ready` and `_check_dependencies` ask the same question ("may this task start") and must hear
+  one answer.
+
+**Known limits, stated rather than smoothed over.**
+
+- *A refusal at the door is not its own event row.* The gateway and the HTTP gateway return their
+  refusal and write nothing to `run_events`; the durable record of a breach is the halted task plus the
+  `AuditLog` hop, as conflict 6 explains.
+- *Manual operator costs stay unattributed.* `CostController.record_manual_cost()` has no task context,
+  so its money reaches the project ledger and `actual_cost_inr` only through the paths that do
+  (`record_spend`), which is the correct behaviour rather than a gap to close by guessing a task.
+- *Which refusal wins is ordered, not merged.* Offline mode, the paid-API switch, the single-paid-call
+  cap, the per-run ceiling and the project budget are all asked before the task's own ceiling, so a task
+  can be blocked for one of those reasons without its budget being named. Cache hits precede the budget
+  check for the same reason: they cost nothing, so they must not consume allowance.
+- *A token ceiling bounds the number at the moment of the ask.* Calls and requests are exact; a token
+  ceiling can end one call over the declared figure, because the only trustworthy measure of a
+  response's length is the response. Pre-estimating `len(prompt) // 4` would produce a number that
+  disagrees with the audit row the same call writes.
+- *Counting needs an installed attempt.* Anything that calls a model outside a task step — the CLI, the
+  scheduler's own planning, a route handler not driven by the runner — is uncounted by design, which is
+  what the "nothing outside a task is governed" test pins. The per-run and per-project ceilings still
+  apply there; only the per-task one is silent, because it would have to invent a task to charge.
 
 ### Phase 4 — API and workbench
 

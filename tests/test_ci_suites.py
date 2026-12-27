@@ -1,7 +1,7 @@
 """The CI suite contract, checked in the repository itself rather than only in a pipeline.
 
-`config/ci_suites.yaml` splits the backend tests into a latency contract (23s for the repository's
-own consistency, 254s for the release-blocking rules, 443s for everything, each measured on the
+`config/ci_suites.yaml` splits the backend tests into a latency contract (20s for the repository's
+own consistency, 282s for the release-blocking rules, 487s for everything, each measured on the
 development workstation on 2026-12-27), and `config/ci_regressions.yaml` pairs each critical/high
 defect with the test that keeps it fixed. `scripts/check_ci_suites.py` is what keeps both honest.
 Both files belong to the `smoke` suite: the failure mode here is "a rule stopped being covered
@@ -126,18 +126,31 @@ def test_the_fast_suites_stay_fast(suites):
     over a different table. 18 tests, under 10s, temporary SQLite, stub handlers, no network. Nothing was
     moved out to make room.
 
-    Re-measured on 2026-12-27 after the event-stream module landed, one run-set per sequential
-    `pytest` invocation on the development workstation: smoke 23s (216 passed), critical 254s
-    (983 passed), full 443s (1763 collected = 1761 passed + 1 skipped + 1 xfailed), all exit 0. The
+    The reason recorded on 2026-12-27 for 37 -> 38: `tests/test_task_budgets.py` is the tier's rule about
+    what a declared task is allowed to *spend*. The manifest's `resource_budget` is a request the document
+    makes of the platform, and until now nothing in the build read it: the ceilings were compiled onto the
+    task row and no door looked at them, so a task that declared two model calls could make two thousand.
+    The module pins the enforcement at the two places a call is actually made — the model gateway and the
+    outbound gateway — and the properties that make the enforcement real rather than decorative: a refused
+    call sends nothing and costs nothing while a dispatched one counts even when the provider fails; a
+    declared `0` is a prohibition and not an absent rule; a `cost_limit` of `null` with paid APIs off is
+    refused by the paid switch rather than read as an open cheque; two sessions incrementing the same row
+    both land; and a step that runs out of budget ends `blocked` with the ceiling named, surviving a
+    second scheduling pass and a reclaimed lease. 20 tests, 9s, temporary SQLite, only the transports
+    stubbed. Nothing was moved out to make room.
+
+    Re-measured on 2026-12-27 after the per-task budget module landed, one run-set per sequential
+    `pytest` invocation on the development workstation: smoke 20s (216 passed), critical 282s
+    (1003 passed), full 487s (1783 collected = 1781 passed + 1 skipped + 1 xfailed), all exit 0. The
     contract that matters — the critical rules report in roughly half the time the whole suite takes,
-    with nothing skipped to get there — measures 57%, against the 58% recorded after the Phase 3 gate
-    module, the 59% after Phase 1 and the 46% of 2026-12-22. The margin a reviewer actually feels is
-    the absolute one, 4m14s against 7m23s, so the split still earns its keep; if the ratio reaches
-    parity the honest response is to move a module down, not to describe the split as a latency
-    contract in one breath and run everything in the next.
+    with nothing skipped to get there — measures 58%, against the 57% recorded after the event-stream
+    module, the 58% after the Phase 3 gate module and the 59% after Phase 1. The margin a reviewer
+    actually feels is the absolute one, 4m42s against 8m07s, so the split still earns its keep; if the
+    ratio reaches parity the honest response is to move a module down, not to describe the split as a
+    latency contract in one breath and run everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 37
+    assert len(ci.run_set(suites, "critical")) <= 38
 
 
 # ============================================================ the run-set, as CI reads it

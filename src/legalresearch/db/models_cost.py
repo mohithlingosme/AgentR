@@ -131,6 +131,13 @@ class LlmCall(Base, TimestampMixin):
     )
     agent_name: Mapped[str] = mapped_column(String(64), default="", nullable=False, index=True)
     purpose: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    #: ``task_instance_id``: the ``research_tasks.code`` of the declared task whose work made this
+    #: call, or empty for a call no manifest owns (a person pressing "run this agent", a scheduler
+    #: tick, a pipeline step). This is the manifest's own audit field, and it is the code rather than
+    #: the row id for the reason ``run_events.task_id`` gives: an usage row has to keep saying which
+    #: task it belonged to after that row is gone. ``cost/task_budget.py`` stamps it, and it is what
+    #: turns ``llm_calls`` from a project-wide log into the per-task drill-down the workbench shows.
+    task_instance_id: Mapped[str] = mapped_column(String(48), default="", nullable=False)
     backend: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
     model: Mapped[str] = mapped_column(String(96), default="", nullable=False)
     prompt_code: Mapped[str] = mapped_column(String(64), default="", nullable=False)

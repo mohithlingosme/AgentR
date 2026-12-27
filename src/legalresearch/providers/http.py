@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from legalresearch import deadline as step_deadline
 from legalresearch.cancellation import checkpoint as check_cancelled
 from legalresearch.config import get_settings
+from legalresearch.cost import task_budget
 from legalresearch.cost.ledger import CostController
 from legalresearch.db import models
 from legalresearch.domain.enums import ApprovalState, CostClass
@@ -593,6 +594,9 @@ class HttpGateway:
         self.calls_this_run += 1
         if self.call_counter is not None:
             self.call_counter.add(1)
+        # A declared task counts the dispatch, not the outcome: a request that left the machine used
+        # the allowance the manifest gave it whether or not the provider answered.
+        task_budget.count_external_request(self.session)
 
     # ------------------------------------------------------------------ core
 
@@ -639,6 +643,12 @@ class HttpGateway:
                 "resuming is safe, nothing was fetched",
                 deferred=True,
             )
+
+        task_refusal = task_budget.external_request_refusal(self.session)
+        if task_refusal:
+            # The run may have requests left; this task does not. Deferred for the same reason as the
+            # ceiling above -- nothing was sent, so the step can be resumed with a larger budget.
+            raise ProviderUnavailable(provider, task_refusal, deferred=True)
 
         try:
             validate_outbound_url(full_url)
