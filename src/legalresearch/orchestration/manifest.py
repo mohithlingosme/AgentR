@@ -30,6 +30,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from legalresearch.domain.enums import ApprovalGate, CostClass, StageId, TaskKind
+from legalresearch.domain.task_events import (
+    AUDIT_FIELDS, STATE_EVENTS, TASK_EVENTS, UNWRITTEN_REASON, WRITTEN_EVENTS,
+)
 from legalresearch.domain.task_states import MANIFEST_STATES
 from legalresearch.orchestration.engine import HANDLERS, Step
 from legalresearch.orchestration.manifest_authority import (
@@ -64,47 +67,19 @@ INITIAL_STATUSES: tuple[str, ...] = ("pending",)
 IDEMPOTENCY_MODES: tuple[str, ...] = ("required", "per_instance")
 PROJECT_ISOLATION: tuple[str, ...] = ("strict",)
 
-#: The event names this platform can emit, from the manifest's own list. ``domain/task_events.py``
-#: (Phase 3) makes them the durable vocabulary; validating against it here is what stops a manifest
-#: promising an event nothing will write.
-DECLARED_EVENTS: tuple[str, ...] = (
-    "task.created", "task.ready", "task.claimed", "task.started", "task.tool_requested",
-    "task.tool_completed", "task.artifact_created", "task.validation_passed",
-    "task.validation_failed", "task.human_approval_requested", "task.human_approved",
-    "task.human_rejected", "task.retry_scheduled", "task.completed", "task.failed",
-    "task.cancelled",
-)
+#: The event vocabulary now lives in ``domain/task_events.py``, which is what lets the writer
+#: (``services/task_events.py``) and the reader (this validator) be held to one list. These names are
+#: kept as the module the manifest is checked against.
+DECLARED_EVENTS: tuple[str, ...] = TASK_EVENTS
 
-#: The 11 audit fields ``run_events`` is extended to carry in Phase 3. Validated as an exact set, so a
-#: manifest that renames or drops one is a document the code has not been changed for.
-REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
-    "event_id", "task_instance_id", "project_id", "agent_role", "agent_version", "timestamp",
-    "actor_type", "action", "input_artifact_ids", "output_artifact_ids", "policy_decision",
-)
-
-#: Which runtime state each declared event is expected to carry. Two states have no event in the
-#: manifest's own list -- ``skipped`` and ``blocked`` -- and that is reported as a gap, not patched
-#: with a name nobody declared.
-STATE_EVENTS: dict[str, tuple[str, ...]] = {
-    "pending": ("task.created",),
-    "ready": ("task.ready",),
-    "claimed": ("task.claimed",),
-    "running": ("task.started",),
-    "validating": ("task.validation_passed", "task.validation_failed"),
-    "needs_human_review": ("task.human_approval_requested", "task.human_approved",
-                           "task.human_rejected"),
-    "retry_wait": ("task.retry_scheduled",),
-    "completed": ("task.completed",),
-    "failed": ("task.failed",),
-    "cancelled": ("task.cancelled",),
-    "blocked": (),
-    "skipped": (),
-}
+#: The 11 audit fields ``run_events`` now carries as columns. Validated as an exact set, so a manifest
+#: that renames or drops one is a document the code has not been changed for.
+REQUIRED_AUDIT_FIELDS: tuple[str, ...] = AUDIT_FIELDS
 
 #: Where each of the eleven runtime fields the manifest forbids editing *in the document* is actually
 #: stored. The names are the manifest's, the columns are this schema's, and the mapping is what makes
 #: ``storage: database`` a checkable statement instead of an agreement to disagree later. ``phase`` is
-#: set on the two fields this build does not persist yet, so the table cannot be read as a claim that
+#: set on the fields this build does not persist yet, so the table cannot be read as a claim that
 #: all eleven are in place; ``tests/test_manifest_schema.py`` holds every other row against the model.
 RUNTIME_FIELD_DESTINATIONS: dict[str, dict[str, str]] = {
     "current_status": {"attribute": "ResearchTask.status",
@@ -125,10 +100,12 @@ RUNTIME_FIELD_DESTINATIONS: dict[str, dict[str, str]] = {
                       "note": "ResearchTask.error_log keeps the earlier attempts"},
     "execution_events": {"attribute": "RunEvent.id",
                          "note": "one row per event, hung off the lease through run_queue_id; "
-                                 "the id is the replay cursor"},
-    "result_artifact_id": {"attribute": "ResearchTask.output_payload", "phase": "Phase 3",
-                           "note": "the id itself needs ExportArtifact.task_id, which arrives with the "
-                                   "artifact contract; until then the payload names what was produced"},
+                                 "the id is the replay cursor, and the eleven audit fields are "
+                                 "columns on the same row (domain/task_events.AUDIT_FIELD_COLUMNS)"},
+    "result_artifact_id": {"attribute": "ExportArtifact.id",
+                           "note": "one provenance row per artifact body or package file, addressed by "
+                                   "(task_id, artifact_type, sha256); the JSON body itself is the "
+                                   "versioned checkpoint row its provenance row points at"},
     "actual_token_usage": {"attribute": "LlmCall.input_tokens", "phase": "Phase 3",
                            "note": "with LlmCall.output_tokens, one row per call. The per-task total "
                                    "needs ResearchTask.actual_input_tokens and llm_calls.task_instance_id "
@@ -1042,6 +1019,9 @@ def _compile_task(task: Task, base_steps: dict[str, Any], settings: Any) -> Comp
         payload={
             "manifest_task": True, "task_id": task.task_id, "task_type": task.task_type,
             "category": task.category, "objective": task.objective,
+            #: The role the document named, kept beside the agent it resolved to (``step.agent``). The
+            #: event stream records both: what ran is the fact, what was asked is the intent.
+            "agent_role": task.execution.agent_role,
             "worker_pool": task.execution.worker_pool,
             "max_parallel_instances": int(task.execution.max_parallel_instances),
             "idempotency_key_template": task.execution.idempotency_key,
@@ -1117,6 +1097,12 @@ def _graph_gates_and_states(manifest: Manifest, nodes: dict[str, CompiledTask]) 
             out.append({"kind": "event", "code": "event_not_declared", "task_id": "*",
                         "detail": f"state '{state}' would emit {', '.join(names)}, none of which the "
                                   "manifest declares"})
+    for name in sorted(declared_events - set(WRITTEN_EVENTS)):
+        out.append({"kind": "event", "code": "event_not_written", "task_id": "*",
+                    "detail": (f"'{name}' is in the platform's vocabulary but has no emission point: "
+                               f"{UNWRITTEN_REASON.get(name, 'nothing in this build writes it')}. The "
+                               "emitter refuses the name rather than recording a row for work that "
+                               "was not done")})
     if len(manifest.workflows) > 1:
         out.append({"kind": "workflow", "code": "single_workflow_compiled", "task_id": "*",
                     "detail": (f"the document declares {len(manifest.workflows)} workflows; the "

@@ -37,7 +37,7 @@ from legalresearch.domain.task_states import (
 )
 from legalresearch.domain.timeutils import utc_now
 from legalresearch.services import queue as queue_service
-from legalresearch.services import task_artifacts
+from legalresearch.services import task_artifacts, task_events
 from legalresearch.services.projects import audit, is_approved
 
 log = logging.getLogger(__name__)
@@ -188,7 +188,8 @@ def _path(source: str, target: str, *, human: bool = False) -> list[str]:
 
 
 def advance(session: Session, task: models.ResearchTask, target: str, *,
-            reason: str = "", actor: str = "system", human: bool = False) -> str:
+            reason: str = "", actor: str = "system", human: bool = False,
+            run_id: int = 0) -> str:
     """Move one task's manifest state along legal edges and return where it ended up.
 
     Written as a conditional ``UPDATE`` on the state it is leaving, not a blind assignment: two
@@ -198,6 +199,11 @@ def advance(session: Session, task: models.ResearchTask, target: str, *,
     ``human=True`` also walks the edges reserved for a person, such as ``failed -> ready``. A worker
     passing it is a bug, not a retry, so every caller that is not answering a human action leaves it
     false.
+
+    Each hop the row actually takes appends one event to ``run_events`` (``domain/task_events`` is the
+    vocabulary) beside the ``AuditLog`` row this writes. The event names the attempt it belongs to, so
+    a task with no queue row -- blocked before it was ever offered, then cancelled -- is recorded in
+    the access ledger alone rather than against a lease that never existed.
     """
     source = current_state(task)
     if source == target:
@@ -208,7 +214,7 @@ def advance(session: Session, task: models.ResearchTask, target: str, *,
               before={"manifest_state": source}, after={"requested": target},
               note=(f"{source} cannot reach {target} through the declared transitions"
                     + (f": {reason}" if reason else "")),
-              actor=actor, actor_kind="SYSTEM" if not human else "USER")
+              actor=actor, actor_kind=task_events.actor_kind(human=human))
         return source
     walked = source
     for hop in hops:
@@ -226,7 +232,9 @@ def advance(session: Session, task: models.ResearchTask, target: str, *,
         audit(session, task.project_id, f"task.state.{hop}", "research_tasks", task.id,
               before={"manifest_state": walked}, after={"manifest_state": hop},
               note=(reason or "")[:900], actor=actor,
-              actor_kind="SYSTEM" if not human else "USER")
+              actor_kind=task_events.actor_kind(human=human))
+        task_events.for_hop(session, task, hop, run_id=run_id, actor=actor, human=human,
+                            reason=reason)
         walked = hop
     session.expire(task, ["manifest_state"])
     return walked
@@ -488,8 +496,24 @@ def enqueue_task(session: Session, project_id: int, graph: Any, run_id: int, tas
         payload=payload, priority=_queue_priority(node.task.priority),
         flow_run_id=int(run_id), max_attempts=int(node.step.max_attempts),
         worker_pool=str(node.task.execution.worker_pool or ""))
+    # ``task.created`` names the moment the declared task became executable work, which is the queue
+    # row rather than the plan: a row the scheduler never offers has no attempt to report on, and the
+    # plan run already says so in the access ledger.
+    task_events.emit(session, event="task.created", project_id=project_id, queue_id=queue_id,
+                     task=_task_row(session, project_id, task_id), task_code=task_id, actor=actor,
+                     reason=f"queued on pool "
+                            f"{node.task.execution.worker_pool or 'unpooled'} for run {run_id}",
+                     detail={"state": "ready", "workflow": workflow_id(graph)})
     return {"task_id": task_id, "queue_id": queue_id, "worker_pool": payload["worker_pool"],
             "max_parallel_instances": int(node.task.execution.max_parallel_instances)}
+
+
+def _task_row(session: Session, project_id: int, code: str) -> models.ResearchTask | None:
+    return session.scalars(
+        select(models.ResearchTask).where(
+            models.ResearchTask.project_id == project_id,
+            models.ResearchTask.code == code)
+    ).first()
 
 
 def unlock_ready(session: Session, project_id: int, graph: Any, run_id: int, *,
@@ -523,7 +547,8 @@ def unlock_ready(session: Session, project_id: int, graph: Any, run_id: int, *,
         ready, blockers = dependency_ready(session, project_id, node)
         if not ready:
             if state != "blocked":
-                advance(session, task, "blocked", reason="; ".join(blockers)[:900], actor=actor)
+                advance(session, task, "blocked", reason="; ".join(blockers)[:900], actor=actor,
+                        run_id=run_id)
             continue
         queued = session.scalar(
             select(models.RunQueue.id).where(
@@ -542,7 +567,7 @@ def unlock_ready(session: Session, project_id: int, graph: Any, run_id: int, *,
             admission["enqueued"] = True
         if current_state(task) != "ready":
             advance(session, task, "ready",
-                    reason="every declared dependency is satisfied", actor=actor)
+                    reason="every declared dependency is satisfied", actor=actor, run_id=run_id)
         started.append(admission)
     session.flush()
     return started
@@ -598,15 +623,16 @@ def execute_step(session: Session, project_id: int, task_code: str, payload: dic
         if state in ("running", "validating"):
             state = advance(session, task, "retry_wait",
                             reason="the previous worker stopped before settling this task",
-                            actor=actor)
+                            actor=actor, run_id=int(run.id))
         if state in _STALE_AT_RECLAIM:
             state = advance(session, task, "ready",
                             reason="the queue re-offered this task for another attempt",
-                            actor=actor)
+                            actor=actor, run_id=int(run.id))
     elif state == "blocked":
         # ``dependency_ready`` above just proved the block is gone; only ``ready`` says so on the row.
         state = advance(session, task, "ready",
-                        reason="every declared dependency is satisfied", actor=actor)
+                        reason="every declared dependency is satisfied", actor=actor,
+                        run_id=int(run.id))
     if state not in ("pending", "ready", "claimed"):
         # ``failed`` and ``needs_human_review`` are here on purpose: the edge out of either one
         # belongs to a person, so a worker that found its row in one settles the queue row instead
@@ -622,9 +648,11 @@ def execute_step(session: Session, project_id: int, task_code: str, payload: dic
             return ACTION_PARK, OUTCOME_PARK
         return ACTION_DONE, f"not_run_{state}"[:32]
 
-    state = advance(session, task, "claimed", reason="a worker holds the lease", actor=actor)
+    state = advance(session, task, "claimed", reason="a worker holds the lease", actor=actor,
+                    run_id=int(run.id))
     if state == "claimed":
-        advance(session, task, "running", reason="the step handler started", actor=actor)
+        advance(session, task, "running", reason="the step handler started", actor=actor,
+                run_id=int(run.id))
     session.commit()
 
     engine = Orchestrator(session, project_id, graph.steps(), run_name=name, settings=settings,
@@ -755,7 +783,7 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
         reason = _record_output(session, project_id, node, task, settings=settings,
                                 run_id=int(run.id), reason=reason)
 
-    final = advance(session, task, target, reason=reason[:900], actor=actor)
+    final = advance(session, task, target, reason=reason[:900], actor=actor, run_id=int(run.id))
     unlock_ready(session, project_id, graph, int(run.id), actor=actor)
     if final in ("failed", "blocked", "cancelled", "skipped"):
         _block_dependents(session, project_id, graph, task_code, final, actor=actor)
@@ -800,12 +828,51 @@ def _record_output(session: Session, project_id: int, node: Any, task: models.Re
                                  f"{type(exc).__name__}: {str(exc)[:200]}"],
         }
         task.checkpoint = checkpoint
+        _record_events(session, project_id, task, checkpoint["contract"], (), run_id=run_id,
+                       recorded=False, error=f"{type(exc).__name__}")
         return f"{reason}; its artifact could not be recorded, so its dependents stay blocked"
+    _record_events(session, project_id, task, report, report.get("artifact_ids") or (),
+                   run_id=run_id, recorded=True)
     if report.get("pass_to_dependents") is not False:
         return reason
     why = "; ".join(str(r) for r in (report.get("blocking_reasons") or []))[:300]
     return (f"{reason}; its artifact failed the output contract ({why or 'no reason recorded'}), "
             f"so its dependents stay blocked")
+
+
+def _record_events(session: Session, project_id: int, task: models.ResearchTask, verdict: dict,
+                   artifact_ids: Any, *, run_id: int, recorded: bool,
+                   error: str = "") -> None:
+    """Say, on the event stream, what the finished step's artifact turned out to be.
+
+    Two rows rather than one: the artifact itself (what was stored, under which ids) and the contract's
+    verdict on it (whether that is what the document asked for). They separate because a body can be
+    recorded faithfully and still not satisfy its contract, and a reader has to be able to tell the
+    platform failed from the agent failed. The ids follow the act, not the task: the artifact a step
+    produced is an ``output_artifact_id`` on its creation event, and the same row is an
+    ``input_artifact_id`` on the event that checked it.
+    """
+    queue_id = task_events.queue_row_id(session, project_id, str(task.code or ""), run_id)
+    ids = [int(a) for a in (artifact_ids or [])]
+    name = str(verdict.get("artifact_type") or "artifact")
+    if recorded:
+        task_events.emit(session, event="task.artifact_created", project_id=project_id,
+                         queue_id=queue_id, task=task, decision="allowed",
+                         reason=f"{name} recorded with {len(ids)} provenance row(s)",
+                         output_artifact_ids=ids,
+                         detail={"reused": bool(verdict.get("artifact_reused"))})
+    passed = recorded and verdict.get("ok") is True
+    blockers = [str(r) for r in (verdict.get("blocking_reasons") or [])]
+    task_events.emit(
+        session, event="task.validation_passed" if passed else "task.validation_failed",
+        project_id=project_id, queue_id=queue_id, task=task,
+        decision="allowed" if passed else "refused",
+        reason=(error or ("contract satisfied" if passed else "; ".join(blockers)) or
+                "no reason recorded")[:600],
+        input_artifact_ids=ids,
+        detail={"missing_fields": list(verdict.get("missing_fields") or []),
+                "failed_checks": list(verdict.get("failed_checks") or []),
+                "pass_to_dependents": verdict.get("pass_to_dependents") is True})
 
 
 def _block_dependents(session: Session, project_id: int, graph: Any, task_code: str,
@@ -962,7 +1029,15 @@ def resume_after_decision(session: Session, project_id: int,
             continue
         if is_approved(session, project_id, gate, "task", code):
             advance(session, task, "ready",
-                    reason=f"{gate.value} approved by a named human", actor="system", human=True)
+                    reason=f"{gate.value} approved by a named human", actor="system", human=True,
+                    run_id=int(run.id))
+            # The gate's own answer is an event in its own right, beside the ``task.ready`` hop above:
+            # the hop says where the row moved, this says a person settled ``gate`` to get it there.
+            task_events.emit(session, event="task.human_approved", project_id=project_id,
+                             queue_id=int(row.id) if row is not None else 0, task=task,
+                             actor="system", human=True, decision="allowed",
+                             reason=f"{gate.value} approved by a named human",
+                             detail={"gate": gate.value})
             released.append(code)
             if row is None:
                 continue
@@ -977,7 +1052,14 @@ def resume_after_decision(session: Session, project_id: int,
         elif _rejected(session, project_id, gate, code):
             advance(session, task, "blocked",
                     reason=f"{gate.value} was refused by a named human", actor="system",
-                    human=True)
+                    human=True, run_id=int(run.id))
+            # ``blocked`` has no event of its own in the declared list, so the refusal is the record
+            # that a person said no -- the state it produced is reported through this row's verdict.
+            task_events.emit(session, event="task.human_rejected", project_id=project_id,
+                             queue_id=int(row.id) if row is not None else 0, task=task,
+                             actor="system", human=True, decision="refused",
+                             reason=f"{gate.value} was refused by a named human",
+                             detail={"gate": gate.value})
             refused.append(int(row.id))
     if released:
         # The manifest row says "ready"; the engine's row is what a worker actually runs, and it is
@@ -1043,7 +1125,7 @@ def cancel_run(session: Session, project: models.ResearchProject, run: models.Fl
         ).first()
         if task is not None and current_state(task) not in ("completed", "failed", "skipped"):
             advance(session, task, "cancelled", reason="the run was cancelled", actor=actor,
-                    human=True)
+                    human=True, run_id=int(run.id))
     audit(session, project.id, "task.run.cancel_requested", "flow_runs", run.id,
           after={"code": run.code, "note": note[:400], "queued_rows": cancelled},
           actor=actor, actor_kind="USER")
@@ -1085,7 +1167,7 @@ def abandon_attempt(session: Session, task: models.ResearchTask, *, run_id: int)
     task.last_error = note[:2000]
     moved = advance(session, task, "retry_wait",
                     reason="the worker holding this attempt disappeared; the queue re-delivers it",
-                    actor="system")
+                    actor="system", run_id=int(run_id or 0))
     log.info("manifest recovery: interrupted attempt on task %s (run %s)", task.code, run_id)
     return moved
 

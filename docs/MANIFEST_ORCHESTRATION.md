@@ -133,6 +133,8 @@ the rows whose verdict has changed, with the code that changed it.
 
 ## F. Human gates
 
+*(Phase-0 baseline; §H2 records the rows Phase 3 moved.)*
+
 | Requirement | Verdict | Evidence |
 | --- | --- | --- |
 | Approval records as durable rows | `implemented` | `ApprovalRecord` (`models_core.py:249-283`) with `scope_json` (`:276`) and `consumed_at` (`:277`) — the scope column is exactly the "approval covers this run/step" field the manifest needs. |
@@ -143,21 +145,28 @@ the rows whose verdict has changed, with the code that changed it.
 
 ## G. Declared versus enforced gates
 
-`ApprovalGate` declares 14 members (`domain/enums.py:311-327`). The workflow declares gates on 7 of
-47 steps, and only some members have a check that actually stops execution. Quoting one number for
-"how many gates are enforced" has been wrong before, so this document separates the three sets:
+`ApprovalGate` declares 16 members (`domain/enums.py:311 ApprovalGate`); the last two came with this work
+and are listed below. The workflow declares gates on 7 of 47 steps, the manifest declares them on 5 of its
+8 tasks, and only some members have a check that actually stops execution. Quoting one number for
+"how many gates are enforced" has been wrong before, so this document separates the sets:
 
 | Set | Count | Source of truth |
 | --- | --- | --- |
-| Declared | 14 | `ApprovalGate` members |
+| Declared | 16 | `ApprovalGate` members; pinned at runtime by `services/evaluation.py:364 _task_gate_vocabulary_frozen` |
 | Declared on a workflow step | 7 | `build_workflow` + `gates_in_workflow()` (`workflow.py:343`) |
+| Declared on a manifest task | 5 | `orchestration/manifest.py:124 APPROVAL_TYPES` (TASK-003/005/006/007/008) |
 | Enforced at execution | 4 mechanisms | `engine.py:484-505` (`is_approved` / `request_approval`), `engine.py:613-620`; `handlers.py:844/:1115/:1388/:1405`; `journals/publication.py:43/:211/:453`; `services/readiness.py:252/:334/:518`; `api/deps.py:389 human_signature()` via route guards |
-| Declared, not enforced | 1 today | `SHARE_CONFIDENTIAL` has no runtime check |
+| Enforced for a manifest task | 2 sites, one gate read | `services/tasks.py:299` (a `human_approved` dependency stays blocked) and `:1028` (the release path), both through `services/projects.py:569 is_approved` — the same function the pipeline uses, so a manifest cannot define a looser meaning of "approved" |
+| Declared, not enforced | 1 | `SHARE_CONFIDENTIAL` has no runtime check |
 
-Phase 3 adds 2 declared members and must add their enforcement sites in the same change, with
-blocking and adversarial tests, so the "not enforced" count does not grow.
+Phase 3 added `PRIMARY_AUTHORITY_REVIEW` and `RESEARCH_GAP_AND_CONTRIBUTION` (`enums.py:324-325`) with
+`GATE_EFFECTS` rows (`domain/gates.py:45-54`) and the two enforcement sites above, so the "not enforced"
+count did not grow when the declared count did: a member with no check is how a review step becomes
+decorative, which is the failure `tests/test_task_gates.py` and `tests/test_gate_adversarial.py` refuse.
 
 ## H. Artifacts, provenance and audit
+
+*(Phase-0 baseline; §H2 records the rows Phase 3 moved.)*
 
 | Requirement | Verdict | Evidence |
 | --- | --- | --- |
@@ -169,6 +178,22 @@ blocking and adversarial tests, so the "not enforced" count does not grow.
 | 16 event names | `missing` | Queue event kinds exist (`CLAIMED`, `RECLAIMED`, …) but not the `task.*` vocabulary; `run_events.kind` is `String(48)` so the names fit without a schema change. |
 | 11 audit fields as fields | `partial` | `AuditLog` (`models_core.py:329-349`) has actor/actor_kind/action/entity/before/after/note/request_id, written by `services/projects.py:163 audit()`; `CostController.audit` (`cost/ledger.py:605`). Missing: `task_instance_id`, `agent_role`, `agent_version`, `input/output_artifact_ids`, `policy_decision` as columns. |
 | Provenance: model output vs code output | `implemented` | Every agent run carries `origin: AI_INFERENCE` into roster, model log and audit (`tests/test_local_ai.py` proves the path; `record_llm` at `engine.py:169`). |
+
+## H2. What Phase 3 moved in sections C, F, G and H
+
+Like §D2, this table leaves the Phase-0 baseline above standing so the delta stays measurable. Each row
+is a verdict that changed, with the code that changed it.
+
+| Requirement | Now | Proof |
+| --- | --- | --- |
+| Two new gates (§F) | `implemented`, with enforcement | `enums.py:324-325` + `domain/gates.py:45-53` effect rows + the gate read at `services/tasks.py:299/:1028`; refused for a machine signer in `tests/test_gate_adversarial.py` and parked/resumed in `tests/test_task_gates.py` |
+| Continue-with-flags (§F) | `implemented` | `contract.py:232-239` is the one place the flag behaviour is honoured: a `continue_with_flags` task (TASK-004 only) may finish with its shortfall recorded on the contract report instead of being failed or silently passed |
+| Dependency-aware selection (§C) | `implemented` | `dependency_ready()` (`tasks.py:246`) now consults the *persisted* verdict (`task.checkpoint["contract"]`) and blocks on `pass_to_dependents: false` (`tasks.py:287-292`), so an output that exists but does not hold what its contract named cannot propagate — and a dependent planned in a later process sees the same answer |
+| Output contract validation (§H) | `implemented` | `orchestration/contract.py` `validate_contract()` answers two separate questions (`:157`): did the artifact hold what the document lists (`ok`, `:244`) and may dependents start (`pass_to_dependents`, `:245`), with the reasons that decided it (`blocking_reasons`, `:254`) |
+| Content-addressed artifact row (§H) | `implemented`, and now written | `services/task_artifacts.py:822` is the first application construction of an `ExportArtifact` in the tree; `services/readiness.py:321-331` counts only file-backed rows, so an internal JSON body can no longer certify a delivered export |
+| 16 event names (§H) | `implemented` for the 14 this build can earn | `domain/task_events.py:28 TASK_EVENTS` is the document's list verbatim; `WRITTEN_EVENTS` is what has a writer, and the two tool events stay unwritten with the reason attached — `manifest.py:1100-1105` publishes `event_not_written` rather than letting an unimplemented name read as covered, and `services/task_events.py:97` refuses to fabricate one |
+| 11 audit fields as fields (§H) | `implemented` | eight additive `run_events` columns (`models_queue.py:114-134`) plus the existing `id`/`project_id`/`kind`/`created_at`; `domain/task_events.py:46 AUDIT_FIELD_COLUMNS` maps every manifest name onto its column, and `tests/test_task_events.py` resolves each one through `PRAGMA table_info(run_events)` rather than trusting the mapping |
+| Append-only event stream (§H) | `implemented`, two writers, one meaning | the queue's own lease log and the manifest's event stream share `run_events`; every manifest row hangs on a real `run_queue_id` (`services/task_events.py:48 queue_row_id`), so `PRAGMA foreign_keys=ON` makes an orphan event impossible, and an event with no attempt is recorded in the access ledger alone |
 
 ## I. Budgets and external actions
 
@@ -554,7 +579,62 @@ all rows, so a run where one branch failed and another completed reports `FAILED
 
 ### Phase 3 — governance, artifact contracts, provenance
 
-*(appended when landed)*
+**Partly landed.** Gates, output contracts, artifact provenance and the event stream are in. Per-task
+budget counters, the four budget columns and the invariant modules (`test_task_budgets.py`,
+`test_task_authority.py`) are still open in this phase, so this is a partial report and §H2 and §I say
+which rows each part makes true.
+
+| File | State | Holds |
+| --- | --- | --- |
+| `src/legalresearch/domain/enums.py` | +2 members | `ApprovalGate.PRIMARY_AUTHORITY_REVIEW`, `RESEARCH_GAP_AND_CONTRIBUTION` — the two gates the shipped manifest parks on that did not exist |
+| `src/legalresearch/domain/gates.py` | +2 effect rows | what each new gate unlocks and, in the same sentence, what it does **not** do (it confirms no statute; it does not close a register gap) |
+| `src/legalresearch/orchestration/contract.py` | new | `validate_contract()` and the two-level verdict: `ok` answers "did this hold what the document lists", `pass_to_dependents` answers "may the next task start", and `blocking_reasons` says why in both cases |
+| `src/legalresearch/services/task_artifacts.py` | new | reads the rows a finished step actually wrote, names where each declared field was found, stores the JSON body as a versioned `CheckpointRecord` under scope `task:<CODE>` and the provenance as an `ExportArtifact` row |
+| `src/legalresearch/db/models_output.py` | +4 columns, +1 index | `task_id`, `artifact_type(String(48))`, `storage`, `ref` and `uq_export_artifact_task (task_id, artifact_type, sha256)` — content-addressed per task without a new table |
+| `src/legalresearch/domain/task_events.py` | new | the manifest's 16 event names and 11 audit fields verbatim, the field → column map, which state writes which event, and the five policy verdicts. Pure domain: it imports `domain.identity` and nothing else |
+| `src/legalresearch/services/task_events.py` | new | the only writer of manifest events: `emit`, `for_hop`, `queue_row_id`, `replay`, `event_view`, `actor_kind` |
+| `src/legalresearch/db/models_queue.py` | +8 columns, +1 index | `event_id`, `task_id`, `agent_role`, `agent_version`, `actor_type`, `policy_decision`, `input_artifact_ids`, `output_artifact_ids` on `run_events`, plus `ix_run_events_task`; `head_version` stays 16 |
+| `src/legalresearch/services/tasks.py` | extended | `advance()` appends one event beside each `AuditLog` row from the same `actor_kind(human=…)`; `enqueue_task` writes `task.created`; `_record_events` writes the artifact row and its verdict; the release and refusal paths write the two human events |
+| `src/legalresearch/orchestration/manifest.py` | extended | the vocabulary is imported from `domain`, not restated; the compiled `Step.payload` carries the declared `agent_role` beside the resolved `step.agent`; the gap list publishes `event_not_written` and `state_without_event` |
+| `src/legalresearch/services/readiness.py` | corrected | counts only file-backed artifact rows, so an internal JSON body cannot certify a delivered export |
+| `src/legalresearch/services/evaluation.py` | extended | freezes the gate vocabulary at 16 members as a runtime check |
+
+**Tests executed.** `tests/test_task_gates.py` (7), `tests/test_task_artifacts.py` (13),
+`tests/test_task_events.py` (18) — 38 new cases, all against a temporary SQLite file with stub handlers,
+no network and no provider call. Re-measured run-sets after them: smoke 216 passed / 23s, critical 983
+passed / 254s, full 1,763 collected (1,761 passed + 1 skipped + 1 xfailed) / 443s, 66 modules, each tier
+exit 0. `ruff check src tests scripts` clean; `scripts/check_architecture.py` reports 250 modules, no
+violations.
+
+**Known limits, stated rather than smoothed over.**
+
+- *Fourteen of the sixteen events have an emission point.* `task.tool_requested` and
+  `task.tool_completed` do not, because no manifest handler in this build invokes an external tool
+  (`domain/task_events.UNWRITTEN_REASON`). `emit()` raises on those names and the compiler reports
+  `event_not_written`, so the vocabulary stays complete without the stream claiming work nothing did.
+- *Eleven fields present is not eleven fields full.* Every event carries all eleven, and four are
+  conditionally empty by construction: `agent_role`/`agent_version` are blank on a step whose compiled
+  handler names no agent — TASK-001, TASK-002 and TASK-008, the three `handler_runs_no_agent` gaps the
+  plan reports — and the artifact
+  id lists are blank on an event about a hop rather than about an artifact. Blank is the truthful value;
+  a synthesised one would be the fabrication the phase exists to avoid.
+- *`event_id` identifies a row, not an action.* It is a uuid4 minted at write time, so a re-executed
+  attempt gets a new one. The replay cursor is `run_events.id` regardless, and the pair that makes a row
+  meaningful is `(run_queue_id, kind, created_at)`.
+- *The contract checks declared fields, not scholarly quality.* `validate_contract()` answers whether the
+  stored body holds the names the document listed and whether they are empty; a field that is present and
+  wrong is a review problem, which is what the gates and `services/originality.py` are for. The five
+  fields `PARTIAL_COVERAGE` already publishes as unemitted stay a reported shortfall rather than becoming
+  a new failure.
+- *Events are hung on attempts, not on ideas.* `run_events.run_queue_id` is a NOT NULL foreign key and
+  `PRAGMA foreign_keys=ON`, so a task that never reached the queue — blocked before it was offered, then
+  cancelled — is recorded in the access ledger alone. `emit()` returns `None` there instead of inventing a
+  parent row.
+- *Per-task budgets are still the engine's, not the task's.* `research_tasks.actual_model_calls`,
+  `actual_input_tokens`, `actual_output_tokens`, `actual_external_requests` and
+  `llm_calls.task_instance_id` are the next change in this phase; until then the §I rows
+  "Per-task budget counters" and "Per-call cost attribution to a task" stay `missing`, and
+  `RUNTIME_FIELD_DESTINATIONS["actual_token_usage"]` keeps its `phase: "Phase 3"` marker.
 
 ### Phase 4 — API and workbench
 

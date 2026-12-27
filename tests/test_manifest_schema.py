@@ -442,10 +442,11 @@ def test_the_runtime_fields_the_document_forbids_editing_have_real_homes():
     """``storage: database`` is a claim. Every destination named must be a column that exists now."""
     from legalresearch.db.models_core import ResearchTask
     from legalresearch.db.models_cost import LlmCall
+    from legalresearch.db.models_output import ExportArtifact
     from legalresearch.db.models_queue import RunEvent, RunQueue
 
     models = {"ResearchTask": ResearchTask, "RunQueue": RunQueue, "RunEvent": RunEvent,
-              "LlmCall": LlmCall}
+              "LlmCall": LlmCall, "ExportArtifact": ExportArtifact}
     assert set(mf.RUNTIME_FIELD_DESTINATIONS) == {
         "current_status", "attempt_count", "worker_id", "lease_expires_at", "started_at",
         "completed_at", "error_details", "execution_events", "result_artifact_id",
@@ -465,8 +466,9 @@ def test_the_runtime_fields_the_document_forbids_editing_have_real_homes():
             assert "until" in dest["note"].lower() or "arrives" in dest["note"].lower() \
                 or "needs" in dest["note"].lower(), field
             deferred.append(field)
-    assert sorted(deferred) == ["actual_token_usage", "result_artifact_id"], (
-        "two runtime fields still need their Phase-3 columns; a third means the table drifted")
+    assert sorted(deferred) == ["actual_token_usage"], (
+        "one runtime field still needs its Phase-3 columns; a second means the table drifted, and "
+        "keeping a field deferred after its column landed would claim less than the schema does")
 
 
 def test_the_platform_state_vocabulary_was_not_grown_for_the_manifest():

@@ -81,7 +81,24 @@ class RunQueue(Base, TimestampMixin):
 
 
 class RunEvent(Base, TimestampMixin):
-    """Append-only. Application code inserts; nothing updates or deletes these rows."""
+    """Append-only. Application code inserts; nothing updates or deletes these rows.
+
+    The eight manifest columns below are the eleven audit fields ``observability`` asks for: three of
+    the fields are rows this table already wrote (``kind`` is the action, ``project_id`` the scope,
+    ``created_at`` the timestamp) and eight were added so none of them has to be dug out of
+    ``detail_json``. ``domain/task_events.AUDIT_FIELD_COLUMNS`` is the mapping, and it is asserted
+    against these columns by ``tests/test_task_events.py``.
+
+    The strings default to empty rather than to a marker because a queue event that predates the
+    manifest (``QUEUED``, ``CLAIMED``, ``RECLAIMED``, …) genuinely has no task code, no role and no
+    policy verdict: an empty field says so, and ``tests/test_task_events.py`` reads a *manifest* event
+    as incomplete when one of them is missing. Each string also carries a ``server_default`` beside the
+    Python default, because ``services/queue.py`` appends lease events with a raw ``INSERT`` naming only
+    its own columns, and a default the ORM applies would not reach that statement. The two artifact-id
+    lists are nullable instead of ``NOT NULL`` for one reason: a callable default is not a DDL literal,
+    so only a nullable column can be added to a table that already has rows
+    (``db/migrations.py:_add_column_ddl``), and this schema never rebuilds a table to add a field.
+    """
 
     __tablename__ = "run_events"
 
@@ -94,10 +111,34 @@ class RunEvent(Base, TimestampMixin):
     )
     kind: Mapped[str] = mapped_column(String(48), nullable=False)
     detail_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    #: ``event_id``: a stable id for this record, so a reader can name an event without knowing the
+    #: table's row number and a replay can spot the row it already saw by content as well as by cursor.
+    event_id: Mapped[str] = mapped_column(String(36), default="", server_default="", nullable=False)
+    #: ``task_instance_id``: the manifest task code (``TASK-004``). Not a foreign key, for the reason in
+    #: the class docstring; the numeric row id travels in ``detail_json["task_row_id"]``.
+    task_id: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)
+    #: ``agent_role``: the registered agent the task resolved to, not the role name the document used.
+    #: The declared role travels in ``detail_json["manifest_role"]``, because what ran is the fact.
+    agent_role: Mapped[str] = mapped_column(String(64), default="", server_default="", nullable=False)
+    #: ``agent_version``: the content digest of that agent (``orchestration/manifest_authority``),
+    #: labelled as one because no semantic version exists for a role.
+    agent_version: Mapped[str] = mapped_column(String(32), default="", server_default="", nullable=False)
+    #: ``actor_type``: who acted, from ``domain/task_events.ACTOR_TYPES``.
+    actor_type: Mapped[str] = mapped_column(String(16), default="", server_default="", nullable=False)
+    #: ``policy_decision``: the verdict and its reason, e.g. ``allowed: every declared dependency is
+    #: satisfied``. Non-empty for every manifest event; see ``domain/task_events.POLICY_VERDICTS``.
+    policy_decision: Mapped[str] = mapped_column(String(300), default="", server_default="", nullable=False)
+    #: ``input_artifact_ids`` / ``output_artifact_ids``: the ``export_artifacts`` rows this event read
+    #: or wrote. Ids, not contents -- the body is in ``checkpoints`` and its digest is on the row.
+    input_artifact_ids: Mapped[list | None] = mapped_column(JSON, default=list)
+    output_artifact_ids: Mapped[list | None] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
     __table_args__ = (
         Index("ix_run_events_run", "run_queue_id", "id"),
+        # The replay cursor is ``id``, so a reader asking for one task's stream after a given id wants
+        # (project, task, id) in that order rather than a scan of the whole log.
+        Index("ix_run_events_task", "project_id", "task_id", "id"),
     )
 
 

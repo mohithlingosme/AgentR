@@ -1,8 +1,8 @@
 """The CI suite contract, checked in the repository itself rather than only in a pipeline.
 
-`config/ci_suites.yaml` splits the backend tests into a latency contract (13s for the repository's
-own consistency, 121s for the release-blocking rules, 271s for everything, each measured on the
-development workstation on 2026-12-19), and `config/ci_regressions.yaml` pairs each critical/high
+`config/ci_suites.yaml` splits the backend tests into a latency contract (23s for the repository's
+own consistency, 254s for the release-blocking rules, 443s for everything, each measured on the
+development workstation on 2026-12-27), and `config/ci_regressions.yaml` pairs each critical/high
 defect with the test that keeps it fixed. `scripts/check_ci_suites.py` is what keeps both honest.
 Both files belong to the `smoke` suite: the failure mode here is "a rule stopped being covered
 quietly", which is exactly what a large diff produces, and none of these tests need a database, a
@@ -114,19 +114,30 @@ def test_the_fast_suites_stay_fast(suites):
     authority reading and a contribution claim. 7 tests, 5.5s, temporary SQLite, stub handlers. Nothing
     was moved out to make room.
 
-    Re-measured on 2026-12-27 after that module landed, one run-set per sequential `pytest` invocation
-    on the development workstation: smoke 20s (216 passed), critical 234s (927 passed), full 406s
-    (1694 collected = 1692 passed + 1 skipped + 1 xfailed), all exit 0. The contract that matters — the
-    critical rules report in roughly half the time the whole suite takes, with nothing skipped to get
-    there — measures 58%, back from the 59% recorded on 2026-12-27 after Phase 1 and still short of the
-    46% of 2026-12-22 because `critical` keeps absorbing manifest rules while `full` measures faster than
-    the 481s recorded on 2026-12-22. The margin a reviewer actually feels is the absolute one, 3m54s
-    against 6m46s, so the split still earns its keep; if the ratio reaches parity the honest response is
-    to move a module down, not to describe the split as a latency contract in one breath and run
-    everything in the next.
+    The reason recorded on 2026-12-27 for 36 -> 37: `tests/test_task_events.py` is the tier's rule about
+    *whose record you may read*. The manifest's event stream is the audit trail a reviewer and, later, a
+    court would rely on, so the module pins that the 16 declared names are the document's list verbatim,
+    that each of the 11 required audit fields resolves to a real `run_events` column through
+    `PRAGMA table_info` rather than to a key buried in JSON, that replay resumes from a cursor instead of
+    rescanning, and that a project's address cannot read another project's events. It also pins the honest
+    half: two of the 16 names have no emission point in this build, so the emitter refuses them and the
+    compiler publishes `event_not_written` — a name nobody writes must not quietly read as coverage. The
+    tier already carries project scoping for rows and for the ledger; the event stream is the same rule
+    over a different table. 18 tests, under 10s, temporary SQLite, stub handlers, no network. Nothing was
+    moved out to make room.
+
+    Re-measured on 2026-12-27 after the event-stream module landed, one run-set per sequential
+    `pytest` invocation on the development workstation: smoke 23s (216 passed), critical 254s
+    (983 passed), full 443s (1763 collected = 1761 passed + 1 skipped + 1 xfailed), all exit 0. The
+    contract that matters — the critical rules report in roughly half the time the whole suite takes,
+    with nothing skipped to get there — measures 57%, against the 58% recorded after the Phase 3 gate
+    module, the 59% after Phase 1 and the 46% of 2026-12-22. The margin a reviewer actually feels is
+    the absolute one, 4m14s against 7m23s, so the split still earns its keep; if the ratio reaches
+    parity the honest response is to move a module down, not to describe the split as a latency
+    contract in one breath and run everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 36
+    assert len(ci.run_set(suites, "critical")) <= 37
 
 
 # ============================================================ the run-set, as CI reads it
