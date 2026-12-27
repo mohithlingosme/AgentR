@@ -8,30 +8,20 @@ a paper, pay a fee, verify a fact as a machine, or issue an originality certific
 
 Version 1.3.0. Python 3.11 on Windows 11. SQLite, no external services required.
 
-Deployment and operations: [WINDOWS_INSTALLATION_GUIDE.md](WINDOWS_INSTALLATION_GUIDE.md) ·
-[PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md) ·
-[BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md) ·
-[DISASTER_RECOVERY_GUIDE.md](DISASTER_RECOVERY_GUIDE.md) ·
-[MAINTENANCE_GUIDE.md](MAINTENANCE_GUIDE.md) ·
-[SECURITY_HARDENING_REPORT.md](SECURITY_HARDENING_REPORT.md) ·
-[PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) · [RELEASE_NOTES.md](RELEASE_NOTES.md).
-
-Final handover: [FINAL_PRODUCT_REPORT.md](FINAL_PRODUCT_REPORT.md) ·
-[FEATURE_COMPLETION_MATRIX.md](FEATURE_COMPLETION_MATRIX.md) ·
-[FINAL_TEST_REPORT.md](FINAL_TEST_REPORT.md) ·
-[FINAL_SECURITY_REPORT.md](FINAL_SECURITY_REPORT.md) ·
-[WINDOWS_QUICK_START.md](WINDOWS_QUICK_START.md) · [USER_GUIDE.md](USER_GUIDE.md) ·
-[RESEARCH_OPERATING_PROCEDURE.md](RESEARCH_OPERATING_PROCEDURE.md) ·
-[BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) ·
-[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+Operations and usage: [docs/USER_GUIDE.md](docs/USER_GUIDE.md) ·
+[docs/PROVIDER_CONFIGURATION.md](docs/PROVIDER_CONFIGURATION.md) ·
+[docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md](docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md) ·
+[docs/FULL_STACK_GAP_ANALYSIS_AND_PLAN.md](docs/FULL_STACK_GAP_ANALYSIS_AND_PLAN.md).
 
 Automation and performance: [docs/AUTOMATION_AUDIT.md](docs/AUTOMATION_AUDIT.md) ·
 [docs/AUTOMATION_ARCHITECTURE.md](docs/AUTOMATION_ARCHITECTURE.md) ·
 [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md) ·
 [docs/PERFORMANCE_RESULTS.md](docs/PERFORMANCE_RESULTS.md) ·
-[docs/END_TO_END_TEST_REPORT.md](docs/END_TO_END_TEST_REPORT.md) ·
-[docs/PROVIDER_CONFIGURATION.md](docs/PROVIDER_CONFIGURATION.md) ·
-[docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+[docs/END_TO_END_TEST_REPORT.md](docs/END_TO_END_TEST_REPORT.md).
+
+Release evidence (2026-12-17, verdict `READY_WITH_DOCUMENTED_EXTERNAL_LIMITATIONS`):
+[docs/release/README.md](docs/release/README.md) — 18 deliverables, screenshots, test report,
+security model, known limitations and Windows upgrade notes.
 
 ---
 
@@ -43,7 +33,8 @@ powershell -ExecutionPolicy Bypass -File .\install_and_launch.ps1
 
 That single command creates `.venv`, installs the dependencies, copies `.env.example` to
 `.env`, builds the schema, seeds nothing, and builds the React workbench, and opens
-`http://127.0.0.1:8030` — one origin also serves `/api/v1` and `/api/v1/docs`. Details, options and troubleshooting: [WINDOWS_SETUP.md](WINDOWS_SETUP.md).
+`http://127.0.0.1:8030` — one origin also serves `/api/v1` and `/api/v1/docs`. Options and
+troubleshooting: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
 ### Desktop app (Windows)
 
@@ -96,14 +87,14 @@ python -m legalresearch.cli init            # directories, tables, full-text ind
 python -m legalresearch.cli seed            # the labelled sample project (see below)
 python -m legalresearch.cli status PRJ-SAMPLE-AGAI-DL
 python -m legalresearch.cli run   PRJ-SAMPLE-AGAI-DL --yes --max-steps 12 --actor "your name"
-python -m legalresearch.cli serve web       # the workbench; also: serve api, serve ui
+python -m legalresearch.cli serve web       # the workbench; also: serve api (serve ui is deprecated)
 ```
 
 ## What is in it
 
 | Layer | Where | What it does |
 |---|---|---|
-| Schema | `src/legalresearch/db/` | 53 tables (38 declared + FTS5 mirrors and shadow tables), SQLite in WAL mode, foreign keys on, FTS5 mirrors with LIKE fallback |
+| Schema | `src/legalresearch/db/` | 87 declared tables plus FTS5 mirrors and shadow tables when available, SQLite in WAL mode, foreign keys on, FTS5 mirrors with LIKE fallback |
 | Providers | `src/legalresearch/providers/` | 21 adapters (8 scholarly, 13 Indian/EU/Singapore legal), one HTTP gateway with cache, rate pacing, robots.txt, per-call audit |
 | Research engine | `src/legalresearch/services/`, `dedup/`, `extraction/`, `citation/` | ingest, dedupe, metadata normalisation, PDF/DOCX/RIS/BibTeX intake, citation integrity |
 | Legal model | `src/legalresearch/legal/` | statutes, provisions, in-force state, case analysis, comparative depth |
@@ -113,14 +104,13 @@ python -m legalresearch.cli serve web       # the workbench; also: serve api, se
 | Money | `src/legalresearch/cost/` | INR budget controller: estimate → commit → spend, paid APIs off by default |
 | Manuscript | `src/legalresearch/manuscript/` | assembly, formatting, exports, originality assessment, posture reporting |
 | Journals | `src/legalresearch/journals/` | venue records, legitimacy checks, shortlist, submission package — no submission |
-| Interfaces | `frontend/`, `api/`, `cli.py`, `ui/` | React workbench (17 project tabs, served on 8030), FastAPI (`/api/v1`, 147 operations over 135 paths, including the one-button guided flow), `legalresearch` CLI, legacy Streamlit dashboard (13 tabs) |
+| Interfaces | `frontend/`, `api/`, `cli.py`, `ui/` | React workbench (18 project tabs, served on 8030), FastAPI (`/api/v1`, 308 operations over 272 paths, including the one-button guided flow), `legalresearch` CLI, deprecated legacy Streamlit dashboard (13 tabs, optional `legacy-ui` extra) |
 | Samples | `src/legalresearch/samples/` | the brief's §11 project, every row labelled as sample data |
 
-Design and reasoning: [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md).
-The 47 steps in order: [RESEARCH_WORKFLOW.md](RESEARCH_WORKFLOW.md).
-Endpoints and payloads: [API_INTEGRATION.md](API_INTEGRATION.md).
-Threat model and guards: [SECURITY.md](SECURITY.md).
-Step-by-step usage: [USER_MANUAL.md](USER_MANUAL.md).
+Architecture, workflow and usage: [docs/AUTOMATION_ARCHITECTURE.md](docs/AUTOMATION_ARCHITECTURE.md) ·
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md) ·
+[docs/AUTOMATION_AUDIT.md](docs/AUTOMATION_AUDIT.md) ·
+[docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md](docs/MASTER_SPEC_IMPLEMENTATION_PLAN.md).
 
 ## The workbench
 
@@ -135,9 +125,15 @@ independently, so a machine with no Ollama running still shows its projects. The
 signs human-only decisions is set there and kept in `localStorage`; an API key, when one is needed, is
 held in memory for the tab and never written to disk.
 
-Pages: dashboard `/` · projects `/projects` · five-step creation wizard `/projects/new` · unified
-approval centre `/approvals` · platform settings `/platform` (read-only by design) ·
-project workspace `/projects/{code}/{tab}`.
+The sidebar is organised into eight groups and sixteen primary destinations: Dashboard/Command
+centre `/`; Opportunity centre `/opportunities`, Qualification centre `/qualification` and
+Portfolio & opportunity tracking `/portfolio`; Projects `/projects`, New research intake
+`/projects/new` and Project research workspace `/workspace`; Literature library `/library`, Source
+access centre `/source-access`, Legal authority explorer `/legal` and Research cycle console
+`/research-cycles`; Manuscript studio `/manuscript` and Publication/CFP centre `/publication`;
+Approval centre `/approvals`; Operations centre `/operations`; and Settings `/platform` with
+Environment configuration `/platform/environment` as its sub-page. The project workspace itself
+lives at `/projects/{code}/{tab}`.
 
 The Overview tab opens with the **guided research flow**: one start button over the existing
 47 steps, through seven phases — topic → protocol → publication target → research → evidence
@@ -159,19 +155,55 @@ level (BLOCKING/WARNING/INFORMATION/CLEAR) that never pretends to be a human ver
 Workspace tabs, in this order: Overview · Topic discovery · Research protocol · Research questions ·
 Literature · Legal authorities · Case law · Comparative research · Research gaps · Evidence ledger ·
 Research synthesis · AI agent monitor · Manuscript · Peer review · Journal discovery · Publication ·
-Project settings. The stage track on the workspace header uses the sixteen `StageId` values the
+Readiness & gates · Project settings. The stage track on the workspace header uses the sixteen `StageId` values the
 backend actually stores; the twelve sections in the sidebar are those stages grouped, with two
 views (evidence assessment, critical review) derived from ledger state rather than from a stage.
 
-`ui/` remains the legacy Streamlit dashboard. It reads the same services and the same database, and
-is kept for CLI-adjacent inspection; it is not where new work goes.
+`ui/` is the deprecated legacy Streamlit dashboard. Streamlit is no longer a default dependency;
+it is kept only behind the optional `legacy-ui` extra (`pip install .[legacy-ui]`) and
+`legalresearch serve ui` explains that when the extra is absent. The React workbench is the only
+interface under parity on the sixteen destinations above, and the legacy dashboard is removed once
+the extra is dropped. PyMuPDF is AGPL-licensed and is likewise not a default dependency: PDF export
+is refused unless an operator installs the optional `agpl-pdf` extra after accepting the licence;
+DOCX and Markdown export work without it.
+
+## Environment configuration
+
+**Settings → Environment configuration** (`/platform/environment`) is a typed form over the
+backend's central schema of 93 supported `LRP_*` settings in eight groups: general application
+settings, local LLM, AI provider credentials, academic research providers, legal research
+providers, storage and directories, network and security, and budget and spending controls. It is
+not a raw `.env` editor: there is no file upload, download or arbitrary path input, and unknown
+or syntactically valid but unsupported variables are refused. Every setting shows its display
+name, environment variable, description, input type, required/optional state, compiled default,
+validation rules, restart-required flag, active source and current status (`Applied`,
+`Saved — restart required`, `Validation failed`, `Not configured`).
+
+The eight credential settings (OpenAlex, DOAJ, Semantic Scholar, CourtListener, Consensus, Zotero
+and OpenAI-compatible API keys/tokens plus the API access key) are write-only. The API returns
+configured/missing status and source only, never the value; inputs stay empty with no reveal
+control; secrets are kept out of browser storage, URLs, logs, audit rows and errors. Saving a new
+value replaces the existing one; clearing a saved `.env` entry requires explicit confirmation
+with the variable name. A value supplied by the process environment takes precedence over `.env`
+and is reported as pending until that variable is removed and the application restarted.
+
+Writes validate before touching disk, reject traversal and symlink/reparse-point redirection,
+preserve comments and unrelated lines, collapse duplicate keys deterministically, quote safely,
+serialise concurrent writers with a lock, and replace the file atomically while preserving
+existing permissions/ACLs. A malformed or invalid configuration is never overwritten. The running
+process loads settings once at startup, so no setting is claimed live before a restart and there
+is no in-app restart action. API: `GET /api/v1/environment-config`, `/schema`,
+`/restart-status`; `POST /settings/{env_name}/validate`; `PUT` and `DELETE`
+`/settings/{env_name}` (mutations require a named human actor and same-origin request). Details:
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md) §11 and
+[docs/PROVIDER_CONFIGURATION.md](docs/PROVIDER_CONFIGURATION.md).
 
 ## The rules the code enforces, not just states
 
 These are the interesting part of the project, because a promise a program cannot break is worth
 more than a policy document. Each has a test in `tests/`.
 
-- **Money.** `LRP_ALLOW_PAID_APIS=false`, project budget INR 200, paid-API allowance INR 0.
+- **Money.** `LRP_ALLOW_PAID_APIS=false`, project budget INR 500, paid-API allowance INR 0.
   A chargeable call is refused by the cost controller before the request is made and the refusal
   is written to `api_usage` with `blocked=True`. Manual costs need a named human. A subscription
   is not an API credit and nothing in the code assumes otherwise.
@@ -186,8 +218,9 @@ more than a policy document. Each has a test in `tests/`.
   it could not check. The word "certificate" appears only in the sentence saying none is issued.
 - **Deletion.** One endpoint, `DELETE /api/v1/projects/{ident}`, and it requires the project code
   as `confirm_code`. `init_schema()` is additive; nothing drops a table.
-- **Secrets.** `.env` only, no defaults in code, credential-shaped keys redacted in every
-  response body, audit row and error message; provider URLs are masked before logging.
+- **Secrets.** `.env` or the process environment only, no defaults in code, credential-shaped keys
+  redacted in every response body, audit row and error message; provider URLs are masked before
+  logging. The Settings page treats credentials as write-only and never returns them.
 
 ## Sample data
 
@@ -223,14 +256,12 @@ approval gates, database relationships, export functions — plus the HTTP surfa
 and the dashboard's tab structure. Every adapter test replays a captured payload through a fake
 gateway, so no test reaches the network and a test run cannot spend against the budget envelope.
 `tests/conftest.py` makes the `network` marker opt-in (`--run-network` or `LRP_RUN_NETWORK=1`);
-nothing carries it today — what the portals actually answered from this machine is recorded in
-[API_INTEGRATION.md](API_INTEGRATION.md) §2b and in a real pipeline run, not in a test.
+nothing carries it today — what the portals actually answered from this machine comes from real
+pipeline runs, not from a test.
 
-The full suite is green on the maintainer's workstation, exit code 0, and
-`ruff check src tests scripts desktop` is clean. Run `python -m pytest -q` for the current
-count instead of trusting a number copied here, where it drifts; the dated snapshot behind the
-last recorded run is [FINAL_TEST_REPORT.md](FINAL_TEST_REPORT.md). Nothing is skipped because
-nothing carries the marker.
+`ruff check src tests scripts desktop` is clean. Run `python -m pytest -q` for the current count
+instead of trusting a number copied here, where it drifts; the dated evidence snapshot is
+[docs/END_TO_END_TEST_REPORT.md](docs/END_TO_END_TEST_REPORT.md).
 The two `xfail`s are recorded defects rather than skipped work, and each test's `reason` says what
 breaks and why it is not dangerous today: `normalise_doi` keeps
 its argument instead of returning `''` for a non-DOI (every caller gates on `is_valid_doi` first),
@@ -248,13 +279,12 @@ and a cost estimate is never reconciled against the spend that replaces it, beca
   (`qwen2.5:7b-instruct` at `127.0.0.1:11434`) and genuine inference was exercised in the Phase 17
   pilot (`S03-problem`, `S05-originality`). The `S13-legal-discovery` agent call exceeded the
   600 s timeout, so that step's 46 authority records came from deterministic classification and
-  the timeout is recorded as a task limitation; see
-  [ENV_SETUP_REPORT.md](ENV_SETUP_REPORT.md).
+  the timeout is recorded as a task limitation; see [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 - A hosted OpenAI-compatible model is supported when CPU inference is too slow. A no-cost key
   needs `LRP_OPENAI_COMPATIBLE_FREE_TIER=true` (books zero rupees; without it the call is a
   refused paid call). `python scripts/check_web_ai.py` proves the endpoint answers, and
-  manuscript text still needs an explicit upload permission plus approval gate. Steps in
-  [USER_OPERATING_GUIDE.md](USER_OPERATING_GUIDE.md).
+  manuscript text still needs an explicit upload permission plus approval gate. Steps are in
+  [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 - Full-text of paywalled articles is not obtained, and PDFs with no text layer are flagged for
   your OCR rather than guessed at.
 - Legal in-force status stays `UNKNOWN` with verification `NOT_VERIFIED` until you confirm it
@@ -262,3 +292,5 @@ and a cost estimate is never reconciled against the spend that replaces it, beca
   Nothing here is legal advice.
 - Originality coverage is bounded by the corpus the platform can actually reach, and it reports
   that bound on the face of the finding.
+#   A - g e n - R  
+ 
