@@ -37,6 +37,7 @@ from legalresearch.domain.task_states import (
 )
 from legalresearch.domain.timeutils import utc_now
 from legalresearch.services import queue as queue_service
+from legalresearch.services import task_artifacts
 from legalresearch.services.projects import audit, is_approved
 
 log = logging.getLogger(__name__)
@@ -242,7 +243,10 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
     ``validated``  the dependency reached ``COMPLETED`` *and* its declared ``required_output`` is
     present and non-empty in that task's ``output_payload``. A completed row with an absent output
     is a task that did the work it names, and this is the difference between "ran" and "produced".
-    ``human_approved`` additionally requires a settled APPROVED record for the dependency's own gate.
+    Where the dependency's completion also recorded a contract verdict, ``pass_to_dependents: false``
+    blocks here too: an output that is present but does not hold what its artifact declared must not
+    propagate. ``human_approved`` additionally requires a settled APPROVED record for the
+    dependency's own gate.
     Where that gate is not an ``ApprovalGate`` member yet, the task is *not* ready and says so:
     inventing a pass for an unenforced gate is how a review step becomes decorative.
     """
@@ -268,6 +272,16 @@ def dependency_ready(session: Session, project_id: int, node: Any) -> tuple[bool
         output = dep_task.output_payload or {}
         if wanted and (wanted not in output or output.get(wanted) in (None, "", [], {})):
             blockers.append(f"{dep_code} completed without producing {wanted!r}")
+        else:
+            # The output exists, so the question is whether it holds what its contract declared. The
+            # verdict was written when the dependency completed, onto the row -- not kept in memory --
+            # because a dependent can start in a later process than the one that ran its dependency.
+            verdict = (dep_task.checkpoint or {}).get("contract")
+            if isinstance(verdict, dict) and verdict.get("pass_to_dependents") is False:
+                why = "; ".join(str(r) for r in (verdict.get("blocking_reasons") or []))[:280]
+                blockers.append(
+                    f"{dep_code} produced {wanted!r} but its artifact failed its output contract: "
+                    f"{why or 'no reason recorded'}")
         if str(dep.condition or "").lower() == "human_approved":
             gate = _gate_of(session, project_id, dep_code)
             if gate is None:
@@ -620,11 +634,11 @@ def execute_step(session: Session, project_id: int, task_code: str, payload: dic
     try:
         engine.run(only=task_code, commit=False)
     except Exception as exc:  # noqa: BLE001 - the queue must still settle the row it claimed
-        _settle(session, project_id, graph, run, task_code, actor=actor,
+        _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings,
                 error=f"{type(exc).__name__}: {exc}")
         session.commit()
         raise
-    return _settle(session, project_id, graph, run, task_code, actor=actor)
+    return _settle(session, project_id, graph, run, task_code, actor=actor, settings=settings)
 
 
 def _check_dependencies(session: Session, project_id: int, graph: Any, step: Any) -> bool:
@@ -670,7 +684,7 @@ def _retry_information(task: models.ResearchTask) -> dict[str, Any]:
 
 
 def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, task_code: str,
-            *, actor: str, error: str = "") -> tuple[str, str]:
+            *, actor: str, error: str = "", settings: Any = None) -> tuple[str, str]:
     """Project the step's real ending into the manifest state, then move the graph forward."""
     task = session.scalars(
         select(models.ResearchTask).where(
@@ -736,7 +750,12 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
     if action in (ACTION_FAIL, ACTION_ERROR) and error:
         retryable = retryable and str(policy.get("on_failure", "")).startswith("retry")
 
-    final = advance(session, task, target, reason=(outcome or info["error"])[:900], actor=actor)
+    reason = outcome or info["error"]
+    if target == "completed" and node is not None:
+        reason = _record_output(session, project_id, node, task, settings=settings,
+                                run_id=int(run.id), reason=reason)
+
+    final = advance(session, task, target, reason=reason[:900], actor=actor)
     unlock_ready(session, project_id, graph, int(run.id), actor=actor)
     if final in ("failed", "blocked", "cancelled", "skipped"):
         _block_dependents(session, project_id, graph, task_code, final, actor=actor)
@@ -755,6 +774,38 @@ def _settle(session: Session, project_id: int, graph: Any, run: models.FlowRun, 
         # ends FAILED rather than DONE: a failed task must not look successful where it is recorded.
         return ACTION_ERROR, detail
     return action, outcome
+
+
+def _record_output(session: Session, project_id: int, node: Any, task: models.ResearchTask, *,
+                   settings: Any, run_id: int, reason: str) -> str:
+    """Write a completed task's artifact body, provenance rows and contract verdict, and say what came of it.
+
+    Called before the state change so the ``blocked`` reasons the following ``unlock_ready`` writes
+    quote a verdict that is already on the dependency's row: a dependent resuming in a later process
+    reads the same truth from the persisted task. The task itself stays ``completed`` when its
+    contract fails -- the step did run -- and it is the propagation that stops, which is what the
+    plan asks for rather than a failure dressed as a success.
+    """
+    try:
+        report = task_artifacts.record(session, project_id, node, task, settings=settings,
+                                       run_id=run_id)
+    except Exception as exc:  # noqa: BLE001 - losing the task's state change would be the worse lie
+        log.warning("task artifact recording failed for %s: %s", task.code, exc)
+        checkpoint = dict(task.checkpoint or {})
+        checkpoint["contract"] = {
+            "artifact_type": str(getattr(node.task.output_contract, "artifact_type", "") or ""),
+            "ok": False, "pass_to_dependents": False, "state": "recording_failed",
+            "task_id": str(task.code or ""),
+            "blocking_reasons": [f"the artifact could not be recorded: "
+                                 f"{type(exc).__name__}: {str(exc)[:200]}"],
+        }
+        task.checkpoint = checkpoint
+        return f"{reason}; its artifact could not be recorded, so its dependents stay blocked"
+    if report.get("pass_to_dependents") is not False:
+        return reason
+    why = "; ".join(str(r) for r in (report.get("blocking_reasons") or []))[:300]
+    return (f"{reason}; its artifact failed the output contract ({why or 'no reason recorded'}), "
+            f"so its dependents stay blocked")
 
 
 def _block_dependents(session: Session, project_id: int, graph: Any, task_code: str,

@@ -138,15 +138,15 @@ RUNTIME_FIELD_DESTINATIONS: dict[str, dict[str, str]] = {
                             "ApiCall.cost_inr give the per-request breakdown"},
 }
 
-#: The manifest's five approval types against the platform's ``ApprovalGate`` vocabulary. Two of the
-#: five have no member yet; they are listed with the gate Phase 3 will add, and ``declared=False``
-#: keeps them out of the enum until something enforces them -- an enum member nobody checks is a gate
-#: that only looks like one (``SHARE_CONFIDENTIAL`` is today's example of that).
+#: The manifest's five approval types against the platform's ``ApprovalGate`` vocabulary. All five are
+#: members now, so every one compiles onto a real `Step.gate`. ``declared=False`` remains the guard
+#: for a future type: an approval type with no enforcement site must be *reported* as a gap, not
+#: quietly minted as an enum value, because a gate nobody checks only looks like a gate
+#: (``SHARE_CONFIDENTIAL`` is today's example of that).
 APPROVAL_TYPES: dict[str, dict[str, Any]] = {
-    "primary_authority_review": {"gate": "PRIMARY_AUTHORITY_REVIEW", "declared": False,
-                                "phase": "Phase 3"},
+    "primary_authority_review": {"gate": "PRIMARY_AUTHORITY_REVIEW", "declared": True},
     "research_gap_and_contribution_approval": {"gate": "RESEARCH_GAP_AND_CONTRIBUTION",
-                                               "declared": False, "phase": "Phase 3"},
+                                               "declared": True},
     "thesis_and_outline_approval": {"gate": "FINAL_THESIS", "declared": True},
     "full_manuscript_review": {"gate": "FINAL_MANUSCRIPT", "declared": True},
     "final_venue_and_submission_package_approval": {"gate": "JOURNAL_SELECTION", "declared": True},
@@ -167,33 +167,93 @@ BASE_STEP_BY_TASK_TYPE: dict[str, str] = {
     "publication_preparation": "S36-package",
 }
 
-PARTIAL_COVERAGE: dict[str, str] = {
-    "research_planning": (
-        "S06-search-plan writes query strings and provider coverage from the stored protocol; the "
-        "declared concepts, jurisdictions and inclusion/exclusion criteria are read from the "
-        "protocol rather than authored by this step"),
-    "source_retrieval": (
-        "S07-discovery records retrieval counts, duplicates and errors; a coverage report against "
-        "the strategy is assembled at contract validation, not emitted by the handler"),
-    "legal_research": (
-        "S13-legal-discovery creates authority records; decision/commencement dates and "
-        "verification gaps come from legal/asof.py snapshots"),
-    "evidence_synthesis": (
-        "S26-synthesis writes the synthesis and its themes; claim records, supporting and "
-        "counter-evidence come from the ledger rows S24/S25 produced"),
-    "gap_analysis": (
-        "S05-originality produces overlaps, underexamined areas and limitations; feasibility and "
-        "significance are the reviewer's judgement recorded at the gate, not a handler output"),
-    "manuscript_planning": (
-        "S03-problem fixes the questions and plan; the section outline is stored on the manuscript "
-        "version at drafting time"),
-    "manuscript_drafting": (
-        "S28-draft assembles sections and citation markers; the claim-to-evidence map and the "
-        "unsupported-claim list come from S29-citation-integrity"),
-    "publication_preparation": (
-        "S36-package assembles files locally; the shortlist, legitimacy evidence and guideline "
-        "snapshots it reports were produced by S33/S34/S35 and are read from stored rows"),
+#: What one task type's inherited step does not produce, stated field by field.
+#:
+#: ``note`` is the compiler's own description of where the declared fields come from. ``fields`` is the
+#: shorter, harder list: the declared fields this build **cannot** point at in any stored row, with the
+#: reason. Those names are what ``orchestration.contract.validate_contract`` is told about, so a
+#: published shortfall is reported as a shortfall instead of stopping the graph -- and a field listed
+#: here that later *does* get a source is a lie the artifact report will contradict. Treat this as a
+#: ratchet: entries leave it when the platform grows the place to store the value, never because a run
+#: was blocked. A field missing for any reason not written down here blocks its dependents.
+PARTIAL_COVERAGE: dict[str, dict[str, Any]] = {
+    "research_planning": {
+        "note": ("S06-search-plan writes query strings and provider coverage from the stored protocol; "
+                 "jurisdictions and the screening criteria are read from the protocol's own fields, "
+                 "which is inheritance rather than authorship by this step"),
+        "fields": {
+            "concepts": ("no concept list is stored anywhere: discovery.build_queries derives query "
+                         "strings from the project title, keywords and ResearchQuestion rows "
+                         "(services/discovery.py), it never records the concepts themselves"),
+        },
+    },
+    "source_retrieval": {
+        "note": ("S07-discovery records each provider query and its counts; the source records, "
+                 "normalised identifiers and coverage report are read back from search_query_logs, "
+                 "research_sources and academic_papers at contract validation, not emitted by the step"),
+        "fields": {
+            "duplicate_decisions": ("deduplication stores a ``dedupe_key`` per source and a "
+                                    "``duplicate_records`` count per query, but no row recording the "
+                                    "decision taken on any specific pair, so the decision list cannot "
+                                    "be reproduced from what is kept"),
+        },
+    },
+    "legal_research": {
+        "note": ("S13-legal-discovery creates authority records; every declared field has a column -- "
+                 "jurisdiction, official_url/gazette_ref, statutory_provisions.locator, "
+                 "legal_snapshots.commencement_date and legal_status -- and the dates are only as good "
+                 "as the as-of snapshot behind them"),
+        "fields": {},
+    },
+    "evidence_synthesis": {
+        "note": ("S26-synthesis writes the synthesis and its themes; the matrix, claim records and "
+                 "evidence links come from academic_papers, extracted_claims and claim_evidence rows "
+                 "that S22-S25 produced"),
+        "fields": {},
+    },
+    "gap_analysis": {
+        "note": ("S05-originality produces overlaps, underexamined areas and limitations; the gap rows "
+                 "themselves are read from research_gaps and the originality report"),
+        "fields": {
+            "significance": ("significance is the reviewer's judgement, recorded on the approval "
+                             "decision at the gate -- the manifest's own acceptance criteria say so -- "
+                             "and no handler output asserts it"),
+            "feasibility": ("feasibility is likewise the researcher's decision about whether to pursue "
+                            "a gap; nothing in this build evaluates it"),
+        },
+    },
+    "manuscript_planning": {
+        "note": ("S03-problem fixes the questions, thesis and plan; the section outline is stored on "
+                 "the manuscript version at drafting time, so at planning it is read from whichever "
+                 "version exists"),
+        "fields": {
+            "claim_requirements": ("no model or handler holds a claim-requirements list: the platform "
+                                   "records claims (extracted_claims) and what they need "
+                                   "(needs_pinpoint, expected_source_kind), not the requirement the "
+                                   "manifest asks to be written down before drafting"),
+        },
+    },
+    "manuscript_drafting": {
+        "note": ("S28-draft assembles sections and citation markers; the claim-to-evidence map, "
+                 "citation report and unsupported-claim list are read from S29/S24/S25 rows rather "
+                 "than restated by the drafting step"),
+        "fields": {},
+    },
+    "publication_preparation": {
+        "note": ("S36-package assembles files locally; the shortlist, legitimacy evidence and "
+                 "guideline snapshots it reports were produced by S33/S34/S35 and are read back from "
+                 "venue_assessments, journal_requirements and readiness_assessments"),
+        "fields": {},
+    },
 }
+
+
+def not_emitted_fields(task_type: str) -> dict[str, str]:
+    """The declared fields this build publishes as unavailable for ``task_type``, name -> reason."""
+    entry = PARTIAL_COVERAGE.get(task_type) or {}
+    raw = entry.get("fields") if isinstance(entry, dict) else None
+    return {str(k): str(v) for k, v in (raw or {}).items()} if isinstance(raw, dict) else {}
+
 
 REJECTION_CODES: tuple[str, ...] = (
     "manifest_not_found", "manifest_unreadable", "manifest_not_json", "manifest_schema",
@@ -743,6 +803,7 @@ class CompiledTask:
     roles: list[dict[str, Any]] = field(default_factory=list)
     gate: dict[str, Any] = field(default_factory=dict)
     gaps: list[dict[str, Any]] = field(default_factory=list)
+    not_emitted: dict[str, str] = field(default_factory=dict)
 
     @property
     def task_id(self) -> str:
@@ -773,7 +834,8 @@ class CompiledTask:
                        for i in self.task.inputs],
             "output_contract": {"artifact_type": self.task.output_contract.artifact_type,
                                 "format": self.task.output_contract.format,
-                                "required_fields": list(self.task.output_contract.required_fields)},
+                                "required_fields": list(self.task.output_contract.required_fields),
+                                "declared_not_emitted": sorted(self.not_emitted)},
             "quality_checks": list(self.task.quality_checks),
             "acceptance_criteria": list(self.task.acceptance_criteria),
             "tools": self.tools,
@@ -922,8 +984,9 @@ def _compile_task(task: Task, base_steps: dict[str, Any], settings: Any) -> Comp
             gaps.append({"kind": "gate", "code": "gate_not_declared", "task_id": task.task_id,
                          "detail": (f"'{task.human_gate.approval_type}' has no ApprovalGate member "
                                     f"yet ({gate_info['gate']} arrives with its enforcement in "
-                                    f"{gate_info['phase']}); until then this task cannot park, and "
-                                    "the platform will not add an unenforced gate")})
+                                    f"{gate_info.get('phase', 'a later phase')}); until then this "
+                                    "task cannot park, and the platform will not add an "
+                                    "unenforced gate")})
     elif str(base.get("gate") or ""):
         gate_info = {"approval_type": "", "gate": base["gate"], "declared": True,
                      "behavior": "inherited from the base step"}
@@ -1001,11 +1064,13 @@ def _compile_task(task: Task, base_steps: dict[str, Any], settings: Any) -> Comp
             gaps.append({"kind": "tool", "code": "capability_unavailable", "task_id": task.task_id,
                          "detail": (f"{row['tool']}: {row['note']} Refusing this tool is the correct "
                                     "behaviour; a substitute result would be fabricated")})
-    coverage = PARTIAL_COVERAGE.get(task.task_type)
+    coverage = PARTIAL_COVERAGE.get(task.task_type) or {}
     if coverage:
+        reasons = not_emitted_fields(task.task_type)
         gaps.append({"kind": "contract", "code": "contract_partially_covered", "task_id": task.task_id,
-                     "detail": f"{base['code']} does not by itself emit every declared field: "
-                               f"{coverage}. Validated field-by-field at Phase 3."})
+                     "detail": (f"{base['code']} does not by itself emit every declared field: "
+                                f"{coverage.get('note', '')}"),
+                     "not_emitted": reasons})
     if "retry" in task.failure_policy.on_failure and task.failure_policy.on_failure != \
             "retry_then_escalate":
         gaps.append({"kind": "policy", "code": "retry_granularity", "task_id": task.task_id,
@@ -1017,7 +1082,8 @@ def _compile_task(task: Task, base_steps: dict[str, Any], settings: Any) -> Comp
                      "detail": ("cost_limit is null, which with LRP_ALLOW_PAID_APIS=false means "
                                 "unset, not unlimited: no paid call is authorised by this document")})
     return CompiledTask(task=task, step=step, base_step_code=str(base["code"]), tools=tools,
-                        roles=roles, gate=gate_info, gaps=gaps)
+                        roles=roles, gate=gate_info, gaps=gaps,
+                        not_emitted=not_emitted_fields(task.task_type))
 
 
 def _graph_gates_and_states(manifest: Manifest, nodes: dict[str, CompiledTask]) -> list[dict[str, Any]]:
@@ -1032,7 +1098,8 @@ def _graph_gates_and_states(manifest: Manifest, nodes: dict[str, CompiledTask]) 
                         "task_ids": users,
                         "detail": (f"'{approval_type}' -> ApprovalGate.{info['gate']} is not a member "
                                    f"yet; it arrives with its enforcement point in "
-                                   f"{info['phase']}, not as an unenforced enum value")})
+                                   f"{info.get('phase', 'a later phase')}, not as an unenforced "
+                                   "enum value")})
     for runtime_field, dest in RUNTIME_FIELD_DESTINATIONS.items():
         if dest.get("phase"):
             out.append({"kind": "state", "code": "runtime_field_pending", "task_id": "*",

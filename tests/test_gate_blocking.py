@@ -1,7 +1,7 @@
 """A gate must stop the work it governs, not merely record that it is undecided (WP-01 / DISC-007).
 
 The decision-side of the gates is covered by ``tests/test_gate_adversarial.py``. This module covers the
-half that audit found uneven: enforcement depth per gate. Each of the 14 declared gates is placed in
+half that audit found uneven: enforcement depth per gate. Each of the 16 declared gates is placed in
 front of a pipeline step whose handler counts its own invocations, so the assertion is not "a row
 exists" but "the governed work never ran while a human had not said yes" -- through both park routes
 (the step declaring ``requires_approval`` and the handler raising ``ApprovalRequired``), and including

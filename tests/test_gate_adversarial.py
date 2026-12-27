@@ -1,9 +1,12 @@
 """Every declared gate must refuse every shape of automated signer (WP-01 / DISC-007).
 
 Charter section 17 makes per-gate adversarial coverage a precondition for expanding autonomy, and the
-baseline audit found enforcement depth uneven across the 14 gates: some appear twice in the core
+baseline audit found enforcement depth uneven across the declared gates: some appear twice in the core
 enforcement files, ``RESEARCH_PROTOCOL`` not at all. Rather than trust a grep, this module drives each
-gate through the API and the service layer with the ways an automated signer actually shows up:
+gate through the API and the service layer with the ways an automated signer actually shows up. The
+list is the enum, so a gate added without its enforcement point is a gate this module tests on the day
+it lands -- which is how ``PRIMARY_AUTHORITY_REVIEW`` and ``RESEARCH_GAP_AND_CONTRIBUTION`` came to be
+covered here rather than in a file nobody reads. The shapes a gate is driven through:
 
 * a caller that names itself ``agent-7`` and insists ``X-Actor-Kind: USER``;
 * a caller with no name at all (recorded AGENT);

@@ -90,6 +90,7 @@ critical:
   - test_manifest_graph.py        # the declared graph compiles to steps, or it names the cycle
   - test_task_states.py           # the manifest states, and which ones only a human may leave
   - test_task_execution.py        # the queue runs that graph: gating, budget, capacity, lease, recovery
+  - test_task_gates.py            # the five gates the shipped manifest parks on, and who may release them
 
 full:
   # the surfaces a researcher actually touches
@@ -122,4 +123,5 @@ full:
   - test_intelligence.py          # intelligence, gate packets, readiness and evaluation over HTTP
   - test_local_ai.py              # a local model against a stub on 127.0.0.1, never a paid endpoint
   - test_cfp.py                   # CFP extraction, monitoring and matching without a network call
+  - test_task_artifacts.py        # what a finished task's artifact really holds, and its hash
   - test_task_api.py              # the manifest over HTTP, and observably inert on the way through

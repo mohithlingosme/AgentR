@@ -201,15 +201,17 @@ def test_the_graph_routes_the_steps_it_inherits_and_the_gates_it_declares(client
                                          if g.get("task_id") == tid]), tid
     gates = {g["task_id"]: g for g in body["gates"]}
     assert set(gates) == {"TASK-003", "TASK-005", "TASK-006", "TASK-007", "TASK-008"}
+    assert gates["TASK-003"]["gate"] == "PRIMARY_AUTHORITY_REVIEW"
+    assert gates["TASK-005"]["gate"] == "RESEARCH_GAP_AND_CONTRIBUTION"
     assert gates["TASK-006"]["gate"] == "FINAL_THESIS"
     assert gates["TASK-007"]["gate"] == "FINAL_MANUSCRIPT"
     assert gates["TASK-008"]["gate"] == "JOURNAL_SELECTION"
-    # The two gates the document asks for that this build does not have stay gaps, not approvals.
+    # Every gate the document asks for is a member the platform enforces, so none of them is
+    # reported as pending any more; the panel's shortfall list stays for the things still missing.
     for tid in ("TASK-003", "TASK-005"):
-        assert gates[tid]["declared"] is False, tid
-        assert gates[tid]["gate"] == "", tid
-        assert any(g["code"] == "gate_pending_implementation" and tid in g["task_ids"]
-                   for g in body["graph"]["gaps"]), tid
+        assert gates[tid]["declared"] is True, tid
+        assert not any(g["code"] == "gate_pending_implementation" and tid in g.get("task_ids", [])
+                       for g in body["graph"]["gaps"]), tid
     assert all(g["behavior"] for g in body["gates"]), "a gate with no stated behavior is a guess"
 
 
@@ -224,7 +226,12 @@ def test_the_gap_panel_names_the_shortfalls_rather_than_counting_them(client, pr
         assert len(gap["detail"]) > 60, f"{gap['code']} reports a detail too short to act on"
         assert gap["task_id"], f"{gap['code']} is attributed to neither a task nor the whole graph"
     kinds = {g["kind"] for g in gaps}
-    assert {"tool", "role", "gate", "input"} <= kinds, kinds
+    assert {"tool", "role", "input"} <= kinds, kinds
+    # `gate` was in this list until Phase 3 gave TASK-003 and TASK-005 their real gates. The kind is
+    # still part of the vocabulary (asserted above), and `test_manifest_graph.py` keeps proving a
+    # pending gate is reported -- but this document no longer has one, and a stale gap line in the
+    # panel would tell a reviewer to go approve something that is already enforced.
+    assert "gate" not in kinds, kinds
     # An unavailable capability arrives with its reason, never as a silent omission from the tool list.
     refused = [g for g in gaps if g["kind"] == "tool"]
     assert refused and all(g["code"] == "capability_unavailable" for g in refused), refused

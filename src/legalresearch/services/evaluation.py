@@ -364,9 +364,11 @@ def _task_analytics_and_otel_sanitised(session: Session) -> None:
 def _task_gate_vocabulary_frozen(session: Session) -> None:
     from legalresearch.domain.enums import ApprovalGate
 
-    _assert(len(list(ApprovalGate)) == 14, "approval gate count drifted")
+    _assert(len(list(ApprovalGate)) == 16, "approval gate count drifted")
     for required in (ApprovalGate.TOPIC_SELECTION, ApprovalGate.RESEARCH_PROTOCOL,
-                     ApprovalGate.JOURNAL_SELECTION, ApprovalGate.FINAL_MANUSCRIPT):
+                     ApprovalGate.JOURNAL_SELECTION, ApprovalGate.FINAL_MANUSCRIPT,
+                     ApprovalGate.PRIMARY_AUTHORITY_REVIEW,
+                     ApprovalGate.RESEARCH_GAP_AND_CONTRIBUTION):
         _assert(required.value, "required gate missing")
 
 

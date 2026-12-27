@@ -153,23 +153,48 @@ def test_a_required_gate_survives_compilation_and_a_non_gate_never_invents_one(g
             assert node.step.payload["human_gate"] == {}, node.task_id
 
 
-def test_the_two_undeclared_gates_become_gaps_not_unenforced_enum_members(graph):
-    """Adding an ``ApprovalGate`` nobody checks would make the gate look real. It stays a gap."""
-    parked = {tid: node for tid, node in graph.nodes.items()
-              if node.task.human_gate.approval_type in ("primary_authority_review",
-                                                        "research_gap_and_contribution_approval")}
-    assert set(parked) == {"TASK-003", "TASK-005"}
-    for tid, node in parked.items():
-        assert node.step.approval_gate is None, tid
-        assert node.gate["declared"] is False, tid
-        assert any(g["code"] == "gate_not_declared" for g in node.gaps), tid
-    # The three gates that do exist are wired for real.
-    assert graph.nodes["TASK-006"].step.approval_gate is ApprovalGate.FINAL_THESIS
-    assert graph.nodes["TASK-007"].step.approval_gate is ApprovalGate.FINAL_MANUSCRIPT
-    assert graph.nodes["TASK-008"].step.approval_gate is ApprovalGate.JOURNAL_SELECTION
-    for tid in ("TASK-006", "TASK-007", "TASK-008"):
-        assert graph.nodes[tid].gate["declared"] is True
-        assert not any(g["code"] == "gate_not_declared" for g in graph.nodes[tid].gaps)
+def test_every_approval_type_the_document_uses_is_a_real_gate(graph):
+    """The five mapped approval types all compile onto an `ApprovalGate` the engine can enforce.
+
+    TASK-003 and TASK-005 used to compile with `approval_gate=None` and a stated gap, because the
+    gates they ask for did not exist. Phase 3 added both members *with* their enforcement site (the
+    step check below plus `test_task_gates.py` and the adversarial gate suite), so a manifest run of
+    this document can no longer walk past a gate the researcher asked for.
+    """
+    by_gate = {tid: graph.nodes[tid] for tid in
+               ("TASK-003", "TASK-005", "TASK-006", "TASK-007", "TASK-008")}
+    assert [n.step.approval_gate for n in by_gate.values()] == [
+        ApprovalGate.PRIMARY_AUTHORITY_REVIEW, ApprovalGate.RESEARCH_GAP_AND_CONTRIBUTION,
+        ApprovalGate.FINAL_THESIS, ApprovalGate.FINAL_MANUSCRIPT, ApprovalGate.JOURNAL_SELECTION]
+    for tid, node in by_gate.items():
+        assert node.step.requires_approval is True, tid
+        assert node.gate["declared"] is True, tid
+        assert node.gate["gate"] == node.step.approval_gate.value, tid
+        assert not any(g["code"] in ("gate_not_declared", "gate_pending_implementation")
+                       for g in node.gaps), tid
+    # The tasks with no human gate stay that way; a gate is not inferred from a task type.
+    for tid in ("TASK-001", "TASK-002", "TASK-004"):
+        assert graph.nodes[tid].step.approval_gate is None, tid
+
+
+def test_an_approval_type_with_no_enforced_gate_stays_a_gap(plan, monkeypatch):
+    """The guard the committed document no longer needs must still bite for the next one.
+
+    Today every approval type in `tasks.json` has a gate behind it, which makes the `declared=False`
+    branch untested by the real file. Minting an enum member because a document asked for one is the
+    failure this branch exists to prevent, so it is proven against a synthetic pending type rather
+    than left as dead code.
+    """
+    monkeypatch.setitem(mf.APPROVAL_TYPES, "a_gate_nobody_enforced_yet",
+                        {"gate": "SOME_FUTURE_GATE", "declared": False, "phase": "Phase 9"})
+    task = next(t for t in plan["tasks"] if t["task_id"] == "TASK-003")
+    task["human_gate"]["approval_type"] = "a_gate_nobody_enforced_yet"
+    node = compiled(plan).nodes["TASK-003"]
+    assert node.step.approval_gate is None
+    assert node.gate["declared"] is False
+    assert any(g["code"] == "gate_not_declared" and "Phase 9" in g["detail"] for g in node.gaps)
+    cross = [g for g in compiled(plan).gaps if g["code"] == "gate_pending_implementation"]
+    assert [g["task_ids"] for g in cross] == [["TASK-003"]]
 
 
 def test_prohibitions_are_never_dropped_between_document_and_step(graph, plan):
@@ -330,13 +355,14 @@ def test_the_gaps_name_every_shortfall_the_document_cannot_close(graph):
 
     assert len(by_code["contract_partially_covered"]) == 8, "one per task: the step it inherits"
     assert len(by_code["cost_limit_unset"]) == 8
-    assert len(by_code["gate_pending_implementation"]) == 2
-    assert {tuple(g["task_ids"]) for g in by_code["gate_pending_implementation"]} == \
-        {("TASK-003",), ("TASK-005",)}
+    # No gate is pending any more (Phase 3), and a gate that stops being pending must stop being
+    # reported: a stale shortfall line in the panel is as misleading as a hidden one.
+    assert "gate_pending_implementation" not in by_code
+    assert "gate_not_declared" not in by_code
     assert {g["code"] for g in graph.gaps} >= {"input_held_outside_manifest", "role_agent_mismatch",
                                               "retry_granularity", "runtime_field_pending",
                                               "state_without_event", "declared_role_unavailable",
-                                              "capability_unavailable", "gate_not_declared"}
+                                              "capability_unavailable"}
     # Two states have no declared event: the platform persists them, the document never promised one.
     silent = {g["detail"] for g in by_code["state_without_event"]}
     assert len(silent) == 2

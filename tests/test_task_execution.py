@@ -136,7 +136,12 @@ def stubs(monkeypatch):
     def produce(ctx):
         contract = dict(ctx.step.payload.get("output_contract") or {})
         name = str(contract.get("artifact_type") or "artifact")
-        return {name: {"task_id": ctx.step.code, "produced_by": "stub"}}
+        # A stub that runs the graph forward has to produce what the contract names, because the
+        # platform now reads the contract rather than trusting that a step returned. ``{}`` below is
+        # the deliberately non-conforming handler; this one is the conforming baseline.
+        body = {field: {"task_id": ctx.step.code, "produced_by": "stub"}
+                for field in (contract.get("required_fields") or [])}
+        return {name: body or {"task_id": ctx.step.code, "produced_by": "stub"}}
 
     def dispatcher(ctx):
         calls.append(ctx.step.code)

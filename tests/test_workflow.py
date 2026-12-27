@@ -669,11 +669,12 @@ def test_budget_halt_is_a_distinct_terminal_state(session):
 
 def test_gate_vocabulary_matches_the_documented_list(session):
     gates = list(ApprovalGate)
-    assert len(gates) == 14
+    assert len(gates) == 16
     for expected in ("FINAL_MANUSCRIPT", "JOURNAL_SELECTION", "SUBMIT_PAPER", "MAKE_PAYMENT",
                      "PAID_API_SPEND", "HUMAN_SUBJECTS", "SHARE_CONFIDENTIAL",
                      "EXTERNAL_MODEL_UPLOAD", "CONTACT_EDITOR", "ORIGINALITY_CONCLUSION",
-                     "RESEARCH_PROTOCOL", "TOPIC_SELECTION"):
+                     "RESEARCH_PROTOCOL", "TOPIC_SELECTION", "PRIMARY_AUTHORITY_REVIEW",
+                     "RESEARCH_GAP_AND_CONTRIBUTION"):
         assert expected in {g.name for g in gates}
     # A gate a client cannot interpret is a gate it will misread: every one of them has to state
     # what approving it unlocks and what it deliberately does not do.

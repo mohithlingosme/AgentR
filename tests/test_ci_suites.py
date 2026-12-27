@@ -104,6 +104,16 @@ def test_the_fast_suites_stay_fast(suites):
     degrading a screen of it. 18 tests, all against a temporary SQLite file and stub handlers, no
     network and no provider call. Nothing was moved out to make room.
 
+    The reason recorded on 2026-12-27 for 35 -> 36: `tests/test_task_gates.py` is the tier's rule about
+    the one thing a manifest must never be able to do — decide its own approvals. It drives the shipped
+    `config/tasks.json` through the real worker loop and pins that the run stops at each of its five
+    declared gates in order, that a parked row stays unclaimable, that a direct `execute_step` call from
+    a machine parks again instead of running the handler, that a refusal blocks rather than releases, and
+    that no `decide_approval` call originates from the worker path at all. Two of those gates did not
+    exist until Phase 3, so a manifest run of the shipped document used to walk straight past a legal
+    authority reading and a contribution claim. 7 tests, 5.5s, temporary SQLite, stub handlers. Nothing
+    was moved out to make room.
+
     Re-measured on 2026-12-27 after that module landed, one run-set per sequential `pytest` invocation
     on the development workstation: smoke 20s (216 passed), critical 234s (927 passed), full 406s
     (1694 collected = 1692 passed + 1 skipped + 1 xfailed), all exit 0. The contract that matters — the
@@ -116,7 +126,7 @@ def test_the_fast_suites_stay_fast(suites):
     everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 35
+    assert len(ci.run_set(suites, "critical")) <= 36
 
 
 # ============================================================ the run-set, as CI reads it
