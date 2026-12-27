@@ -367,6 +367,16 @@ Limitations recorded, not hidden: the manifest's `agent_version` will be a conte
 semantic version; 2 of 5 declared gates and 4 of the 11 audit fields are genuinely new; the
 `affected-cross-module` CI job cannot prune schema work, so ORM changes widen it to the full suite.
 
+**Addendum, 2026-12-27, from the first hosted runs.** The local-AI fix above was incomplete in two
+ways that only a runner could show. `tests/conftest.py` deleted every `LRP_*` variable before test
+modules import, which deleted the *pointer* along with the settings, so `ENV_FILE` silently fell back
+to a `.env` the runner does not have; and `scripts/check_local_ai.py` takes no dotenv-path argument,
+so the two health-check cases that spawn it handed the child nothing and it exited 2 on compiled
+defaults. Both are closed at the end of this file's CI-verdict note, in `tests/conftest.py` (one
+extra name in the keep-set) and through a `_script_env(stub)` helper that feeds the child the same
+resolved file the in-process cases read. The `taskkill` fix, by contrast, is proven on the runner:
+`critical-guard` is green on Linux.
+
 **Baseline to beat**, measured on this branch with both CI fixes in the tree (`-m "not network"`,
 each tier exit 0):
 
@@ -1067,3 +1077,43 @@ in its header instead of presenting a number without its conditions.
   (`llm_backend = "none"`, paid APIs off). With a model configured, the deterministic agents' outputs change
   and TASK-006..008 would have different contract verdicts; the module would then need its expectations
   revisited, not its assertions relaxed.
+
+**Hosted CI verdict after Phase 5 (2026-12-27).** The directive asked for the two current CI failures to be
+fixed, and the first real runner executions are what show whether they are. Three runs on
+`ubuntu-latest` / Python 3.11.18, all read from the runner's own job logs and tabulated in
+`docs/release/19_CONTINUOUS_INTEGRATION.md` §6.1:
+
+| Run | Ref | Red jobs |
+| --- | --- | --- |
+| `52090229938` | push `main` @ `600b2ff` | `critical-guard`, `backend-full`, `affected-cross-module`, `evidence` |
+| `52156468416` | push this branch @ `9096933` | `backend-full`, `affected-cross-module`, `evidence` |
+| `52156516486` | PR #1 @ `9096933` | `backend-full`, `affected-cross-module`, `evidence` |
+
+`backend-full` on `main` collected **1,500 tests: 1,493 passed, 1 xfailed, 6 failed**, and those six are two
+defects: the `taskkill` case in `tests/test_run_queue.py`, and five cases in `tests/test_local_ai.py` that
+need a dotenv file a runner does not have. On this branch's head the kill case is gone — **`critical-guard`
+is green on Linux**, which is the runner-side proof that Phase 0's `proc.kill()` replacement produces the
+same ungraceful death on POSIX that the test was written to require, with none of its assertions altered.
+
+The five that remain are the incomplete half of Phase 0, and they failed for two reasons the local run could
+not see: `tests/conftest.py` deleted every `LRP_*` variable before test modules import, so it deleted
+`LRP_TEST_ENV_FILE` — a pointer, not a setting — and `ENV_FILE` fell back to `PosixPath(…/.env)`, giving
+`where False = exists()`; and `scripts/check_local_ai.py` accepts no dotenv-path argument, so the two cases
+that spawn it handed the child process nothing, it printed `settings source: no .env file — defaults` and
+`[FAIL] LRP_LLM_BACKEND='none'`, and the test's `assert 2 == 0` fired. The fixes are two lines of intent, no
+relaxation: `conftest.py` keeps `LRP_RUN_NETWORK` and `LRP_TEST_ENV_FILE` out of the strip (with the reason
+in a comment, because the next reader will ask why one variable is special), and `tests/test_local_ai.py`
+gains `_script_env(stub)`, which reads the *resolved* `ENV_FILE` and passes those values to the child through
+its environment — the other source every setting is addressed by, and the one pydantic-settings ranks above
+the dotenv file. The file a developer points at locally and the file CI points at are now treated identically
+in-process and in the spawned checker.
+
+Verified before pushing, both ways round: `tests/test_local_ai.py` is **58 cases, exit 0** with
+`LRP_TEST_ENV_FILE=config/test_local_ai.env`, and **58 cases, exit 0** without it against the real `.env`;
+`ruff check src tests scripts` clean, `scripts/check_architecture.py` 251 modules no violations,
+`scripts/check_ci_suites.py` 69 modules each owned once, tiers still smoke 6 / critical 38 / full 69.
+What is **not** yet true: a hosted run of this commit. The claim "full CI green" stays unproven until
+`backend-full`, `affected-cross-module` and `evidence` come back green from the runner, and that is the open
+item — not a red test left in the tree. Nothing in this phase skips, marks `xfail`, or narrows an assertion
+to get there; the `network` marker stays opt-in and `tests/test_offline_guard.py` stays the real offline
+proof.

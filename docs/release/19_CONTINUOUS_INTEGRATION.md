@@ -7,7 +7,8 @@ essential integration or migration tests*.
 Every number below was measured on this checkout. The run-set table in §2 and the type ratchet in §3
 were re-measured on 2026-12-19 after the LRAI-SEC-001 egress, LRAI-SEC-002 prompt-isolation and
 LRAI-SEC-005 agent-privilege work; the rest is from 2026-12-18. Where
-a claim could not be measured from inside the repository, it says so instead of guessing.
+a claim could not be measured from inside the repository, it says so instead of guessing. §6.1 is
+from 2026-12-27 and is the only section that quotes a runner rather than this workstation.
 
 ## 1. Baseline audit (TASK-01)
 
@@ -103,7 +104,7 @@ Triggers are documented in the workflow header: every push and every pull reques
 added code and needed the debt held flat, not the ceiling raised). The ceiling moved for the first time in this pass, with the reason written into `scripts/check_types.py` rather than into a commit message nobody reads. A fictional "mypy clean" step would have been switched off on day one. |
 | Frontend | `frontend` | `npm ci`, `npm run typecheck`, `npm run test`, `npm run build` | green locally, re-measured 2026-12-20: `tsc -b` clean, vitest 42 tests over 13 files passed (warm re-run 5.44 s), `vite build` clean (3.63 s) |
 | Migrations | `migrations` | dry-run → apply → re-apply → dry-run on a scratch `LRP_DATABASE_PATH`, asserting `pending steps:`, `blocked: none`, `nothing (already recorded)`, then `tests/test_migrations.py` | green on a scratch database; **never rehearsed against the live file** |
-| Security scans | `frontend` (`npm audit --omit=dev --audit-level=high`), `dependency-advisories` (pip-audit, advisory) | see §6 | npm: 0 production vulnerabilities at high+; pip-audit run locally 2026-12-20: no known vulnerabilities (`pip-audit 2.10.1`); CI job still advisory |
+| Security scans | `frontend` (`npm audit --omit=dev --audit-level=high`), `dependency-advisories` (pip-audit, advisory) | see §6 | npm: 0 production vulnerabilities at high+, and the job is green on the hosted runner. pip-audit: **the runner found one advisory the local run did not** — `pillow 13.0.0`, `CVE-2026-137940`, no fix version listed (run `52156516486`, 2026-12-27). The local run of 2026-12-20 reported none because that advisory did not exist then. Job stays advisory, see §6 |
 
 The migration sequence found one honesty defect that is fixed in the tree: `python -m
 legalresearch.cli migrate --dry-run` used to print `applied now` for steps it had not applied. It now
@@ -172,22 +173,56 @@ contract-smoke · critical-guard · backend-full · affected-cross-module · mig
 
 `dependency-advisories` is `continue-on-error: true` on purpose. `pip-audit` was run locally for
 LRAI-TST-007 (2026-12-20) and reported no known vulnerabilities (`pip-audit 2.10.1`,
-`.run/tst007_pip_audit_final.txt`), and `npm audit --omit=dev` reported 0 vulnerabilities, but the
-CI job has not yet run on a hosted runner; a blocking gate nobody has seen pass is a gate that gets
-deleted on its first red. The findings are uploaded, and turning it mandatory is a one-line change
-with a triaged `config/ci_audit_ignores.txt` behind it. Static scanner results are not proof of
-source-rights enforcement or prompt-injection resistance; those are evidenced by the fail-closed
-lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
+`.run/tst007_pip_audit_final.txt`), and `npm audit --omit=dev` reported 0 vulnerabilities. The job
+has since run on a hosted runner, and the first thing it surfaced there was a new advisory: **1
+known vulnerability in 1 package, `pillow 13.0.0`, `CVE-2026-137940`, with no fix version listed**
+(run `52156516486`, 2026-12-27). That is the argument for the job being advisory rather than silent —
+and it is filed here rather than triaged away, because an untriaged advisory in an imaging dependency
+is exactly what a blocking gate would have buried on its first red. A blocking gate nobody has seen
+pass is a gate that gets deleted on its first red. The findings are uploaded, and turning it
+mandatory is a one-line change with a triaged `config/ci_audit_ignores.txt` behind it. Static
+scanner results are not proof of source-rights enforcement or prompt-injection resistance; those are
+evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
 `13_SECURITY_THREAT_MODEL.md` §7).
+
+### 6.1 The hosted runner verdict (2026-12-27)
+
+Three runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+
+| Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
+|---|---|---|---|---|---|---|---|---|---|
+| `52090229938` | push `main` @ `600b2ff` | pass | **fail** | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52156468416` | push `feat/task-manifest-orchestration` @ `9096933` | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52156516486` | PR #1 (same head) | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
+
+`main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
+(`.run/main_backend_full.log`). Those six are two defects, not six:
+`tests/test_run_queue.py::test_a_force_killed_worker_lease_is_reclaimed_once` called `taskkill`,
+which does not exist on Linux, and five cases in `tests/test_local_ai.py` asserted against
+`PROJECT_ROOT/.env`, which a runner does not have (`.run/hosted_backend.log` records each
+`where False = exists()` and the spawned checker's `settings source: no .env file — defaults`
+followed by `assert 2 == 0`). The §2 table was measured on Windows, so it could not have found
+either. Both are fixed on the feature branch: `proc.kill()` + `proc.wait()` for the kill (every
+assertion below it unchanged), and `config/test_local_ai.env` + `LRP_TEST_ENV_FILE` for the
+configuration, with the child process now handed the same file the in-process cases read through
+`_script_env` in `tests/test_local_ai.py`. `critical-guard` green on Linux is the runner-side proof
+of the first fix; `52156516486` still shows the second fix absent, because that run is the commit
+before it. No assertion was weakened, skipped or deleted in either fix — the property under test
+("a populated local-AI configuration selects local inference and keeps every money control shut")
+is now checked against a configuration the runner actually has.
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow has never executed.** Nothing here has been pushed; `origin/main` is at `b364cad`
-   and the remote has zero runs. Every green line above is a local measurement of the same commands,
-   on Windows, not a runner log. A Linux runner may surface path-, locale- or timing-dependent
-   differences; the first real run is the evidence for those.
-2. **No push, no protection change, no gate approval was performed.** Enabling required checks and
-   pushing `.github/workflows/ci.yml` are owner actions.
+1. **The workflow now runs on a hosted runner, and it found what Windows could not.** §6.1 records
+   the three runs of 2026-12-27: `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
+   `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
+   tests that read the operator's `.env`), both since fixed on `feat/task-manifest-orchestration`
+   with no assertion relaxed. The §2 wall times and the §3 "status today" column remain **local**
+   Windows measurements; the runner's own numbers are the ones in §6.1, and a Linux runner can still
+   surface locale- or timing-dependent differences that no local run predicts.
+2. **Branch protection was not changed and no gate was approved.** Pushing the branch and opening
+   pull request #1 are done; making the seven checks in §6 required is an owner action, `main` is
+   still unprotected, so a red build remains advisory rather than blocking.
 3. **Type debt is frozen, not paid:** 746 mypy errors, comparable only across identical mypy 1.18.2.
 4. **No curated Python lockfile.** CI installs from range pins and uploads `pip freeze` as provenance
    instead; reproducing an old build exactly therefore needs that artefact, not the manifest.

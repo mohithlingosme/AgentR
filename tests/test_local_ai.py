@@ -1031,12 +1031,29 @@ def test_the_settings_route_describes_the_model_path_without_a_key(env):
     assert body["flags"]["openai_compatible_api_key"] in ("", "***configured***")
 
 
+def _script_env(stub) -> dict:
+    """The environment handed to a spawned checker: the configuration under test, plus the stub.
+
+    ``scripts/check_local_ai.py`` takes no dotenv-path argument -- it reads whatever ``.env`` the
+    repository happens to have, exactly as the shipped application does. On a runner with no such
+    file the script sees compiled defaults, reports ``LRP_LLM_BACKEND='none'`` and exits 2 for a
+    reason that has nothing to do with what this test is about. So the configuration is passed to the
+    child through the process environment instead, which is the other source every setting is
+    addressed by, from the same file the in-process cases read. The assertions below then hold for
+    any machine, and stay about what the checker does with a populated local-AI configuration.
+    """
+    from dotenv import dotenv_values
+
+    configured = {k: v for k, v in dotenv_values(str(ENV_FILE)).items() if v is not None}
+    configured.update({"LRP_OLLAMA_BASE_URL": stub_url(stub),
+                       "LRP_OLLAMA_TIMEOUT_SECONDS": "5",
+                       "PYTHONIOENCODING": "utf-8"})
+    return {**os.environ, **configured}
+
+
 def test_the_health_check_script_passes_against_the_stub(stub):
     """The deliverable runs as a real process and reports what it actually contacted."""
-    env_vars = {**os.environ,
-                "LRP_OLLAMA_BASE_URL": stub_url(stub),
-                "LRP_OLLAMA_TIMEOUT_SECONDS": "5",
-                "PYTHONIOENCODING": "utf-8"}
+    env_vars = _script_env(stub)
     proc = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "check_local_ai.py")],
                           cwd=str(PROJECT_ROOT), env=env_vars, capture_output=True, text=True,
                           timeout=180)
@@ -1050,8 +1067,7 @@ def test_the_health_check_script_passes_against_the_stub(stub):
 
 def test_the_health_check_script_names_the_missing_model(stub):
     stub.tags = ["somethingelse:latest"]
-    env_vars = {**os.environ, "LRP_OLLAMA_BASE_URL": stub_url(stub),
-                "LRP_OLLAMA_TIMEOUT_SECONDS": "5", "PYTHONIOENCODING": "utf-8"}
+    env_vars = _script_env(stub)
     proc = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "check_local_ai.py")],
                           cwd=str(PROJECT_ROOT), env=env_vars, capture_output=True, text=True,
                           timeout=180)
