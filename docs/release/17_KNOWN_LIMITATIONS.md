@@ -59,8 +59,9 @@ scope boundary. None is presented as complete in the product.
 
 18. **One frontend case is timing-dependent on the hosted runner.**
     `frontend/src/pages/EnvironmentConfiguration.test.tsx > validates a candidate value without writing
-    it` failed once in sixteen hosted `frontend` runs, on the `push` event of `38f412b` while the
-    `pull_request` event of the same commit passed it. The runner recorded the *unedited* dropdown value
+    it` failed once in eighteen hosted `frontend` runs — on the `push` event of `38f412b`, while the
+    `pull_request` event of that same commit and **both** events of the next commit (`8269214`) passed it.
+    The runner recorded the *unedited* dropdown value
     in the outgoing call, i.e. the click landed before React had committed the change. It does not
     reproduce locally (12 isolated runs, 5 whole-suite runs, 6 runs under competing CPU load), the page
     and the case are unmodified since the repository's first commit, and no assertion was relaxed.

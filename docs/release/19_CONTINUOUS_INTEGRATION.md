@@ -187,7 +187,7 @@ evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SAR
 
 ### 6.1 The hosted runner verdict (2026-12-27 → 2026-12-28)
 
-Seventeen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+Nineteen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
 
 | Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
 |---|---|---|---|---|---|---|---|---|---|
@@ -208,6 +208,8 @@ Seventeen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's ow
 | `52162692783` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
 | `52230132945` | PR #1 @ `38f412b` | pass | pass | pass | pass | pass | pass | pass | pass |
 | `52230128272` | push (same head) | pass | pass | pass | pass | pass | **fail** | pass | **fail** |
+| `52232357046` | PR #1 @ `8269214` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52232350902` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
 
 The four middle rows are **not** regressions and must not be read as one. `.github/workflows/ci.yml:31-33`
 sets `concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so each new push aborts
@@ -232,7 +234,7 @@ server's value, meaning the click's handler read state before the edit had regis
 come from the repository's first commit (`ef4a647`) and are identical on `main`, where this job has been
 passing. Attempts to reproduce it here: 12 runs of the file alone, 5 runs of the whole frontend suite,
 and 6 more runs of the file while two full suites competed for the CPU — 23 green passes, 0 failures. The
-`frontend` job has run sixteen times on this branch: fourteen green, one cancelled by its own follow-on
+`frontend` job has run eighteen times on this branch: sixteen green, one cancelled by its own follow-on
 push, this one red.
 
 No assertion was changed, skipped, or retried into silence. The case cannot be made deterministic from the
@@ -241,8 +243,16 @@ visible echo of it (`dirty` at [EnvironmentConfiguration.tsx:86](../../frontend/
 is read only by the reset effect at `:91`), so a test has nothing to wait on between the change and the
 click other than the call itself — which is what the case is asserting. What this does mean is that the
 `frontend` job is **not yet trustworthy as a merge gate on a 2-core runner**, and the row above must be read
-with the `pull_request` sibling beside it. The next §6.1 pair of rows (this document's own commit) is the
-second data point on that claim, and it belongs in `17_KNOWN_LIMITATIONS.md` rather than in a threshold.
+with its sibling event run beside it. The two rows that follow it are that reading: the commit that
+documented this flake (`8269214`) ran the case green on **both** of its events, which is what an
+intermittent looks like and not what a regression looks like. It is carried as a limitation
+(`17_KNOWN_LIMITATIONS.md` item 18) rather than as a threshold, a retry or a skip.
+
+One structural note about this table, so nobody mistakes its last row for the branch's state: **a run cannot
+be logged in the commit that produces it.** The rows end at the last pair whose runner logs already exist,
+and the head carrying this sentence has its own pair pending by construction; read it from
+[the Actions tab for this branch](https://github.com/mohithlingosme/AgentR/actions/branches/feat/task-manifest-orchestration)
+rather than assuming the absence of a row means a failure.
 
 `main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
 (`.run/main_backend_full.log`). Those six are two defects, not six:
@@ -279,16 +289,18 @@ the same pair of platforms produced 1,841 → 1,840 + 1 xfailed). Wall times do 
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records seventeen
-   runs across 2026-12-27 and 2026-12-28 — seven green verdicts, three red, four interrupted by their own
-   follow-on push (which the aggregator prints as an `evidence` failure rather than as a cancellation), and
-   one pair where the *same commit* was green on `pull_request` and red on `push` because a pre-existing
-   frontend case missed an edit-registration race under the runner's timing.
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records nineteen
+   runs across 2026-12-27 and 2026-12-28 — eleven green, three red for the two real platform defects below,
+   four interrupted by their own follow-on push (which the aggregator prints as an `evidence` failure rather
+   than as a cancellation), and one pair where the *same commit* was green on `pull_request` and red on
+   `push` because a pre-existing frontend case missed an edit-registration race under the runner's timing;
+   both events of the next commit ran that case green.
    `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
    `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
    tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` is
-   green on all eight jobs at `beced7e` (code) and again at `e29f346`, `f6397d4`, `c255078` and at the
-   current head `38f412b` (markdown and a one-line client fix, whose push event carries the flake above). The §2 wall times and the §3 "status today" column remain **local**
+   green on all eight jobs at `beced7e` (code) and again at `e29f346`, `f6397d4`, `c255078`, `38f412b`
+   (markdown and a one-line client fix, whose push event carries the flake above) and at the current head
+   `8269214`. The §2 wall times and the §3 "status today" column remain **local**
    Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
    §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
    timing-dependent differences that no local run predicts — the last row of §6.1 is one, and it is the

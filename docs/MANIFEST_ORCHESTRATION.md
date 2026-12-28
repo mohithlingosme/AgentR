@@ -1220,7 +1220,9 @@ does not reproduce here: 12 runs of the file alone, 5 of the whole suite, 6 more
 competing for the CPU, 23 green. The component offers no hook to wait on — the card keeps the edit in
 `draft` and renders no visible echo of `dirty` — so making the case deterministic needs a product change,
 not a longer timeout, and it is recorded as a limitation (`17_KNOWN_LIMITATIONS.md` item 18) instead of
-being retried, skipped or narrowed. This is the sharpest illustration of the distinction this whole
+being retried, skipped or narrowed. Both events of the commit that wrote this sentence ran the case green —
+which is the shape of an intermittent, and the reason the red row stays in §6.1 rather than being quietly
+re-run out of the record. This is the sharpest illustration of the distinction this whole
 readiness check rests on: a red job is evidence about a test, and only a red job *about the feature* would
 be evidence about the feature.
 
