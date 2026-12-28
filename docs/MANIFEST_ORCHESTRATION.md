@@ -1206,6 +1206,24 @@ modules / **1,842 collected = 1,840 passed + 1 skipped + 1 xfailed** / 0 failure
 tests scripts` clean; `check_architecture.py` 251 modules, no violations; `check_ci_suites.py` 69 modules each
 owned once. The fast tier now covers 1,003 of 1,842 collected cases (54%) and 223s of 416s (54%).
 
+**The runner repeated it, and one event of it did not.** The head carrying this work, `38f412b`, ran on
+`ubuntu-latest` for both of its events. The pull-request run (`52230132945`) is green on all eight jobs with
+its own numbers — smoke 216 in 17.0s, critical 1,003 in 165.0s, **1,841 passed + 1 xfailed** in 215.5s,
+frontend 59 over 15 files — so the guard added above is a passing case on Linux, and the missing 1,842nd
+local case is the Windows symlink skip, as §19 predicts. The push run of the *same commit*
+(`52230128272`) failed one vitest case, `EnvironmentConfiguration.test.tsx > validates a candidate value
+without writing it`, and `evidence` failed correctly because a mandatory job did not pass. The runner's
+received value tells the story: the outgoing call carried `"false"`, the setting's stored value, not the
+`"true"` the test had just selected — the click was handled before React committed the edit. Neither the
+page nor the test is touched by this branch (both come from `ef4a647` and are identical on `main`), and it
+does not reproduce here: 12 runs of the file alone, 5 of the whole suite, 6 more with two full suites
+competing for the CPU, 23 green. The component offers no hook to wait on — the card keeps the edit in
+`draft` and renders no visible echo of `dirty` — so making the case deterministic needs a product change,
+not a longer timeout, and it is recorded as a limitation (`17_KNOWN_LIMITATIONS.md` item 18) instead of
+being retried, skipped or narrowed. This is the sharpest illustration of the distinction this whole
+readiness check rests on: a red job is evidence about a test, and only a red job *about the feature* would
+be evidence about the feature.
+
 **What this does not license anyone to claim.** No manuscript was produced: TASK-002 and TASK-003 need source
 adapters that this installation has no keys for, TASK-004..008 stay `blocked`, and the 37 declared gaps stay on
 the board. `config/release_gates.json` still records all five gates `PENDING` with `reviewer: null`, so the formal

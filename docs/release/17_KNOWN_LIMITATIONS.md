@@ -54,3 +54,16 @@ scope boundary. None is presented as complete in the product.
 17. **Existing generated artifacts** (older user-guide PDF, `dist_app` executable) were not
     rebuilt after the frontend navigation changes; rebuild with the commands in README if a new
     binary is needed.
+
+## Verification and continuous integration
+
+18. **One frontend case is timing-dependent on the hosted runner.**
+    `frontend/src/pages/EnvironmentConfiguration.test.tsx > validates a candidate value without writing
+    it` failed once in sixteen hosted `frontend` runs, on the `push` event of `38f412b` while the
+    `pull_request` event of the same commit passed it. The runner recorded the *unedited* dropdown value
+    in the outgoing call, i.e. the click landed before React had committed the change. It does not
+    reproduce locally (12 isolated runs, 5 whole-suite runs, 6 runs under competing CPU load), the page
+    and the case are unmodified since the repository's first commit, and no assertion was relaxed.
+    Until it is made deterministic, the `frontend` job is not trustworthy as a sole merge gate on a
+    2-core runner; read it beside its sibling event run. Details:
+    `19_CONTINUOUS_INTEGRATION.md` §6.1.

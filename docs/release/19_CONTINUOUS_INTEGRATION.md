@@ -185,9 +185,9 @@ scanner results are not proof of source-rights enforcement or prompt-injection r
 evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
 `13_SECURITY_THREAT_MODEL.md` §7).
 
-### 6.1 The hosted runner verdict (2026-12-27)
+### 6.1 The hosted runner verdict (2026-12-27 → 2026-12-28)
 
-Eleven runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+Seventeen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
 
 | Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
 |---|---|---|---|---|---|---|---|---|---|
@@ -202,6 +202,12 @@ Eleven runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own j
 | `52159979098` | push (same head) | cancel | cancel | cancel | cancel | pass | pass | pass | **fail** |
 | `52160214855` | PR #1 @ `e29f346` | pass | pass | pass | pass | pass | pass | pass | pass |
 | `52160210547` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52161813088` | PR #1 @ `f6397d4` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52161806665` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52162697406` | PR #1 @ `c255078` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52162692783` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52230132945` | PR #1 @ `38f412b` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52230128272` | push (same head) | pass | pass | pass | pass | pass | **fail** | pass | **fail** |
 
 The four middle rows are **not** regressions and must not be read as one. `.github/workflows/ci.yml:31-33`
 sets `concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so each new push aborts
@@ -209,9 +215,34 @@ the run still in flight on the same ref — visible here as jobs that were cance
 after `contract-smoke` had already passed. `evidence` then reports failure for a reason that is correct
 and easy to misread: §6 makes it fail when a mandatory job *did not pass*, and a cancelled job did not
 pass. Two commits of markdown-only edits (`760d62c`, `8c06363`) were caught by their own follow-on push
-this way, and the branch head `e29f346` was run clean on both events. The practical rule for anyone
-reading this table from the Actions tab: **a red `evidence` with cancelled siblings is an interrupted
-run, not a broken build** — the last green pair above is the verdict for the code it ran.
+this way, and the branch heads at `e29f346`, `f6397d4` and `c255078` were run clean on both events. The
+practical rule for anyone reading this table from the Actions tab: **a red `evidence` with cancelled
+siblings is an interrupted run, not a broken build** — the last green pair above is the verdict for the
+code it ran.
+
+The final row is a different animal and is recorded as such: **the same commit went green on the
+`pull_request` event and red on the `push` event**, with no cancellation anywhere in the red run. Seven
+of its eight jobs passed; `frontend` failed in its "Component tests" step on one case, and `evidence`
+then failed for the correct reason — a mandatory job did not pass. The case is
+`src/pages/EnvironmentConfiguration.test.tsx > EnvironmentConfiguration page > validates a candidate
+value without writing it`, which selects `true` in the "Allow paid APIs" dropdown, presses *validate*, and
+asserts the outgoing call carries `"true"`. The runner recorded exactly one call carrying `"false"`: the
+server's value, meaning the click's handler read state before the edit had registered. Nothing in
+`38f412b` touches that page, that test, or anything they import — the dropdown, the card and the case all
+come from the repository's first commit (`ef4a647`) and are identical on `main`, where this job has been
+passing. Attempts to reproduce it here: 12 runs of the file alone, 5 runs of the whole frontend suite,
+and 6 more runs of the file while two full suites competed for the CPU — 23 green passes, 0 failures. The
+`frontend` job has run sixteen times on this branch: fourteen green, one cancelled by its own follow-on
+push, this one red.
+
+No assertion was changed, skipped, or retried into silence. The case cannot be made deterministic from the
+test side without lying: the component keeps the edited value in local state (`draft`) and renders no
+visible echo of it (`dirty` at [EnvironmentConfiguration.tsx:86](../../frontend/src/pages/EnvironmentConfiguration.tsx)
+is read only by the reset effect at `:91`), so a test has nothing to wait on between the change and the
+click other than the call itself — which is what the case is asserting. What this does mean is that the
+`frontend` job is **not yet trustworthy as a merge gate on a 2-core runner**, and the row above must be read
+with the `pull_request` sibling beside it. The next §6.1 pair of rows (this document's own commit) is the
+second data point on that claim, and it belongs in `17_KNOWN_LIMITATIONS.md` rather than in a threshold.
 
 `main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
 (`.run/main_backend_full.log`). Those six are two defects, not six:
@@ -230,10 +261,14 @@ which fails when a mandatory job did not pass. No assertion was weakened, skippe
 fix — the property under test ("a populated local-AI configuration selects local inference and keeps
 every money control shut") is now checked against a configuration the runner actually has.
 
-The runner agrees with this workstation on what the suites contain, which is what the contract is for:
-**smoke 216 passed in 15.48 s, critical 1,003 passed in 154.86 s, full 1,840 passed + 1 xfailed in
-223.72 s** (`52158573854`), and frontend **59 tests over 15 files** with `tsc -b` clean, `vite build`
-clean and `npm audit --omit=dev` at 0 vulnerabilities. One count moves between platforms: the
+The runner agrees with this workstation on what the suites contain, which is what the contract is for.
+At `beced7e` (**`52158573854`**): **smoke 216 passed in 15.48 s, critical 1,003 passed in 154.86 s, full
+1,840 passed + 1 xfailed in 223.72 s**, and frontend **59 tests over 15 files** with `tsc -b` clean,
+`vite build` clean and `npm audit --omit=dev` at 0 vulnerabilities. Re-measured at the current head
+**`38f412b`** (`52230132945`, the green event of that pair): **smoke 216 in 16.96 s, critical 1,003 in
+164.99 s, full 1,841 passed + 1 xfailed in 215.52 s, frontend 59 over 15 files** — so the guard that added
+the 1,842nd case reached Linux as a passing case, exactly as §6.1's platform note predicts. One count moves
+between platforms: the
 `tests/test_environment_config.py` symlink case that cannot run on this Windows workstation runs on
 Linux, so the current head's **1,842 collected** reports there as **1,841 passed + 1 xfailed** rather
 than 1,840 + 1 skipped + 1 xfailed (at `beced7e`, one test before the guard that added the 1,842nd case,
@@ -244,16 +279,20 @@ the same pair of platforms produced 1,841 → 1,840 + 1 xfailed). Wall times do 
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records eleven
-   runs of 2026-12-27 — three red verdicts, four green, and four interrupted by their own follow-on push,
-   which the aggregator prints as an `evidence` failure rather than as a cancellation.
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records seventeen
+   runs across 2026-12-27 and 2026-12-28 — seven green verdicts, three red, four interrupted by their own
+   follow-on push (which the aggregator prints as an `evidence` failure rather than as a cancellation), and
+   one pair where the *same commit* was green on `pull_request` and red on `push` because a pre-existing
+   frontend case missed an edit-registration race under the runner's timing.
    `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
    `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
    tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` is
-   green on all eight jobs at `beced7e` (code) and again at the branch head `e29f346` (markdown only). The §2 wall times and the §3 "status today" column remain **local**
+   green on all eight jobs at `beced7e` (code) and again at `e29f346`, `f6397d4`, `c255078` and at the
+   current head `38f412b` (markdown and a one-line client fix, whose push event carries the flake above). The §2 wall times and the §3 "status today" column remain **local**
    Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
    §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
-   timing-dependent differences that no local run predicts.
+   timing-dependent differences that no local run predicts — the last row of §6.1 is one, and it is the
+   reason "CI is green" is not the same claim as "the app is ready".
 2. **Branch protection was not changed and no gate was approved.** Pushing the branch and opening
    pull request #1 are done; making the seven checks in §6 required is an owner action, `main` is
    still unprotected, so a red build remains advisory rather than blocking.
