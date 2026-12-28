@@ -1119,8 +1119,9 @@ The result, `beced7e`, is **green on all eight jobs on both of its runs** (`5215
 request, `52158569082` for the push), with the runner's own counts — smoke 216, critical 1,003, full
 1,840 passed + 1 xfailed, frontend 59 tests over 15 files — matching this workstation's collection exactly
 apart from the one Windows symlink skip that Linux actually runs. So "full CI green" is now a runner log
-rather than a local claim, and the only red CI left in the repository is `main` itself, which stays red until
-a human merges pull request #1. Nothing in this phase skips, marks `xfail`, or narrows an assertion to get
+rather than a local claim, and the only red CI left in the repository was `main` itself, which stayed red
+until a human merged pull request #1 — that merge happened on 2026-12-28 as `73a24f5`, and the run it
+triggered is green on all eight jobs (`19_CONTINUOUS_INTEGRATION.md` §6.1). Nothing in this phase skips, marks `xfail`, or narrows an assertion to get
 there; the `network` marker stays opt-in and `tests/test_offline_guard.py` stays the real offline proof. The
 markdown-only commit that follows it re-runs `tests/test_truthful_claims.py`, `tests/test_ci_suites.py` and
 the whole smoke tier locally, all exit 0, because a release document that contradicts the runner is the exact

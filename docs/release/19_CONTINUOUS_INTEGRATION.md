@@ -187,7 +187,7 @@ evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SAR
 
 ### 6.1 The hosted runner verdict (2026-12-27 → 2026-12-28)
 
-Nineteen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+Twenty-two runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
 
 | Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
 |---|---|---|---|---|---|---|---|---|---|
@@ -210,6 +210,18 @@ Nineteen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own
 | `52230128272` | push (same head) | pass | pass | pass | pass | pass | **fail** | pass | **fail** |
 | `52232357046` | PR #1 @ `8269214` | pass | pass | pass | pass | pass | pass | pass | pass |
 | `52232350902` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52233564877` | PR #1 @ `b135cd1` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52233557878` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52241035658` | push `main` @ `73a24f5` (the merge) | pass | pass | pass | pass | pass | pass | pass | pass |
+
+**The last row changes the repository's status: `main` is green.** The `main` row at the top of the table,
+`52090229938`, is how the default branch stood for the whole of this work: red on four jobs because the suite
+carried two platform assumptions. Pull request #1 was merged into `main` at 06:38Z on 2026-12-28 as
+`73a24f5` (a merge commit, all 18 commits preserved, nothing squashed, nothing forced), and the run that
+merge triggered came back green on all eight jobs with the runner's own counts — contract-smoke 216 in 14 s,
+critical-guard 1,003 in 116 s, backend-full 1,841 passed + 1 xfailed in 232 s, frontend 59 passed. So the
+claim "`main` is red" is closed; the default branch now carries the same code the branch did, verified on
+Linux by the same workflow that failed there before.
 
 The four middle rows are **not** regressions and must not be read as one. `.github/workflows/ci.yml:31-33`
 sets `concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so each new push aborts
@@ -234,8 +246,9 @@ server's value, meaning the click's handler read state before the edit had regis
 come from the repository's first commit (`ef4a647`) and are identical on `main`, where this job has been
 passing. Attempts to reproduce it here: 12 runs of the file alone, 5 runs of the whole frontend suite,
 and 6 more runs of the file while two full suites competed for the CPU — 23 green passes, 0 failures. The
-`frontend` job has run eighteen times on this branch: sixteen green, one cancelled by its own follow-on
-push, this one red.
+`frontend` job has run twenty times on this branch, every one of them a job that finished: nineteen green,
+this one red. The four runs cancelled partway had already completed `frontend` successfully, which is why
+the cancellation signal lives in `backend-full`, `affected` and `evidence` and not in this column.
 
 No assertion was changed, skipped, or retried into silence. The case cannot be made deterministic from the
 test side without lying: the component keeps the edited value in local state (`draft`) and renders no
@@ -243,25 +256,30 @@ visible echo of it (`dirty` at [EnvironmentConfiguration.tsx:86](../../frontend/
 is read only by the reset effect at `:91`), so a test has nothing to wait on between the change and the
 click other than the call itself — which is what the case is asserting. What this does mean is that the
 `frontend` job is **not yet trustworthy as a merge gate on a 2-core runner**, and the row above must be read
-with its sibling event run beside it. The two rows that follow it are that reading: the commit that
-documented this flake (`8269214`) ran the case green on **both** of its events, which is what an
-intermittent looks like and not what a regression looks like. It is carried as a limitation
+with its sibling event run beside it. The rows that follow it are that reading: the commit that documented
+this flake (`8269214`) ran the case green on **both** of its events, as did the next one (`b135cd1`), as did
+the merge of this branch into `main` — five consecutive green `frontend` jobs on the runner after the one
+red, which is what an intermittent looks like and not what a regression looks like. It is carried as a
+limitation
 (`17_KNOWN_LIMITATIONS.md` item 18) rather than as a threshold, a retry or a skip.
 
-One structural note about this table, so nobody mistakes its last row for the branch's state: **a run cannot
-be logged in the commit that produces it.** The rows end at the last pair whose runner logs already exist,
-and the head carrying this sentence has its own pair pending by construction; read it from
-[the Actions tab for this branch](https://github.com/mohithlingosme/AgentR/actions/branches/feat/task-manifest-orchestration)
+One structural note about this table, so nobody mistakes its last row for the repository's state: **a run
+cannot be logged in the commit that produces it.** The rows end at the newest run whose logs already exist —
+on `main` that is the merge run `52241035658` — and the commit carrying this sentence triggers a run of its
+own that is absent here by construction; read it from
+[the Actions tab for `main`](https://github.com/mohithlingosme/AgentR/actions/branch/main)
 rather than assuming the absence of a row means a failure.
 
-`main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
+`main` @ `600b2ff` — the default branch before the merge — collected **1,500 backend tests: 1,493 passed,
+1 xfailed, 6 failed**
 (`.run/main_backend_full.log`). Those six are two defects, not six:
 `tests/test_run_queue.py::test_a_force_killed_worker_lease_is_reclaimed_once` called `taskkill`,
 which does not exist on Linux, and five cases in `tests/test_local_ai.py` asserted against
 `PROJECT_ROOT/.env`, which a runner does not have (`.run/hosted_backend.log` records each
 `where False = exists()` and the spawned checker's `settings source: no .env file — defaults`
 followed by `assert 2 == 0`). The §2 table was measured on Windows, so it could not have found
-either. Both are fixed on the feature branch: `proc.kill()` + `proc.wait()` for the kill (every
+either. Both are fixed on the feature branch, and that branch is now merged into `main`:
+`proc.kill()` + `proc.wait()` for the kill (every
 assertion below it unchanged), and `config/test_local_ai.env` + `LRP_TEST_ENV_FILE` for the
 configuration, with the child process now handed the same file the in-process cases read through
 `_script_env` in `tests/test_local_ai.py`. `critical-guard` green on Linux is the runner-side proof
@@ -289,25 +307,28 @@ the same pair of platforms produced 1,841 → 1,840 + 1 xfailed). Wall times do 
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records nineteen
-   runs across 2026-12-27 and 2026-12-28 — eleven green, three red for the two real platform defects below,
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records twenty-two
+   runs across 2026-12-27 and 2026-12-28 — fourteen green, three red for the two real platform defects below,
    four interrupted by their own follow-on push (which the aggregator prints as an `evidence` failure rather
    than as a cancellation), and one pair where the *same commit* was green on `pull_request` and red on
    `push` because a pre-existing frontend case missed an edit-registration race under the runner's timing;
-   both events of the next commit ran that case green.
+   the five `frontend` jobs after it — both events of `8269214`, both of `b135cd1`, and the merge run on
+   `main` — ran that case green.
    `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
    `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
-   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` is
+   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` was
    green on all eight jobs at `beced7e` (code) and again at `e29f346`, `f6397d4`, `c255078`, `38f412b`
-   (markdown and a one-line client fix, whose push event carries the flake above) and at the current head
-   `8269214`. The §2 wall times and the §3 "status today" column remain **local**
+   (markdown and a one-line client fix, whose push event carries the flake above) and at the branch heads
+   `8269214` and `b135cd1`. Pull request #1 was then merged, so **`main` is green on all eight jobs at
+   `73a24f5`** — the standing claim that the default branch was red is closed with it. The §2 wall times and
+   the §3 "status today" column remain **local**
    Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
-   §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
-   timing-dependent differences that no local run predicts — the last row of §6.1 is one, and it is the
-   reason "CI is green" is not the same claim as "the app is ready".
-2. **Branch protection was not changed and no gate was approved.** Pushing the branch and opening
-   pull request #1 are done; making the seven checks in §6 required is an owner action, `main` is
-   still unprotected, so a red build remains advisory rather than blocking.
+   §6.1. A runner can still surface locale- or
+   timing-dependent differences that no local run predicts — the `38f412b` push row of §6.1 is one, and it is
+   the reason "CI is green" is not the same claim as "the app is ready".
+2. **Branch protection was not changed and no gate was approved.** Pushing the branch, opening pull request
+   #1 and merging it are done; making the seven checks in §6 required is still an owner action, `main` is
+   unprotected, so a red build on the default branch remains advisory rather than blocking.
 3. **Type debt is frozen, not paid:** 746 mypy errors, comparable only across identical mypy 1.18.2.
 4. **No curated Python lockfile.** CI installs from range pins and uploads `pip freeze` as provenance
    instead; reproducing an old build exactly therefore needs that artefact, not the manifest.
