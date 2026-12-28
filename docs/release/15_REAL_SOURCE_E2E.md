@@ -13,9 +13,10 @@ call was made and nothing here claims one.
    project workspace. Results: 18 screenshots in `docs/release/screenshots/`, every page showed
    its heading and no error state; the header honestly reported `providers 0/21 on` and
    `offline on`.
-2. **Automated suite.** 1,841 tests across 69 modules in the full run-set (1,839 passed + 1 skipped
-   + 1 xfailed; 0 failures; measured 2026-12-27 after the end-to-end manifest walkthrough module landed, up
-   from 1,829 across 68 modules after Phase 4 the same day, 1,817 across 68 modules after Phase 3 the same
+2. **Automated suite.** 1,842 tests across 69 modules in the full run-set (1,840 passed + 1 skipped
+   + 1 xfailed; 0 failures; measured 2026-12-28 after the workbench page-size guard landed, up from 1,841
+   measured 2026-12-27 after the end-to-end manifest walkthrough module landed, 1,829 across 68 modules after
+   Phase 4 the same day, 1,817 across 68 modules after Phase 3 the same
    day, 1,694 across 63 modules after Phase 2
    the same day, 1,500 across 58 modules on 2026-12-24 and 1,431 across 56 modules on
    2026-12-20) + 59

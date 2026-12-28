@@ -1139,3 +1139,77 @@ markdown-only like the two above it — close the sequence green on all eight jo
 line of the branch has been green on the runner since `beced7e`. A commit carrying this paragraph runs after
 them and is not described here; if its own run shows the cancelled-then-`evidence`-red pattern above, that is
 the concurrency group, not the suite.
+
+## The readiness check, 2026-12-28: the question was asked of the running app, not of the suite
+
+"Is the build ready to use as per requirements" is not answerable from a green Checks tab, so it was put to the
+application. Everything below ran against a **scratch database** (`build/ready-check/lrp.db`, gitignored, created
+for this); `data/lexresearch.db` was never opened, and no gate, spend, submission or email action was performed.
+
+**A clean install boots and migrates.** `migrate()` took an empty file 0→16 and reported "additive only; nothing
+was dropped, renamed or truncated", with all seven additive columns present on a brand-new database — the same
+columns an existing one gets through the repair step, which is the proof that no operator has to rebuild anything.
+`serve web --host 127.0.0.1 --port 8123 --headless` came up serving the current built client (single origin,
+`frontend/dist`), and `/api/v1/health` said `version 1.3.0`, `offline_mode: true`, `allow_paid_apis: false`,
+`reason_when_blocked: "LRP_OFFLINE_MODE is set"`.
+
+**The manifest executes on that install, with nothing configured.** Project `READY-CHK` compiled the shipped
+document (8 tasks, 5 gates, 12 platform states, 6 pools) and `POST …/tasks/run` reported that **1 of 8 declared
+tasks can start now** with `worker_threads_live: 4`. Afterwards the rows say what happened: `TASK-001`
+COMPLETED on 1 attempt at cost 0.0 with 0 model calls, five distinct agents resolved onto their task rows,
+**1 `export_artifacts` row** (`artifact_type=search_strategy`, sha256 `cdad8732…`, 3,077 bytes,
+`storage=checkpoint`, `ref=checkpoints:1:v1`, `generated_by=manifest:TASK-001:S06-search-plan`), 1 `checkpoints`
+row, 10 `run_events` each with a UUID `event_id` and a narrated `policy_decision` — including *"refused: no value
+for target_sources, inclusion_criteria, exclusion_criteria; declared check(s) failed: schema_validation"* and
+*"allowed: task_completed; its artifact failed the output contract … so its dependents stay blocked"* — and
+`llm_calls` 0 / `api_usage` 0. The refusal to let a thin artifact propagate is the feature, not a failure: the
+platform had no source adapters to ask, so it said so and stopped.
+
+**Governance held at the HTTP boundary.** A machine-signed `release`, `retry` and `cancel` each returned 403
+`human_actor_required`; an unknown key in a body returned 422 rather than being ignored.
+
+**The browser is where the defect lived.** `OverviewTab` → *Manifest execution* rendered the 12-state board, the
+10-edge dependency graph, the blocked list with the act that would move each task, the five gates marked NEEDS A
+PERSON, all 37 declared gaps, and a per-task drill-down whose event stream and three human-only commands came up
+disabled with "needs a named human actor" while the header actor was `unnamed human`. One panel was wrong: the
+artifact table showed `HTTP 422 invalid_request` instead of the artifact that existed, because
+`frontend/src/tabs/OverviewTab.tsx` asked `/tasks/artifacts` for `limit: 120` while the route declares
+`le=task_artifacts.ROW_LIMIT` (60). The client was asking for a page the API is written to refuse.
+
+That class of defect is invisible to both suites by construction: the Python tests hold the *route* to its
+contract, the vitest tests *mock* the helper, and the two only meet in a browser. So the fix is not only the call
+(`api.tasks.artifacts(ident)`, which takes the server's own page) but a guard in `tests/test_task_api.py` that
+reads the `maximum` of every `limit` parameter out of the app's published OpenAPI schema, reads every literal
+`limit:` the frontend passes to an `api.tasks.*` helper out of the source, and refuses the mismatch. It was
+confirmed to catch the bug: with `limit: 120` restored the new case fails with
+`OverviewTab.tsx: api.tasks.artifacts asks limit=120, the route accepts at most 60`; with the fix it passes. After
+it, the panel reads "1 on record", `search_strategy`, `contract miss`, `blocked downstream`, and the drill-down
+shows the same row under "ARTIFACTS THIS TASK PRODUCED". Nothing about the route's contract was widened to
+accommodate the client.
+
+**Then a real model call ran, for free.** With the same scratch file and the backend pointed at the operator's
+local `ollama` (`LRP_LLM_BACKEND=ollama`, `qwen2.5:7b-instruct`, offline mode off, paid APIs still off),
+`GET /api/v1/system/model` answered `status: reachable`, `configured_present: true`, `inference_possible: true`
+— from the runtime, not from a settings file. `POST /api/v1/projects/READY-CHK/agents/research_director/run`
+returned `LLM_ENRICHED` with `origin: AI_INFERENCE` and no fallback, and `llm_calls` holds both attempts: the
+first as `BAD_JSON` ("model reply was not parsable JSON; retrying once"), the second as `OK` — 1,100 tokens in,
+373 out, 4,263 prompt chars, 1,692 output chars, 241,682 ms, **`cost_inr` 0.0**. `api_usage` and `cost_ledger`
+remained at **zero rows**, because nothing outside the machine was contacted. The agent monitor's new panel
+reported them honestly as *unattributed* ("a roster run or a pipeline step spends too") rather than folding them
+into a task that did not make them, and the header chip moved from `local AI not tested` to `local AI ready`.
+
+**Re-measured after the change**, one run-set per sequential `pytest -m "not network"` invocation on an
+otherwise idle workstation, 2026-12-28: `smoke` 6 modules / **216 passed** / exit 0; `critical` 38 modules /
+**1,003 passed** / exit 0 (both tiers untouched — the new case went into a `full`-tier module); `full` 69
+modules / **1,842 collected = 1,840 passed + 1 skipped + 1 xfailed** / 0 failures / exit 0 / **416s**. Frontend:
+`npm run typecheck` clean, `npx vitest run` → **15 files / 59 tests**, `npm run build` clean; `ruff check src
+tests scripts` clean; `check_architecture.py` 251 modules, no violations; `check_ci_suites.py` 69 modules each
+owned once. The fast tier now covers 1,003 of 1,842 collected cases (54%) and 223s of 416s (54%).
+
+**What this does not license anyone to claim.** No manuscript was produced: TASK-002 and TASK-003 need source
+adapters that this installation has no keys for, TASK-004..008 stay `blocked`, and the 37 declared gaps stay on
+the board. `config/release_gates.json` still records all five gates `PENDING` with `reviewer: null`, so the formal
+verdict in §21 of the dossier remains `BLOCKED` — that is a human decision this branch is built to refuse to make.
+A developer can take the branch head, run `migrate` and `serve web`, enable a local model, and watch a declared
+workflow execute with real persisted state and ₹0 spent. They cannot, through anything in this branch, publish
+anything.

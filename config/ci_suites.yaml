@@ -44,8 +44,9 @@
 #   full      — everything, including the feature-shaped and provider-shaped modules. It is a
 #               superset of the other two and always runs on a push; the point of the split is that
 #               a regression in a critical rule fails in a few minutes instead of waiting the
-#               whole suite (measured 402s on 2026-12-27: every module on disk — 69 — and 1,841
-#               collected = 1,839 passed + 1 skipped + 1 xfailed), and that the
+#               whole suite (measured 416s on 2026-12-28: every module on disk — 69 — and 1,842
+#               collected = 1,840 passed + 1 skipped + 1 xfailed; the extra case over the 1,841 read on
+#               2026-12-27 is the workbench page-size guard in `test_task_api.py`), and that the
 #               fast gate is the one a reviewer watches. The newest work here is `test_task_workflow_e2e.py`:
 #               it plans the shipped eight-task manifest, drains the compiled graph through the platform's
 #               own handlers with only the provider adapters replaced, lets a named person settle the gate

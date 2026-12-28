@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -390,6 +392,55 @@ def test_the_task_paths_expose_no_verb_that_can_start_or_approve_anything(client
             # The agent monitor's own listing stays a read: it was never given command verbs, and the
             # manifest surface did not take them away.
             assert methods == ["get"], (path, methods)
+
+
+#: The board's own file, so the guard below fails with the name of the screen that broke.
+FRONTEND_SRC = Path(__file__).resolve().parents[1] / "frontend" / "src"
+
+
+def test_the_workbench_never_asks_a_task_read_for_a_page_it_refuses(client, project):
+    """A ``limit`` above a route's ceiling is a 422, which the panel shows instead of its rows.
+
+    Neither suite can see this alone: the Python tests hold the route to its own contract, the vitest
+    tests mock the helper, and the browser is the only place the two meet. So the literal page sizes the
+    client sends are read out of the frontend source and held against the schema this app publishes.
+    """
+    ceilings: dict[str, int] = {}
+    for path, item in client.app.openapi()["paths"].items():
+        if "/tasks/" not in path:
+            continue
+        for op in item.values():
+            for param in op.get("parameters", []):
+                schema = param.get("schema") or {}
+                if param.get("name") == "limit" and isinstance(schema.get("maximum"), int):
+                    ceilings[path.rstrip("/").rsplit("/", 1)[-1]] = int(schema["maximum"])
+    assert set(ceilings) >= {"artifacts", "events"}, (
+        f"the page-taking reads lost their bound, so this guard proves nothing: {ceilings}")
+
+    helpers = dict(re.findall(r"(\w+):\s*\(ident[^)]*\)\s*=>\s*\w+\(`[^`]*?/tasks/([^`?]+)",
+                              (FRONTEND_SRC / "api" / "client.ts").read_text(encoding="utf-8")))
+    assert {"artifacts", "events"} <= set(helpers), sorted(helpers)
+
+    offenders = []
+    for source in sorted(FRONTEND_SRC.rglob("*.ts*")):
+        if ".test." in source.name:
+            continue
+        for line in source.read_text(encoding="utf-8", errors="replace").splitlines():
+            for name, args in re.findall(r"api\.tasks\.(\w+)\(([^)]*)\)", line):
+                asked = re.search(r"limit:\s*(\d+)", args)
+                if asked is None:
+                    continue
+                suffix = helpers.get(name, "").rsplit("/", 1)[-1]
+                cap = ceilings.get(suffix)
+                if cap is None or int(asked.group(1)) > cap:
+                    offenders.append(f"{source.name}: api.tasks.{name} asks limit={asked.group(1)}, "
+                                     f"the route accepts at most {cap}")
+    assert offenders == [], offenders
+
+    # The bound is real in both directions, and the unqualified call the board now makes is the one the
+    # route is happy to serve.
+    assert get(client, project, "artifacts").status_code == 200
+    assert get(client, project, f"artifacts?limit={ceilings['artifacts'] + 1}").status_code == 422
 
 
 # --------------------------------------------------------------------------- refusals

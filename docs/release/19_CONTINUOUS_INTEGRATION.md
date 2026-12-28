@@ -235,8 +235,10 @@ The runner agrees with this workstation on what the suites contain, which is wha
 223.72 s** (`52158573854`), and frontend **59 tests over 15 files** with `tsc -b` clean, `vite build`
 clean and `npm audit --omit=dev` at 0 vulnerabilities. One count moves between platforms: the
 `tests/test_environment_config.py` symlink case that cannot run on this Windows workstation runs on
-Linux, so 1,841 collected reports as 1,840 passed + 1 xfailed there instead of 1,839 + 1 skipped + 1
-xfailed. Wall times do not transfer at all — 224 s against 402 s for the full tier — so the 55% ratio in
+Linux, so the current head's **1,842 collected** reports there as **1,841 passed + 1 xfailed** rather
+than 1,840 + 1 skipped + 1 xfailed (at `beced7e`, one test before the guard that added the 1,842nd case,
+the same pair of platforms produced 1,841 → 1,840 + 1 xfailed). Wall times do not transfer at all —
+224 s against 402 s for the full tier — so the 55% ratio in
 §2 belongs to this machine, not to the suites, which is why `config/ci_suites.yaml` and
 `tests/test_ci_suites.py` are written in module counts rather than seconds.
 

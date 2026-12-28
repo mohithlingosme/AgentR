@@ -782,7 +782,7 @@ export function ManifestExecution({ ident, onChanged }: { ident: string; onChang
   const board = useApi<TaskBoardView>(() => api.tasks.board(ident), [ident]);
   const graph = useApi<TaskGraphView>(() => api.tasks.graph(ident), [ident]);
   const blocked = useApi<TaskBlockedList>(() => api.tasks.blocked(ident), [ident]);
-  const artifacts = useApi<TaskArtifactsView>(() => api.tasks.artifacts(ident, { limit: 120 }), [ident]);
+  const artifacts = useApi<TaskArtifactsView>(() => api.tasks.artifacts(ident), [ident]);
   const [selected, setSelected] = useState("");
 
   const rows = board.data?.tasks ?? [];
