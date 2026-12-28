@@ -200,11 +200,14 @@ def test_a_force_killed_worker_lease_is_reclaimed_once(db, session):
     try:
         claimed = json.loads(proc.stdout.readline().strip())
         assert claimed is not None and claimed["id"] == row.id
-        subprocess.run(["taskkill", "/F", "/PID", str(proc.pid)],
-                       capture_output=True, check=False)
+        # Killed from outside, with no chance to clean up: that is the whole point of the test, and
+        # `Popen.kill()` does it on every platform (SIGKILL on POSIX, TerminateProcess on Windows).
+        # This used to shell out to Windows `taskkill`, which does not exist on the Linux runners,
+        # so the release-blocking job errored here instead of proving the reclaim.
+        proc.kill()
         proc.wait(timeout=60)
     finally:
-        if proc.poll() is None:  # pragma: no cover - the kill above always wins on Windows
+        if proc.poll() is None:  # pragma: no cover - only reached if the kill above is refused
             proc.kill()
     with db.begin() as conn:
         conn.execute(text("UPDATE run_queue SET lease_until=:p WHERE id=:i"),

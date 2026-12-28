@@ -388,6 +388,48 @@ export const api = {
       post(`/projects/${ident}/pipeline/resume`, body ?? {}),
     tasks: (ident: string, q?: Query) => get(`/projects/${ident}/tasks`, q),
   },
+  /**
+   * The declared task manifest and the run compiled from it. Nothing here decides an approval: the
+   * surface has no approve or reject verb, and `release` only re-offers work whose gate a person has
+   * already settled on `api.approvals`.
+   */
+  tasks: {
+    /** the committed document, validated and resolved against this build's real registries */
+    manifest: (ident: string) => get(`/projects/${ident}/tasks/manifest`),
+    /** the compiled graph: order, edges, gates and the declared gaps */
+    graph: (ident: string) => get(`/projects/${ident}/tasks/graph`),
+    /** a verdict on a candidate document; it plans and queues nothing */
+    validate: (ident: string, body?: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/manifest/validate`, body ?? {}),
+    /** the live run as the manifest's own 12 states, read from persisted rows */
+    board: (ident: string) => get(`/projects/${ident}/tasks/board`),
+    /** worker pools, the ceilings the claim path enforces, and who holds a lease */
+    workers: (ident: string) => get(`/projects/${ident}/tasks/workers`),
+    /** tasks that are not moving, each with the act that would move it */
+    blocked: (ident: string) => get(`/projects/${ident}/tasks/blocked`),
+    /** artifacts with the contract verdict their own output received */
+    artifacts: (ident: string, q?: Query) => get(`/projects/${ident}/tasks/artifacts`, q),
+    /** the task event stream, replayable from a cursor */
+    events: (ident: string, q?: Query) => get(`/projects/${ident}/tasks/events`, q),
+    /** one task in full: declaration, persisted row, budget, artifacts and events */
+    detail: (ident: string, code: string) =>
+      get(`/projects/${ident}/tasks/${encodeURIComponent(code)}`),
+    /** plan the declared workflow and queue it; refuses to re-plan under a live lease */
+    run: (ident: string, body?: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/run`, body ?? {}),
+    /** re-plan and wake only the gates a person has settled */
+    resume: (ident: string, body?: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/resume`, body ?? {}),
+    /** human-only: authorise another attempt; the earlier attempts stay on the row */
+    retry: (ident: string, code: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/${encodeURIComponent(code)}/retry`, body),
+    /** human-only: stop this task and the work hanging off it; an in-flight lease is left to finish */
+    cancel: (ident: string, code: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/${encodeURIComponent(code)}/cancel`, body),
+    /** human-only: put parked work back after a decision this call cannot make */
+    release: (ident: string, code: string, body: Record<string, unknown>) =>
+      post(`/projects/${ident}/tasks/${encodeURIComponent(code)}/release`, body),
+  },
   flow: {
     /** read-only: the seven phases, the next human action, and what is already on record */
     status: (ident: string) => get(`/projects/${ident}/flow`),

@@ -314,14 +314,22 @@ def _evaluate(session: Session, project: models.ResearchProject) -> dict:
         if submission is not None else "no PublicationSubmission row exists",
         weight=8, source="publication_submissions"))
 
-    artifact_count = int(session.query(models.ExportArtifact).filter(
-        models.ExportArtifact.project_id == pid).count())
+    # Only a row that names a file is evidence an export was delivered. A manifest task's contract body
+    # is stored in ``checkpoints`` and its provenance row deliberately has no path, so counting every
+    # row would let an internal record certify an export the author cannot open.
+    artifact_rows = session.execute(
+        select(models.ExportArtifact.storage, models.ExportArtifact.path)
+        .where(models.ExportArtifact.project_id == pid)).all()
+    artifact_count = sum(1 for storage, path in artifact_rows
+                         if str(storage or "") == "file" or str(path or "").strip())
+    body_count = len(artifact_rows) - artifact_count
     export_step = _pipeline_step_status(project, "S37-exports")
     exports_ok = artifact_count > 0 or export_step == "COMPLETED"
     checks.append(_check(
         "exports_delivered", "Export artefacts were produced",
         "PASS" if exports_ok else "NOT_RUN",
-        f"{artifact_count} ExportArtifact row(s); S37-exports status={export_step or 'not run'}",
+        f"{artifact_count} file-backed ExportArtifact row(s), {body_count} task-body row(s) not "
+        f"counted; S37-exports status={export_step or 'not run'}",
         weight=5, source="export_artifacts, settings_overrides.pipeline"))
 
     disclosure = disclosure_snapshot(session, project)

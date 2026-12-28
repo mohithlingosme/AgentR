@@ -40,6 +40,8 @@ export type ApprovalGate =
   | "TOPIC_SELECTION"
   | "ORIGINALITY_CONCLUSION"
   | "DISPUTED_INTERPRETATION_SETTLED"
+  | "PRIMARY_AUTHORITY_REVIEW"
+  | "RESEARCH_GAP_AND_CONTRIBUTION"
   | "HUMAN_SUBJECTS"
   | "FINAL_MANUSCRIPT"
   | "JOURNAL_SELECTION"
@@ -1623,6 +1625,8 @@ export interface AgentsView extends Envelope {
 export interface ModelCallRow {
   id?: number;
   agent: string;
+  /** `research_tasks.code` of the manifest task that made this call; empty for a call no task owns. */
+  task?: string;
   purpose: string;
   backend: string;
   model: string;
@@ -2803,4 +2807,403 @@ export interface EnvironmentRestartStatusView extends Envelope {
   invalid: string[];
   message: string;
   note: string;
+}
+
+// ------------------------------------------------------- tasks.py (manifest orchestration)
+
+/**
+ * The manifest's own twelve states (`domain/task_states.MANIFEST_STATES`), which are finer than
+ * `TaskStatus`: a step a worker is holding is `claimed`, and a step stopped by policy is `blocked`
+ * with the reason on its event. `string & {}` stays on the union because a document from a newer
+ * backend may declare a state this build has never seen — the board must render it, not drop the row.
+ */
+export type ManifestState =
+  | "pending"
+  | "ready"
+  | "claimed"
+  | "running"
+  | "validating"
+  | "blocked"
+  | "retry_wait"
+  | "needs_human_review"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  | (string & {});
+
+/** One thing the document asks for that this build cannot honour. Never omitted, never a pass. */
+export interface TaskGapRow extends Record<string, unknown> {
+  kind: string;
+  code: string;
+  task_id?: string;
+  detail?: string;
+}
+
+/** A requested tool resolved against the adapters and vendor registry that actually exist. */
+export interface TaskToolRow extends Record<string, unknown> {
+  tool: string;
+  kind: string;
+  status: "available" | "gated" | "unavailable" | (string & {});
+  backing: string;
+  provider_ids: string[];
+  gate: string;
+  note: string;
+}
+
+/** A declared agent role mapped onto the registered roster, with the code that proves the mapping. */
+export interface TaskRoleRow extends Record<string, unknown> {
+  role: string;
+  agent: string;
+  kind: string;
+  available: boolean;
+  evidence: string;
+  note: string;
+}
+
+/**
+ * Ceilings as the document wrote them. `declared` names the four counters it actually set: each defaults
+ * to 0, so without it "0 external requests" (a rule) and "left alone" (no rule) look alike. Money needs
+ * no such marker, which is why `cost_limit` is absent from `declared` — a null there already means unset.
+ */
+export interface TaskBudgetCeilings extends Record<string, unknown> {
+  max_model_calls: number;
+  max_input_tokens: number;
+  max_output_tokens: number;
+  max_external_requests: number;
+  cost_limit: number | null;
+  currency: string;
+  declared: string[];
+}
+
+export interface TaskDeclaration extends Record<string, unknown> {
+  task_id: string;
+  name: string;
+  task_type: string;
+  priority: string;
+  base_step_code: string;
+  step: Record<string, unknown>;
+  dependencies: { task_id: string; required_output: string; condition: string }[];
+  worker_pool: string;
+  max_parallel_instances: number;
+  idempotency_key: string;
+  inputs: Record<string, unknown>[];
+  output_contract: {
+    artifact_type: string;
+    format: string;
+    required_fields: string[];
+    declared_not_emitted: Record<string, string>;
+  };
+  quality_checks: Record<string, unknown>[];
+  acceptance_criteria: string[];
+  tools: TaskToolRow[];
+  roles: TaskRoleRow[];
+  gate: Record<string, unknown>;
+  prohibited_actions: string[];
+  budget: TaskBudgetCeilings;
+  failure_policy: Record<string, unknown>;
+  gap_count: number;
+}
+
+export interface TaskManifestDocument extends Record<string, unknown> {
+  accepted: boolean;
+  schema_version: string;
+  manifest_version: string;
+  manifest_type: string;
+  workflow: Record<string, unknown>;
+  defaults: Record<string, unknown>;
+  policies: Record<string, string>;
+  runtime_state_contract: Record<string, unknown>;
+  observability: Record<string, unknown>;
+  task_count: number;
+  counts: Record<string, number>;
+  tasks: TaskDeclaration[];
+  gaps: TaskGapRow[];
+  rejection_codes: string[];
+}
+
+/** `status: "rejected"` carries this instead of a plan; the board renders it rather than hiding it. */
+export interface TaskRejection extends Record<string, unknown> {
+  code: string;
+  message: string;
+  kind: string;
+  request_id?: string;
+  detail?: string;
+}
+
+export interface TaskManifestView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  manifest?: TaskManifestDocument;
+  error?: TaskRejection;
+  note?: string;
+}
+
+export interface TaskGraphView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  graph?: {
+    workflow_id: string;
+    entry: string[];
+    terminal: string[];
+    order: string[];
+    edges: { from: string; to: string }[];
+    nodes: TaskDeclaration[];
+    gaps: TaskGapRow[];
+  };
+  gates?: Record<string, unknown>[];
+  platform_states?: ManifestState[];
+  error?: TaskRejection;
+  note?: string;
+}
+
+export interface TaskValidateView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  valid: boolean;
+  project: string;
+  count: number;
+  manifest?: TaskManifestDocument;
+  gaps?: TaskGapRow[];
+  actor?: string;
+  actor_kind?: string;
+  performs_gated_action?: boolean;
+  error?: TaskRejection;
+  note?: string;
+}
+
+/**
+ * One declared task as the run currently stands it. Every field is a persisted row, not a guess.
+ *
+ * Named apart from the older `TaskRow` above, which describes a pipeline step of the 47-step runner and
+ * shares only its English name with this: same field names there mean the engine's row, not the
+ * manifest's. Two shapes under one identifier would merge into one interface requiring both, so neither
+ * route's rows would satisfy it.
+ */
+export interface ManifestTaskRow extends Record<string, unknown> {
+  task_id: string;
+  name: string;
+  task_type: string;
+  worker_pool: string;
+  max_parallel_instances: number;
+  manifest_state: ManifestState;
+  task_status: string;
+  queue_state: string;
+  queue_owner: string;
+  attempt: number;
+  attempts: number;
+  max_attempts: number;
+  error: string;
+  cost_inr: number;
+  estimated_cost_inr: number;
+  gate: string;
+  gate_required: boolean;
+  ready: boolean;
+  blockers: string[];
+  dependencies: string[];
+  required_outputs: { task_id: string; required_output: string; condition: string }[];
+  artifact_type: string;
+  gap_count: number;
+  started_at: string;
+  finished_at: string;
+  /**
+   * Only on `/tasks/blocked`. A gate or a spent budget gives one sentence; a plain block gives the
+   * blocker list, so the same field arrives as either a string or an array of them.
+   */
+  needs?: string | string[];
+}
+
+export interface TaskBoardView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  run?: FlowRunView | null;
+  platform_states?: ManifestState[];
+  states?: Partial<Record<ManifestState, number>>;
+  tasks?: ManifestTaskRow[];
+  ready_count?: number;
+  waiting_human?: string[];
+  gaps?: TaskGapRow[];
+  error?: TaskRejection;
+  note?: string;
+}
+
+/** A worker holding a lease. An expired one is what the reclaim sweep takes back, not a dead task. */
+export interface TaskLeaseHolder extends Record<string, unknown> {
+  task_id: string;
+  owner: string;
+  state: string;
+  attempt: number;
+  lease_until: string;
+  lease_expired: boolean;
+  heartbeat_at: string;
+}
+
+export interface TaskPoolRow extends Record<string, unknown> {
+  pool: string;
+  /** what the claim path refuses to exceed, computed by the same function the worker calls */
+  capacity: number;
+  declared: number;
+  active: number;
+  queued: number;
+  waiting_approval: number;
+  held_by: TaskLeaseHolder[];
+  rows: number;
+}
+
+export interface TaskWorkersView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  run?: FlowRunView | null;
+  pools?: TaskPoolRow[];
+  active?: number;
+  rows?: number;
+  threads?: number;
+  per_task_instances?: Record<string, number>;
+  worker_threads_live?: number;
+  worker_threads?: Record<string, unknown>[];
+  error?: TaskRejection;
+  note?: string;
+}
+
+export interface TaskBlockedList extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  run?: FlowRunView | null;
+  tasks?: ManifestTaskRow[];
+  human_only?: string[];
+  error?: TaskRejection;
+  note?: string;
+}
+
+export interface TaskArtifactRow extends Record<string, unknown> {
+  id: number;
+  task_id: number | null;
+  task_code: string;
+  kind: string;
+  artifact_type: string;
+  storage: string;
+  ref: string;
+  path: string;
+  sha256: string;
+  bytes: number;
+  generated_by: string;
+  created_at: string;
+  contract_ok: boolean;
+  /** false means the output exists but does not hold what its contract declared, so dependents stay blocked */
+  pass_to_dependents: boolean;
+  missing_fields: string[];
+  declared_not_emitted: string[];
+  failed_checks: Record<string, unknown>[];
+  checkpoint_version: number | null;
+}
+
+export interface TaskArtifactsView extends Envelope {
+  status: string;
+  project: string;
+  count: number;
+  artifacts?: TaskArtifactRow[];
+  contract_ok_count?: number;
+  error?: TaskRejection;
+  note?: string;
+}
+
+/** One entry of the task event stream — the eleven audit fields, as columns, replayable by id. */
+export interface TaskEventRow extends Record<string, unknown> {
+  event_id: string;
+  task_instance_id: string;
+  project_id: number;
+  agent_role: string;
+  agent_version: string;
+  timestamp: string;
+  actor_type: string;
+  action: string;
+  input_artifact_ids: string[];
+  output_artifact_ids: string[];
+  policy_decision: string;
+  cursor: number;
+  queue_id: number;
+  detail: Record<string, unknown>;
+}
+
+export interface TaskEventsView extends Envelope {
+  status: string;
+  project: string;
+  count: number;
+  events?: TaskEventRow[];
+  after?: number;
+  has_more?: boolean;
+  error?: TaskRejection;
+  note?: string;
+}
+
+export interface TaskBudgetView extends Record<string, unknown> {
+  ceilings: TaskBudgetCeilings;
+  used: {
+    model_calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    external_requests: number;
+  };
+  cost_inr: number;
+  halted_by: Record<string, unknown>;
+  /** what an unset ceiling means, in the backend's words: unset is not unlimited */
+  unset_means: string;
+}
+
+export interface TaskDetailView extends Envelope {
+  status: "ok" | "rejected" | (string & {});
+  project: string;
+  count: number;
+  run?: FlowRunView | null;
+  task?: ManifestTaskRow;
+  declared?: TaskDeclaration;
+  budget?: TaskBudgetView;
+  row?: Record<string, unknown>;
+  artifacts?: TaskArtifactRow[];
+  events?: TaskEventRow[];
+  error?: TaskRejection;
+  note?: string;
+}
+
+/** A command that was carried out: the run it planned, and what it promises not to have done. */
+export interface TaskRunView extends Envelope {
+  status: string;
+  created?: boolean;
+  run?: Record<string, unknown>;
+  workflow?: string;
+  planned?: number;
+  ready?: { task_id: string; worker_pool: string; max_parallel_instances: number; queue_id: number; enqueued: boolean }[];
+  gaps?: number;
+  released?: string[];
+  resumed?: boolean;
+  waiting_human?: string[];
+  ready_now?: string[];
+  worker_threads_live?: number;
+  performs_gated_action?: boolean;
+  guarantee?: string;
+  actor?: string;
+  actor_kind?: string;
+  project?: string;
+  note?: string;
+}
+
+export interface TaskCommandView extends Envelope {
+  status: string;
+  task_id?: string;
+  state?: ManifestState;
+  changed?: boolean;
+  leases_released?: number;
+  left_to_finish?: number[];
+  dependents_blocked?: string[];
+  attempts?: number;
+  queue_id?: number;
+  enqueued?: boolean;
+  reopened?: string[];
+  performed_action?: boolean;
+  error?: TaskRejection;
+  note?: string;
 }

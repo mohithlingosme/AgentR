@@ -7,7 +7,8 @@ essential integration or migration tests*.
 Every number below was measured on this checkout. The run-set table in §2 and the type ratchet in §3
 were re-measured on 2026-12-19 after the LRAI-SEC-001 egress, LRAI-SEC-002 prompt-isolation and
 LRAI-SEC-005 agent-privilege work; the rest is from 2026-12-18. Where
-a claim could not be measured from inside the repository, it says so instead of guessing.
+a claim could not be measured from inside the repository, it says so instead of guessing. §6.1 is
+from 2026-12-27 and is the only section that quotes a runner rather than this workstation.
 
 ## 1. Baseline audit (TASK-01)
 
@@ -103,7 +104,7 @@ Triggers are documented in the workflow header: every push and every pull reques
 added code and needed the debt held flat, not the ceiling raised). The ceiling moved for the first time in this pass, with the reason written into `scripts/check_types.py` rather than into a commit message nobody reads. A fictional "mypy clean" step would have been switched off on day one. |
 | Frontend | `frontend` | `npm ci`, `npm run typecheck`, `npm run test`, `npm run build` | green locally, re-measured 2026-12-20: `tsc -b` clean, vitest 42 tests over 13 files passed (warm re-run 5.44 s), `vite build` clean (3.63 s) |
 | Migrations | `migrations` | dry-run → apply → re-apply → dry-run on a scratch `LRP_DATABASE_PATH`, asserting `pending steps:`, `blocked: none`, `nothing (already recorded)`, then `tests/test_migrations.py` | green on a scratch database; **never rehearsed against the live file** |
-| Security scans | `frontend` (`npm audit --omit=dev --audit-level=high`), `dependency-advisories` (pip-audit, advisory) | see §6 | npm: 0 production vulnerabilities at high+; pip-audit run locally 2026-12-20: no known vulnerabilities (`pip-audit 2.10.1`); CI job still advisory |
+| Security scans | `frontend` (`npm audit --omit=dev --audit-level=high`), `dependency-advisories` (pip-audit, advisory) | see §6 | npm: 0 production vulnerabilities at high+, and the job is green on the hosted runner. pip-audit: **the runner found one advisory the local run did not** — `pillow 13.0.0`, `CVE-2026-137940`, no fix version listed (run `52156516486`, 2026-12-27). The local run of 2026-12-20 reported none because that advisory did not exist then. Job stays advisory, see §6 |
 
 The migration sequence found one honesty defect that is fixed in the tree: `python -m
 legalresearch.cli migrate --dry-run` used to print `applied now` for steps it had not applied. It now
@@ -172,22 +173,141 @@ contract-smoke · critical-guard · backend-full · affected-cross-module · mig
 
 `dependency-advisories` is `continue-on-error: true` on purpose. `pip-audit` was run locally for
 LRAI-TST-007 (2026-12-20) and reported no known vulnerabilities (`pip-audit 2.10.1`,
-`.run/tst007_pip_audit_final.txt`), and `npm audit --omit=dev` reported 0 vulnerabilities, but the
-CI job has not yet run on a hosted runner; a blocking gate nobody has seen pass is a gate that gets
-deleted on its first red. The findings are uploaded, and turning it mandatory is a one-line change
-with a triaged `config/ci_audit_ignores.txt` behind it. Static scanner results are not proof of
-source-rights enforcement or prompt-injection resistance; those are evidenced by the fail-closed
-lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
+`.run/tst007_pip_audit_final.txt`), and `npm audit --omit=dev` reported 0 vulnerabilities. The job
+has since run on a hosted runner, and the first thing it surfaced there was a new advisory: **1
+known vulnerability in 1 package, `pillow 13.0.0`, `CVE-2026-137940`, with no fix version listed**
+(run `52156516486`, 2026-12-27). That is the argument for the job being advisory rather than silent —
+and it is filed here rather than triaged away, because an untriaged advisory in an imaging dependency
+is exactly what a blocking gate would have buried on its first red. A blocking gate nobody has seen
+pass is a gate that gets deleted on its first red. The findings are uploaded, and turning it
+mandatory is a one-line change with a triaged `config/ci_audit_ignores.txt` behind it. Static
+scanner results are not proof of source-rights enforcement or prompt-injection resistance; those are
+evidenced by the fail-closed lifecycle and adversarial tests (see `10_RIGHTS_SARRE_REPORT.md` §9 and
 `13_SECURITY_THREAT_MODEL.md` §7).
+
+### 6.1 The hosted runner verdict (2026-12-27 → 2026-12-28)
+
+Nineteen runs on `ubuntu-latest`, python 3.11.18, all read from the runner's own job logs:
+
+| Run | Ref | contract-smoke | critical-guard | backend-full | affected | migrations | frontend | advisories | evidence |
+|---|---|---|---|---|---|---|---|---|---|
+| `52090229938` | push `main` @ `600b2ff` | pass | **fail** | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52156468416` | push `feat/task-manifest-orchestration` @ `9096933` | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52156516486` | PR #1 (same head) | pass | pass | **fail** | **fail** | pass | pass | pass | **fail** |
+| `52158573854` | PR #1 @ `beced7e` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52158569082` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52159566534` | PR #1 @ `760d62c` | pass | pass | cancel | cancel | pass | pass | pass | **fail** |
+| `52159561489` | push (same head) | pass | pass | cancel | cancel | pass | pass | pass | **fail** |
+| `52159985623` | PR #1 @ `8c06363` | pass | cancel | cancel | cancel | pass | pass | pass | **fail** |
+| `52159979098` | push (same head) | cancel | cancel | cancel | cancel | pass | pass | pass | **fail** |
+| `52160214855` | PR #1 @ `e29f346` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52160210547` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52161813088` | PR #1 @ `f6397d4` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52161806665` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52162697406` | PR #1 @ `c255078` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52162692783` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52230132945` | PR #1 @ `38f412b` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52230128272` | push (same head) | pass | pass | pass | pass | pass | **fail** | pass | **fail** |
+| `52232357046` | PR #1 @ `8269214` | pass | pass | pass | pass | pass | pass | pass | pass |
+| `52232350902` | push (same head) | pass | pass | pass | pass | pass | pass | pass | pass |
+
+The four middle rows are **not** regressions and must not be read as one. `.github/workflows/ci.yml:31-33`
+sets `concurrency.group: ci-${{ github.ref }}` with `cancel-in-progress: true`, so each new push aborts
+the run still in flight on the same ref — visible here as jobs that were cancelled partway, one of them
+after `contract-smoke` had already passed. `evidence` then reports failure for a reason that is correct
+and easy to misread: §6 makes it fail when a mandatory job *did not pass*, and a cancelled job did not
+pass. Two commits of markdown-only edits (`760d62c`, `8c06363`) were caught by their own follow-on push
+this way, and the branch heads at `e29f346`, `f6397d4` and `c255078` were run clean on both events. The
+practical rule for anyone reading this table from the Actions tab: **a red `evidence` with cancelled
+siblings is an interrupted run, not a broken build** — the last green pair above is the verdict for the
+code it ran.
+
+The final row is a different animal and is recorded as such: **the same commit went green on the
+`pull_request` event and red on the `push` event**, with no cancellation anywhere in the red run. Seven
+of its eight jobs passed; `frontend` failed in its "Component tests" step on one case, and `evidence`
+then failed for the correct reason — a mandatory job did not pass. The case is
+`src/pages/EnvironmentConfiguration.test.tsx > EnvironmentConfiguration page > validates a candidate
+value without writing it`, which selects `true` in the "Allow paid APIs" dropdown, presses *validate*, and
+asserts the outgoing call carries `"true"`. The runner recorded exactly one call carrying `"false"`: the
+server's value, meaning the click's handler read state before the edit had registered. Nothing in
+`38f412b` touches that page, that test, or anything they import — the dropdown, the card and the case all
+come from the repository's first commit (`ef4a647`) and are identical on `main`, where this job has been
+passing. Attempts to reproduce it here: 12 runs of the file alone, 5 runs of the whole frontend suite,
+and 6 more runs of the file while two full suites competed for the CPU — 23 green passes, 0 failures. The
+`frontend` job has run eighteen times on this branch: sixteen green, one cancelled by its own follow-on
+push, this one red.
+
+No assertion was changed, skipped, or retried into silence. The case cannot be made deterministic from the
+test side without lying: the component keeps the edited value in local state (`draft`) and renders no
+visible echo of it (`dirty` at [EnvironmentConfiguration.tsx:86](../../frontend/src/pages/EnvironmentConfiguration.tsx)
+is read only by the reset effect at `:91`), so a test has nothing to wait on between the change and the
+click other than the call itself — which is what the case is asserting. What this does mean is that the
+`frontend` job is **not yet trustworthy as a merge gate on a 2-core runner**, and the row above must be read
+with its sibling event run beside it. The two rows that follow it are that reading: the commit that
+documented this flake (`8269214`) ran the case green on **both** of its events, which is what an
+intermittent looks like and not what a regression looks like. It is carried as a limitation
+(`17_KNOWN_LIMITATIONS.md` item 18) rather than as a threshold, a retry or a skip.
+
+One structural note about this table, so nobody mistakes its last row for the branch's state: **a run cannot
+be logged in the commit that produces it.** The rows end at the last pair whose runner logs already exist,
+and the head carrying this sentence has its own pair pending by construction; read it from
+[the Actions tab for this branch](https://github.com/mohithlingosme/AgentR/actions/branches/feat/task-manifest-orchestration)
+rather than assuming the absence of a row means a failure.
+
+`main` collected **1,500 backend tests: 1,493 passed, 1 xfailed, 6 failed**
+(`.run/main_backend_full.log`). Those six are two defects, not six:
+`tests/test_run_queue.py::test_a_force_killed_worker_lease_is_reclaimed_once` called `taskkill`,
+which does not exist on Linux, and five cases in `tests/test_local_ai.py` asserted against
+`PROJECT_ROOT/.env`, which a runner does not have (`.run/hosted_backend.log` records each
+`where False = exists()` and the spawned checker's `settings source: no .env file — defaults`
+followed by `assert 2 == 0`). The §2 table was measured on Windows, so it could not have found
+either. Both are fixed on the feature branch: `proc.kill()` + `proc.wait()` for the kill (every
+assertion below it unchanged), and `config/test_local_ai.env` + `LRP_TEST_ENV_FILE` for the
+configuration, with the child process now handed the same file the in-process cases read through
+`_script_env` in `tests/test_local_ai.py`. `critical-guard` green on Linux is the runner-side proof
+of the first fix. The second fix landed in `beced7e`, and both runs of that commit — `52158573854` for
+the pull request and `52158569082` for the push — are green on **all eight jobs**, including `evidence`,
+which fails when a mandatory job did not pass. No assertion was weakened, skipped or deleted in either
+fix — the property under test ("a populated local-AI configuration selects local inference and keeps
+every money control shut") is now checked against a configuration the runner actually has.
+
+The runner agrees with this workstation on what the suites contain, which is what the contract is for.
+At `beced7e` (**`52158573854`**): **smoke 216 passed in 15.48 s, critical 1,003 passed in 154.86 s, full
+1,840 passed + 1 xfailed in 223.72 s**, and frontend **59 tests over 15 files** with `tsc -b` clean,
+`vite build` clean and `npm audit --omit=dev` at 0 vulnerabilities. Re-measured at the current head
+**`38f412b`** (`52230132945`, the green event of that pair): **smoke 216 in 16.96 s, critical 1,003 in
+164.99 s, full 1,841 passed + 1 xfailed in 215.52 s, frontend 59 over 15 files** — so the guard that added
+the 1,842nd case reached Linux as a passing case, exactly as §6.1's platform note predicts. One count moves
+between platforms: the
+`tests/test_environment_config.py` symlink case that cannot run on this Windows workstation runs on
+Linux, so the current head's **1,842 collected** reports there as **1,841 passed + 1 xfailed** rather
+than 1,840 + 1 skipped + 1 xfailed (at `beced7e`, one test before the guard that added the 1,842nd case,
+the same pair of platforms produced 1,841 → 1,840 + 1 xfailed). Wall times do not transfer at all —
+224 s against 402 s for the full tier — so the 55% ratio in
+§2 belongs to this machine, not to the suites, which is why `config/ci_suites.yaml` and
+`tests/test_ci_suites.py` are written in module counts rather than seconds.
 
 ## 7. Honest limitations of this work package
 
-1. **The workflow has never executed.** Nothing here has been pushed; `origin/main` is at `b364cad`
-   and the remote has zero runs. Every green line above is a local measurement of the same commands,
-   on Windows, not a runner log. A Linux runner may surface path-, locale- or timing-dependent
-   differences; the first real run is the evidence for those.
-2. **No push, no protection change, no gate approval was performed.** Enabling required checks and
-   pushing `.github/workflows/ci.yml` are owner actions.
+1. **The workflow runs on a hosted runner, and it found what Windows could not.** §6.1 records nineteen
+   runs across 2026-12-27 and 2026-12-28 — eleven green, three red for the two real platform defects below,
+   four interrupted by their own follow-on push (which the aggregator prints as an `evidence` failure rather
+   than as a cancellation), and one pair where the *same commit* was green on `pull_request` and red on
+   `push` because a pre-existing frontend case missed an edit-registration race under the runner's timing;
+   both events of the next commit ran that case green.
+   `main` @ `600b2ff` went red on `critical-guard`, `backend-full`,
+   `affected-cross-module` and `evidence` for two platform assumptions in the suite (`taskkill`, and
+   tests that read the operator's `.env`); both are closed, and `feat/task-manifest-orchestration` is
+   green on all eight jobs at `beced7e` (code) and again at `e29f346`, `f6397d4`, `c255078`, `38f412b`
+   (markdown and a one-line client fix, whose push event carries the flake above) and at the current head
+   `8269214`. The §2 wall times and the §3 "status today" column remain **local**
+   Windows measurements and are slower than the runner's, not faster; the runner's own numbers are in
+   §6.1. `main` itself is still red until this branch merges, and a runner can still surface locale- or
+   timing-dependent differences that no local run predicts — the last row of §6.1 is one, and it is the
+   reason "CI is green" is not the same claim as "the app is ready".
+2. **Branch protection was not changed and no gate was approved.** Pushing the branch and opening
+   pull request #1 are done; making the seven checks in §6 required is an owner action, `main` is
+   still unprotected, so a red build remains advisory rather than blocking.
 3. **Type debt is frozen, not paid:** 746 mypy errors, comparable only across identical mypy 1.18.2.
 4. **No curated Python lockfile.** CI installs from range pins and uploads `pip freeze` as provenance
    instead; reproducing an old build exactly therefore needs that artefact, not the manifest.

@@ -3,7 +3,9 @@
 A stub server on loopback speaks Ollama's `/api/generate` and `/api/tags` contract, so the requests
 travel through `requests`, sockets and JSON parsing the way they do in production. What is proven:
 
-* the populated `.env` loads, selects local inference only, and keeps the money controls intact;
+* the configuration file the app loads — `.env` on a workstation, the committed
+  `config/test_local_ai.env` under CI (see `ENV_FILE`) — selects local inference only and keeps the
+  money controls intact, and that committed file carries no credential of any kind;
 * the gateway's payload shape, response parsing, token capture and model identification;
 * each failure mode reports itself as itself — model not installed, timeout, unreachable, empty,
   unparsable JSON (with the one repair retry), a malformed body;
@@ -50,6 +52,22 @@ from legalresearch.llm.gateway import (
 
 MODEL = "qwen2.5:7b-instruct"
 HUMAN = {"X-Actor": "Meera Krishnan", "X-Actor-Kind": "USER"}
+
+#: Which configuration file the `.env`-shaped assertions below read.
+#:
+#: On a workstation this is the operator's own `.env`, which is the whole point: the file the app
+#: really loads is the file that gets held to "local inference only, every money control intact".
+#: A CI runner has no `.env` — and must not fabricate one in the workspace it is testing — so
+#: `LRP_TEST_ENV_FILE` repoints the identical assertions at the committed, secret-free
+#: `config/test_local_ai.env`. Nothing is skipped or softened: same keys, same expected values.
+#:
+#: Resolved through `os.environ` in this module rather than through `Settings`, so the isolation
+#: `tests/conftest.py` sets up (no operator file visible to the rest of the suite) stays intact.
+ENV_FILE = Path(os.environ.get("LRP_TEST_ENV_FILE") or (PROJECT_ROOT / ".env"))
+
+#: The committed fixture, by path rather than through the resolver: the no-secrets guard below is a
+#: statement about a file in the repository, and it must hold even on a workstation using its `.env`.
+TEST_ENV_FILE = PROJECT_ROOT / "config" / "test_local_ai.env"
 
 #: The outcome words an agent may report. Anything else means a new status escaped into the
 #: dashboard, which is what `test_agent_roster.py` guards too — repeated here because this file
@@ -269,9 +287,9 @@ def gateway_for(settings: Settings) -> LLMGateway:
 # ============================================================ the .env file itself (§2, §8)
 
 def test_the_populated_env_file_selects_local_inference_only():
-    """The mandatory deliverable: read the real file the app reads, and check what it says."""
-    env_file = PROJECT_ROOT / ".env"
-    assert env_file.exists(), "Phase 2 requires a populated .env, not only .env.example"
+    """The mandatory deliverable: read the file the app reads, and check what it says."""
+    env_file = ENV_FILE
+    assert env_file.exists(), "a populated configuration file is required, not only .env.example"
     s = Settings(_env_file=env_file)
     assert s.llm_backend == "ollama"
     assert s.ollama_base_url == "http://127.0.0.1:11434"
@@ -285,7 +303,7 @@ def test_the_populated_env_file_selects_local_inference_only():
 
 
 def test_the_populated_env_file_keeps_every_money_control():
-    s = Settings(_env_file=PROJECT_ROOT / ".env")
+    s = Settings(_env_file=ENV_FILE)
     assert s.currency == "INR"
     assert s.default_project_budget_inr == 200.0
     assert s.default_paid_api_budget_inr == 0.0
@@ -300,15 +318,20 @@ def test_the_populated_env_file_keeps_every_money_control():
     assert s.enable_zotero is False
 
 
-@pytest.mark.parametrize("name", [".env", ".env.example"])
-def test_no_variable_in_the_dotenv_files_names_a_setting_that_does_not_exist(name):
+#: Both files are checked under the name they carry, so a defect still names the file it lives in.
+#: Only the `.env` entry follows the resolver; the example file is a repository artifact either way.
+DOTENV_FILES = [(".env", ENV_FILE), (".env.example", PROJECT_ROOT / ".env.example")]
+
+
+@pytest.mark.parametrize("name, path", DOTENV_FILES)
+def test_no_variable_in_the_dotenv_files_names_a_setting_that_does_not_exist(name, path):
     """A setting the class does not have is a comment, not a configuration.
 
     Catching it here is cheaper than discovering it in production: `extra="ignore"` means an
     invented or renamed variable is dropped without a sound, so a typo would silently leave the
     default in force while the file claimed otherwise.
     """
-    text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
     fields = {f.lower() for f in Settings.model_fields}
     unknown = []
     for line in text.splitlines():
@@ -319,12 +342,12 @@ def test_no_variable_in_the_dotenv_files_names_a_setting_that_does_not_exist(nam
             unknown.append(f"{key}: not prefixed")
         elif key[4:].lower() not in fields:
             unknown.append(key)
-    assert unknown == []
+    assert unknown == [], f"undeclared setting in {name}: {unknown}"
 
 
-@pytest.mark.parametrize("name", [".env", ".env.example"])
-def test_the_llm_block_has_no_duplicate_keys(name):
-    text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+@pytest.mark.parametrize("name, path", DOTENV_FILES)
+def test_the_llm_block_has_no_duplicate_keys(name, path):
+    text = path.read_text(encoding="utf-8")
     keys = [line.split("=", 1)[0].strip() for line in text.splitlines()
             if not line.lstrip().startswith("#") and line.strip()]
     assert len(keys) == len(set(keys)), f"duplicated setting in {name}: " \
@@ -351,14 +374,44 @@ def test_the_real_env_file_does_not_break_settings_construction():
     """`create_app()` and `get_settings()` both build Settings with no arguments."""
     from legalresearch.config import Settings as S
 
-    assert S(_env_file=PROJECT_ROOT / ".env").allow_upload_extensions
+    assert S(_env_file=ENV_FILE).allow_upload_extensions
     assert S(_env_file=PROJECT_ROOT / ".env.example").llm_backend == "none", \
         "the example file keeps the no-model default; only the operator's .env opts in"
 
 
 def test_process_environment_beats_the_dotenv_file(monkeypatch):
     monkeypatch.setenv("LRP_OLLAMA_MODEL", "tinyllama:1.1b")
-    assert Settings(_env_file=PROJECT_ROOT / ".env").ollama_model == "tinyllama:1.1b"
+    assert Settings(_env_file=ENV_FILE).ollama_model == "tinyllama:1.1b"
+
+
+def test_the_committed_test_configuration_carries_no_credential():
+    """`config/test_local_ai.env` is committed, so it must be publishable in every direction.
+
+    The suite is allowed to read a real configuration file, and CI needs one; what it must not need
+    is the operator's secrets. This is the guard that keeps the substitution honest: any key that
+    exists to hold a secret stays empty, and no value anywhere looks like a token someone pasted.
+    The operator's own `.env` is not checked here — it is expected to hold secrets and is not
+    committed.
+    """
+    text = TEST_ENV_FILE.read_text(encoding="utf-8")
+    # Suffixes, not substrings: `Settings.public_dict()` masks on containment, which is right for a
+    # display path and wrong here — `LRP_LLM_MAX_OUTPUT_TOKENS` and `LRP_API_REQUIRE_KEY` name a
+    # count and a switch, not a secret. A key whose *name* ends in one of these holds a credential.
+    secret_suffixes = ("_API_KEY", "_ACCESS_KEY", "_API_TOKEN", "_TOKEN", "_SECRET", "_PASSWORD",
+                       "_PASSWD", "_CREDENTIAL", "_PRIVATE_KEY")
+    filled = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        key = key.upper()
+        if key.endswith(secret_suffixes) or key == "LRP_RESEARCHER_EMAIL":
+            if value:
+                filled.append(key)
+        assert not value.startswith(("sk-", "ghp_", "Bearer ")), f"pasted credential in {key}"
+        assert "://" not in value or value.split("://", 1)[1].split("@")[0].startswith(
+            ("127.0.0.1", "localhost")), f"non-loopback endpoint in the committed file: {line}"
+    assert filled == [], f"committed configuration names a secret: {filled}"
 
 
 # ================================================== transport against a speaking endpoint
@@ -978,12 +1031,29 @@ def test_the_settings_route_describes_the_model_path_without_a_key(env):
     assert body["flags"]["openai_compatible_api_key"] in ("", "***configured***")
 
 
+def _script_env(stub) -> dict:
+    """The environment handed to a spawned checker: the configuration under test, plus the stub.
+
+    ``scripts/check_local_ai.py`` takes no dotenv-path argument -- it reads whatever ``.env`` the
+    repository happens to have, exactly as the shipped application does. On a runner with no such
+    file the script sees compiled defaults, reports ``LRP_LLM_BACKEND='none'`` and exits 2 for a
+    reason that has nothing to do with what this test is about. So the configuration is passed to the
+    child through the process environment instead, which is the other source every setting is
+    addressed by, from the same file the in-process cases read. The assertions below then hold for
+    any machine, and stay about what the checker does with a populated local-AI configuration.
+    """
+    from dotenv import dotenv_values
+
+    configured = {k: v for k, v in dotenv_values(str(ENV_FILE)).items() if v is not None}
+    configured.update({"LRP_OLLAMA_BASE_URL": stub_url(stub),
+                       "LRP_OLLAMA_TIMEOUT_SECONDS": "5",
+                       "PYTHONIOENCODING": "utf-8"})
+    return {**os.environ, **configured}
+
+
 def test_the_health_check_script_passes_against_the_stub(stub):
     """The deliverable runs as a real process and reports what it actually contacted."""
-    env_vars = {**os.environ,
-                "LRP_OLLAMA_BASE_URL": stub_url(stub),
-                "LRP_OLLAMA_TIMEOUT_SECONDS": "5",
-                "PYTHONIOENCODING": "utf-8"}
+    env_vars = _script_env(stub)
     proc = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "check_local_ai.py")],
                           cwd=str(PROJECT_ROOT), env=env_vars, capture_output=True, text=True,
                           timeout=180)
@@ -997,8 +1067,7 @@ def test_the_health_check_script_passes_against_the_stub(stub):
 
 def test_the_health_check_script_names_the_missing_model(stub):
     stub.tags = ["somethingelse:latest"]
-    env_vars = {**os.environ, "LRP_OLLAMA_BASE_URL": stub_url(stub),
-                "LRP_OLLAMA_TIMEOUT_SECONDS": "5", "PYTHONIOENCODING": "utf-8"}
+    env_vars = _script_env(stub)
     proc = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "check_local_ai.py")],
                           cwd=str(PROJECT_ROOT), env=env_vars, capture_output=True, text=True,
                           timeout=180)

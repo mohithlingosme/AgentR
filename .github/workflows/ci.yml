@@ -39,6 +39,12 @@ env:
   PYTHON_VERSION: "3.11"
   NODE_VERSION: "22"
   LRP_HOME: ${{ github.workspace }}/.ci-home
+  # `tests/test_local_ai.py` holds a real configuration file to the money controls. A runner has no
+  # operator `.env` — and must not write one into the tree it is testing — so it points the same
+  # assertions at the committed, secret-free fixture. Set workflow-wide rather than per job: the
+  # affected-module selection runs the full tier whenever a diff range cannot be resolved, and that
+  # path reaches the same file. Unset locally, the test falls back to your own `.env`.
+  LRP_TEST_ENV_FILE: ${{ github.workspace }}/config/test_local_ai.env
 
 jobs:
   # ---------------------------------------------------------------- the fast gate

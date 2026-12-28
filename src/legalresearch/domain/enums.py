@@ -309,13 +309,20 @@ class StageId(StrEnum):
 
 
 class ApprovalGate(StrEnum):
-    """Explicit human sign-off points. Automated code may never pass these."""
+    """Explicit human sign-off points. Automated code may never pass these.
+
+    Membership here is not enforcement: a gate is a gate only where a check refuses the act without
+    it. ``GATE_EFFECTS`` in ``domain/gates.py`` states the effect of each, and a member with no
+    enforcement site is a documentation problem, not a safety property.
+    """
 
     FINAL_THESIS = "FINAL_THESIS"
     RESEARCH_PROTOCOL = "RESEARCH_PROTOCOL"
     TOPIC_SELECTION = "TOPIC_SELECTION"
     ORIGINALITY_CONCLUSION = "ORIGINALITY_CONCLUSION"
     DISPUTED_INTERPRETATION_SETTLED = "DISPUTED_INTERPRETATION_SETTLED"
+    PRIMARY_AUTHORITY_REVIEW = "PRIMARY_AUTHORITY_REVIEW"
+    RESEARCH_GAP_AND_CONTRIBUTION = "RESEARCH_GAP_AND_CONTRIBUTION"
     HUMAN_SUBJECTS = "HUMAN_SUBJECTS"
     FINAL_MANUSCRIPT = "FINAL_MANUSCRIPT"
     JOURNAL_SELECTION = "JOURNAL_SELECTION"

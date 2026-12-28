@@ -25,16 +25,17 @@ for release-gate sign-off or for closing the remaining audit cards.
 
 | Item | Measured value | Source |
 |---|---|---|
-| Git HEAD (build SHA) | `b364cad8d4da46bda0e63e134310198e087030a0`; working tree carries local modifications/untracked evidence and the pre-existing deleted root markdown docs; nothing was committed for this dossier | `git rev-parse HEAD`, `git status --short` |
+| Git HEAD (build SHA) | The manifest-orchestration rows of this table were measured on `feat/task-manifest-orchestration`, which is pushed and open as pull request #1 against `main` @ `600b2ff` (both contain `.github/workflows/ci.yml`). The original audit pass ran at `b364cad8d4da46bda0e63e134310198e087030a0` with an uncommitted working tree | `git rev-parse HEAD`, `git log --oneline`, `gh pr view 1` |
 | Product version | 1.3.0 | `pyproject.toml`, README pins |
 | Platform | Windows 10.0.26300 x64, Python 3.11 (`.venv`), Node.js v24.22.1, SQLite WAL, FastAPI `/api/v1`, React 19 + Vite | environment, `pyproject.toml`, `frontend/package.json` |
-| Schema head | 16 of 16 additive migrations; 87 declared ORM tables (`Base.metadata.tables`). Two tables are metadata-declared with no ledger step of their own — `cfp_capture_snapshots` (LRAI-OPP-011) and `venue_assessments` (LRAI-JRN-003) — and reach an existing database through `migrate()`'s repair step, so no 17th ledger entry was cut for either | `legalresearch.db.migrations.plan()["head_version"]==16`, `steps==16`, `tests/test_truthful_claims.py`, `tests/test_migrations.py` |
-| API surface | 308 operations over 272 paths | live `create_app().openapi()` |
+| Schema head | 16 of 16 additive migrations; 87 declared ORM tables (`Base.metadata.tables`). Two tables are metadata-declared with no ledger step of their own — `cfp_capture_snapshots` (LRAI-OPP-011) and `venue_assessments` (LRAI-JRN-003) — and reach an existing database through `migrate()`'s repair step, so no 17th ledger entry was cut for either. The task-manifest work added two columns the same way (`research_tasks.manifest_state`, `run_queue.worker_pool` plus `ix_run_queue_pool_state`): a database built without them was re-migrated locally and came back with `missing_columns: 0`, `applied_steps: 16` and the additive-only policy note, no table created and nothing dropped | `legalresearch.db.migrations.plan()["head_version"]==16`, `steps==16`, `tests/test_truthful_claims.py`, `tests/test_migrations.py` |
+| API surface | 322 operations over 286 paths (`/api/v1`; the fourteen task-manifest routes this branch adds to `main`, none removed — measured as the set difference between the two generated pins, not counted from prose) | live `create_app().openapi()`, `docs/charter/api-operations.json` |
 | UI surface | 8 navigation groups, 16 primary destinations, 18 project tabs | `frontend/src/navigation.ts`, `frontend/src/tabs/index.ts`, `03_PAGE_AND_UX_INVENTORY.md` |
 | Agent roster | 12 roles (`llm.agents.roster()`), no tools/human-only writes | `06_AGENT_REGISTRY.md` |
 | Providers | 21 adapters registered, 19 enabled under default offline settings (no keys/spend) | `provider_status(Settings())`, README pins |
-| Tests | full run-set 58 modules: **1500 collected = 1498 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 (re-measured 2026-12-24 after LRAI-JRN-003; 1431/56 on 2026-12-20); critical 31 modules **750 passed**, exit 0; frontend **44 passed over 13 files** | `.run/inv_full.txt`, `.run/jrn005_critical.txt`, `14_TEST_REPORT.md` |
-| E2E results | Six permanent journeys `test_e2e_01..06` in `tests/test_growth_spine.py`; reproducible real-PDF upload/extraction/search scenario; 18 offline browser screenshots | `15_REAL_SOURCE_E2E.md`, `docs/release/screenshots/` |
+| Tests | full run-set 69 modules: **1,842 collected = 1,840 passed + 1 skipped + 1 xfailed**, 0 failures, exit 0 in 416s (re-measured 2026-12-28 on an idle workstation after the workbench page-size guard landed; 1,841 in 402s on 2026-12-27 after the end-to-end manifest walkthrough module landed; 1,829/68 after Phase 4 the same day, 1,817/68 after Phase 3 the same day, 1,694/63 after Phase 2, 1,676/62 after Phase 1, 1,500/58 on 2026-12-24, 1,431/56 on 2026-12-20); critical run-set 38 modules **1,003 passed**, exit 0 in 223s; smoke run-set 6 modules **216 passed** in 17s; frontend **59 passed over 15 files**. The same three run-sets timed 23s/312s/410s while a frontend test run shared the machine, These figures are a workstation ratio, not a CI budget; the hosted runner of the tree at `beced7e` collected the same 1,841 and reported **1,840 passed + 1 xfailed**, the difference being the one Windows-only skip, and the runner's own figures for the commit carrying the guard are tabulated in `19_CONTINUOUS_INTEGRATION.md` §6.1 | `.run/p5_full.log`, `.run/p5_critical.log`, `.run/p5_smoke.log`, `../MANIFEST_ORCHESTRATION.md` Phase 5 close |
+| E2E results | Six permanent journeys `test_e2e_01..06` in `tests/test_growth_spine.py`; reproducible real-PDF upload/extraction/search scenario; the shipped task manifest drained through its own handlers in `tests/test_task_workflow_e2e.py` (real graph, stub providers only, zero outbound calls and ₹0 spent, stopping honestly at an empty authority register); 18 offline browser screenshots | `15_REAL_SOURCE_E2E.md`, `docs/release/screenshots/`, `../MANIFEST_ORCHESTRATION.md` |
+| Clean-install run | On 2026-12-28 the app was installed forward from nothing: `migrate` took a brand-new file 0→16, `serve web` booted on it, all fourteen task routes were exercised over HTTP, and the board, graph, blocked list, artifact table, declared gaps and per-task drill-down were read in a browser — which is how the one defect the suites could not see was found and fixed (`../MANIFEST_ORCHESTRATION.md` §"The readiness check"). One **real local-model call** then ran against `ollama` / `qwen2.5:7b-instruct`: 1,100 tokens in, 373 out, 241.7 s, ₹0, its first reply stored as `BAD_JSON` and the retry as `OK`; `api_usage` and `cost_ledger` stayed at zero rows, and the operator's own database was never opened | `../MANIFEST_ORCHESTRATION.md` (the readiness check), `llm_calls` on the scratch file |
 
 The two non-passing full-suite cases are unchanged and documented: 1 skip in
 `tests/test_environment_config.py` (symlink creation not permitted on this workstation) and 1
@@ -69,7 +70,7 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 | Local AI (Ollama loopback) | Configuration-dependent | loopback stub tests, SSRF guard; runtime not exercised live |
 | External commercial tools and legal databases | Not implemented / configuration-dependent | honest registry statuses (`KEY_REQUIRED`, `PLAN_REQUIRED`, `USER_ACTION_REQUIRED`, `UNAVAILABLE_NOT_VERIFIED`); import/export fallback |
 | Security controls (SSRF, upload safety, prompt isolation, least privilege, confidentiality) | Verified by adversarial tests, with documented residual limits | critical suite, `13_SECURITY_THREAT_MODEL.md` §7, scan logs; no independent pentest |
-| CI and regression protection | Partial / working-with-limitations | suites and checks green locally; workflow never executed on a hosted runner; branch protection unset; dependency-advisories advisory |
+| CI and regression protection | Partial / working-with-limitations | **green end to end on a hosted `ubuntu-latest` runner** for `feat/task-manifest-orchestration` — all eight jobs at `beced7e` (code) and at the readiness-check head `38f412b`, whose `pull_request` run reports smoke 216 / critical 1,003 / full 1,841 passed + 1 xfailed / frontend 59 over 15 files, and again at the branch head `8269214` on both events (`19_CONTINUOUS_INTEGRATION.md` §6.1). One caveat recorded rather than hidden: `38f412b`'s *push* run failed one pre-existing vitest case that the same commit passed on its other event and that does not reproduce locally (23 green runs) — a timing-dependent dropdown edit, `17_KNOWN_LIMITATIONS.md` item 18. `main` is still red because it predates the two platform fixes; branch protection is unset, so nothing is required; `dependency-advisories` is advisory and it did find one live `pillow` advisory |
 | Legacy Streamlit dashboard | Deprecated / limited | off by default, `legacy-ui` extra only; 28 tests pass separately; deletion deferred |
 | Desktop executable | Configuration-dependent | unsigned; not rebuilt in this pass |
 | PDF export (PyMuPDF AGPL) | Configuration-dependent | requires `agpl-pdf` extra and human licence acceptance; DOCX/Markdown work without it |
@@ -79,11 +80,11 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 
 | Evidence | File(s) |
 |---|---|
-| Security scan and triage | `13_SECURITY_THREAT_MODEL.md` §7; `.run/tst007_bandit_final.json` (55 LOW, 0 HIGH/MEDIUM), `.run/tst007_ruff_final.txt`, `.run/tst007_ruff_S_final.json` (65 advisory triaged), `.run/tst007_pip_audit_final.txt` (no known vulnerabilities), `.run/tst007_npm_audit.json` (0 production) |
+| Security scan and triage | `13_SECURITY_THREAT_MODEL.md` §7; `.run/tst007_bandit_final.json` (55 LOW, 0 HIGH/MEDIUM), `.run/tst007_ruff_final.txt`, `.run/tst007_ruff_S_final.json` (65 advisory triaged), `.run/tst007_pip_audit_final.txt` (no known vulnerabilities **as at 2026-12-20**; the hosted runner on 2026-12-27 found one in `pillow 13.0.0`, see `19_CONTINUOUS_INTEGRATION.md` §6.1), `.run/tst007_npm_audit.json` (0 production) |
 | Source-rights report | `10_RIGHTS_SARRE_REPORT.md` §9; `tests/test_rights_lifecycle.py`; `.run/rights_lifecycle.txt` |
 | Prompt-injection tests | `tests/test_prompt_isolation.py` (35 tests, webpage/email/JSON channels); `.run/prompt_iso.txt` |
 | Test reports | `14_TEST_REPORT.md`; `.run/tst007_full_final.txt`, `.run/tst007_critical_final.txt`, `.run/tst007_smoke_final.txt` |
-| CI run-sets and protection | `19_CONTINUOUS_INTEGRATION.md`; `config/ci_suites.yaml`; `.run/tst007_ci_check_final.txt` |
+| CI run-sets and protection | `19_CONTINUOUS_INTEGRATION.md` (incl. §6.1 hosted-runner verdict); `config/ci_suites.yaml`; `.run/tst007_ci_check_final.txt`; runner logs `.run/main_backend_full.log`, `.run/hosted_backend.log`, `.run/branch_advisories.log`, `.run/fix_backend_full.log`, `.run/fix_contract-smoke.log`, `.run/fix_critical-guard.log`, `.run/fix_frontend.log` |
 | Benchmark / ROQE | `09_ROQE_BENCHMARK.md` (pilot, no production calibration) |
 | Screenshots | `docs/release/screenshots/` (18 headless-Edge captures at 1440×1100) |
 | Backup / restore proof | `tests/test_ops.py`; `tests/test_growth_spine.py::test_e2e_06_interruption_restart_export_restore_retain_state_and_provenance`; `04_SCHEMA_AND_MIGRATIONS.md`; SARRE backup refusal in `tests/test_rights_lifecycle.py` |
@@ -100,7 +101,8 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 - **External dependencies:** commercial tools and legal databases are not API-integrated (manual
   import/export); provider availability depends on operator keys, budget switches and live
   network; PyMuPDF PDF export depends on AGPL acceptance; standalone executable signing depends on
-  procurement; hosted CI depends on owner pushing the workflow and enabling branch protection.
+  procurement; branch protection on `main` depends on the owner — the workflow file itself is on the
+  default branch and has run there (runs `52090229938`, `52156468416`, `52156516486`).
 - **Unsupported / untested jurisdictions and providers:** Windows 11/WebView2 is the tested
   desktop target; other OSes untested; live provider endpoints were not called; paid APIs and
   spend stay off by default; no multi-tenant RBAC; provider coverage is the 21 registered
@@ -112,8 +114,10 @@ carried `xfail` in `tests/test_dedup.py:122` naming an open defect. No assertion
 
 ## 7. Why this verdict is not plain `READY`
 
-Plain `READY` would require the five human gates signed, the remaining charter cards audited,
-hosted CI executed with branch protection enabled, a live-network opt-in run against real
+Plain `READY` would require the five human gates signed, the remaining charter cards audited, hosted
+CI green end to end **with branch protection enabled and merged to the default branch** (the workflow is green
+on a hosted runner for `feat/task-manifest-orchestration`, but `main` predates the fix and is red, and no check
+is required because `main` is unprotected), a live-network opt-in run against real
 sources, signed installation artefacts and a calibration dataset. None is claimed here. The
 product-evidence spine and critical security/rights rules pass locally and in the adversarial
 suites, so `READY_WITH_DOCUMENTED_EXTERNAL_LIMITATIONS` is the highest honest verdict; the

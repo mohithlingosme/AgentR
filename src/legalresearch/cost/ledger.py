@@ -27,6 +27,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from legalresearch.config import get_settings
+from legalresearch.cost import task_budget
 from legalresearch.db import models
 from legalresearch.domain.enums import ApprovalGate, ApprovalState, CostClass
 from legalresearch.domain.timeutils import utc_now
@@ -133,13 +134,16 @@ class CostController:
         }
 
     def _ledger_usage(self, *, run_queue_id: int | None = None,
-                      global_scope: bool = False) -> float:
-        """Settled spend plus open estimates, optionally for one run or all projects."""
+                      global_scope: bool = False,
+                      task_id: int | None = None) -> float:
+        """Settled spend plus open estimates, optionally for one run, one task or all projects."""
         conditions = []
         if not global_scope:
             conditions.append(models.CostEntry.project_id == self.project_id)
         if run_queue_id is not None:
             conditions.append(models.CostEntry.run_queue_id == run_queue_id)
+        if task_id is not None:
+            conditions.append(models.CostEntry.task_id == task_id)
         rows = self.session.execute(
             select(models.CostEntry.direction, func.coalesce(func.sum(models.CostEntry.amount_inr), 0.0))
             .where(*conditions).group_by(models.CostEntry.direction)
@@ -264,6 +268,25 @@ class CostController:
                 return SpendDecision(
                     False, f"global spend ceiling exceeded: {used:,.2f} committed across "
                     f"projects, {increment:,.2f} requested, ceiling {global_cap:,.2f}",
+                    estimated_inr=estimate, remaining_inr=summary.remaining_inr)
+        task_cap = task_budget.cost_rule()
+        attempt = task_budget.current()
+        if task_cap is not None and attempt is not None:
+            # The manifest's own money line for this task, asked after the project and run ceilings so
+            # the tighter of the two still decides first. A breach here is recorded on the attempt as
+            # well as refused here: the task has to end `blocked`, not merely lose this one call.
+            # A `cost_limit: null` is no rule at all, which is why the paid-API switch and the project
+            # budget are what refuse such a task rather than an open cheque.
+            used = self._ledger_usage(task_id=attempt.row_id)
+            if used + increment > task_cap:
+                task_budget.note_cost_breach(limit=task_cap, used=used)
+                reason = "task cost_limit exceeded"
+                self._log_block(provider, cls, estimate, purpose, reason)
+                return SpendDecision(
+                    False, f"task {attempt.code} has {used:,.2f} committed against the "
+                    f"{task_cap:,.2f} its manifest declares, and {increment:,.2f} more was "
+                    "requested -- nothing was charged. To clear it, "
+                    f"{task_budget.how_to_clear('cost_limit')}",
                     estimated_inr=estimate, remaining_inr=summary.remaining_inr)
         return None
 
@@ -421,6 +444,26 @@ class CostController:
 
     # -------------------------------------------------------------- ledger
 
+    def _task_row_id(self, task_id: int | None) -> int | None:
+        """Which declared task a ledger row belongs to, when a task's work is what is running.
+
+        ``CostEntry.task_id`` has existed as long as the ledger has and nothing has ever filled it in;
+        an operator may still name it, and a manifest run names it itself. Stamping it is what makes a
+        task's own ``cost_limit`` a question the ledger can answer. The row is confirmed against this
+        project rather than trusted, because a task id borrowed from another project would move spend
+        to a place the researcher never authorized -- and a deleted row would fail the foreign key.
+        """
+        if task_id is not None:
+            return int(task_id)
+        attempt = task_budget.current()
+        if attempt is None:
+            return None
+        return self.session.scalar(
+            select(models.ResearchTask.id).where(
+                models.ResearchTask.id == attempt.row_id,
+                models.ResearchTask.project_id == self.project_id)
+        )
+
     def record_estimate(self, provider: str, amount_inr: float, *, purpose: str = "",
                         cost_class: CostClass | str = CostClass.FREE,
                         api_usage_id: int | None = None, task_id: int | None = None,
@@ -428,8 +471,8 @@ class CostController:
                         run_queue_id: int | None = None) -> models.CostEntry:
         return self._entry(
             "ESTIMATE", amount_inr, provider=provider, purpose=purpose, cost_class=cost_class,
-            api_usage_id=api_usage_id, task_id=task_id, approval_id=approval_id,
-            run_queue_id=run_queue_id, item=f"estimate:{provider}",
+            api_usage_id=api_usage_id, task_id=self._task_row_id(task_id),
+            approval_id=approval_id, run_queue_id=run_queue_id, item=f"estimate:{provider}",
         )
 
     def record_spend(self, provider: str, amount_inr: float, *, purpose: str = "",
@@ -445,12 +488,17 @@ class CostController:
                 "paid spend requires an approver; no charge may be recorded without approval"
             )
         self._settle_estimates(provider, amount)
-        return self._entry(
+        entry = self._entry(
             "SPEND", amount, provider=provider, purpose=purpose, cost_class=cls,
-            api_usage_id=api_usage_id, task_id=task_id, approval_id=approval_id,
+            api_usage_id=api_usage_id, task_id=self._task_row_id(task_id), approval_id=approval_id,
             approved_by=approved_by, receipt=receipt, item=f"spend:{provider}",
             run_queue_id=run_queue_id,
         )
+        # ``ResearchTask.actual_cost_inr`` finally has a writer: the money a declared task's own work
+        # cost, in the same atomic shape as its call and request counters. It is raised for the row this
+        # entry was really attributed to, so a task from another project cannot be charged here.
+        task_budget.count_cost(self.session, amount, attributed_to=entry.task_id)
+        return entry
 
     def record_manual_cost(self, *, item: str, amount_inr: float, purpose: str = "",
                            approved_by: str, provider: str = "", receipt: str = "",

@@ -2154,5 +2154,103 @@
   "op_id": "model_status_api_v1_system_model_get",
   "tag": "system",
   "summary": "Ask the local runtime what it can actually run"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/artifacts",
+  "op_id": "list_artifacts_api_v1_projects__ident__tasks_artifacts_get",
+  "tag": "tasks",
+  "summary": "Artifacts a manifest run produced and what their contracts said"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/blocked",
+  "op_id": "task_blocked_api_v1_projects__ident__tasks_blocked_get",
+  "tag": "tasks",
+  "summary": "Tasks that are not moving, with the act that would move them"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/board",
+  "op_id": "task_board_api_v1_projects__ident__tasks_board_get",
+  "tag": "tasks",
+  "summary": "The live manifest run as a 12-state board"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/events",
+  "op_id": "list_events_api_v1_projects__ident__tasks_events_get",
+  "tag": "tasks",
+  "summary": "The task event stream, replayable from a cursor"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/graph",
+  "op_id": "get_graph_api_v1_projects__ident__tasks_graph_get",
+  "tag": "tasks",
+  "summary": "The compiled task graph and what blocks it"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/manifest",
+  "op_id": "get_manifest_api_v1_projects__ident__tasks_manifest_get",
+  "tag": "tasks",
+  "summary": "The declared task manifest, validated and resolved against this build"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/manifest/validate",
+  "op_id": "validate_manifest_api_v1_projects__ident__tasks_manifest_validate_post",
+  "tag": "tasks",
+  "summary": "Ask whether this build can honour a manifest, without planning anything"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/resume",
+  "op_id": "task_resume_api_v1_projects__ident__tasks_resume_post",
+  "tag": "tasks",
+  "summary": "Release what a human decision freed and re-check what may run now"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/run",
+  "op_id": "task_run_api_v1_projects__ident__tasks_run_post",
+  "tag": "tasks",
+  "summary": "Plan the manifest into the existing queue and let the workers take it"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/workers",
+  "op_id": "task_workers_api_v1_projects__ident__tasks_workers_get",
+  "tag": "tasks",
+  "summary": "Declared pools, this build's ceilings, and the leases held in each"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/projects/{ident}/tasks/{code}",
+  "op_id": "task_detail_api_v1_projects__ident__tasks__code__get",
+  "tag": "tasks",
+  "summary": "One declared task beside the row that is executing it"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/{code}/cancel",
+  "op_id": "task_cancel_api_v1_projects__ident__tasks__code__cancel_post",
+  "tag": "tasks",
+  "summary": "A named human stops one task and blocks what depended on it"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/{code}/release",
+  "op_id": "task_release_api_v1_projects__ident__tasks__code__release_post",
+  "tag": "tasks",
+  "summary": "A named human hands a gate-parked task back to the run"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/projects/{ident}/tasks/{code}/retry",
+  "op_id": "task_retry_api_v1_projects__ident__tasks__code__retry_post",
+  "tag": "tasks",
+  "summary": "A named human reopens a failed task"
  }
 ]

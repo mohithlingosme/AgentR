@@ -1,8 +1,8 @@
 """The CI suite contract, checked in the repository itself rather than only in a pipeline.
 
-`config/ci_suites.yaml` splits the backend tests into a latency contract (13s for the repository's
-own consistency, 121s for the release-blocking rules, 271s for everything, each measured on the
-development workstation on 2026-12-19), and `config/ci_regressions.yaml` pairs each critical/high
+`config/ci_suites.yaml` splits the backend tests into a latency contract (21s for the repository's
+own consistency, 258s for the release-blocking rules, 462s for everything, each measured on the
+development workstation on 2026-12-27), and `config/ci_regressions.yaml` pairs each critical/high
 defect with the test that keeps it fixed. `scripts/check_ci_suites.py` is what keeps both honest.
 Both files belong to the `smoke` suite: the failure mode here is "a rule stopped being covered
 quietly", which is exactly what a large diff produces, and none of these tests need a database, a
@@ -81,13 +81,81 @@ def test_the_fast_suites_stay_fast(suites):
     screen of it. Nothing was moved out to make room: every module already in `critical` guards a
     rule whose breach blocks a release.
 
-    Re-measured the same day, one run-set per sequential `pytest` invocation on the development
-    workstation: smoke 23s (103 tests), critical 223s (748 tests), full 481s (1482 tests). The
-    contract that matters — the critical rules report in about half the time the whole suite takes,
-    with nothing skipped to get there — holds at 46%.
+    The reason recorded on 2026-12-27 for 31 -> 34: the task manifest introduced a class of rule the
+    tier did not yet cover — *what a declared workflow is permitted to ask for*.
+    `tests/test_manifest_graph.py` pins that `config/tasks.json` compiles into the existing step
+    vocabulary, that a dependency cycle is refused with the cycle named instead of silently truncated
+    into an order that runs, and that a capability with no backing surfaces as a stated gap rather than
+    an omission from the tool list. `tests/test_task_states.py` pins the 12-state vocabulary and which
+    states only a human may leave. Both belong here for the same reason the gate modules do: a plan that
+    compiles to something other than what it declares, or that lets an automated actor settle a
+    human-only state, blocks a release rather than degrading one screen of it. `test_manifest_schema.py`
+    went to `smoke` rather than here because it needs no database and its failure mode is a document
+    that will not load at all. Nothing was moved out to make room.
+
+    The reason recorded on 2026-12-27 for 34 -> 35: `tests/test_task_execution.py` is the first module
+    that pins the *execution* rules of a declared workflow, and those are the same rules the tier
+    already exists for — a lost race must not write (two workers claiming the same lease, a pool at its
+    ceiling, a redelivered lease settling a failed task as done), a decision must not be invented (a
+    `human_approved` dependency stays blocked until a named human settles the gate, and an approval the
+    build cannot record does not quietly become one), and work must survive a death (stale-lease
+    takeover settles once; a worker killed mid-handler is recovered by the next process). A regression
+    in any of those lets a run report success it did not earn, which blocks a release rather than
+    degrading a screen of it. 18 tests, all against a temporary SQLite file and stub handlers, no
+    network and no provider call. Nothing was moved out to make room.
+
+    The reason recorded on 2026-12-27 for 35 -> 36: `tests/test_task_gates.py` is the tier's rule about
+    the one thing a manifest must never be able to do — decide its own approvals. It drives the shipped
+    `config/tasks.json` through the real worker loop and pins that the run stops at each of its five
+    declared gates in order, that a parked row stays unclaimable, that a direct `execute_step` call from
+    a machine parks again instead of running the handler, that a refusal blocks rather than releases, and
+    that no `decide_approval` call originates from the worker path at all. Two of those gates did not
+    exist until Phase 3, so a manifest run of the shipped document used to walk straight past a legal
+    authority reading and a contribution claim. 7 tests, 5.5s, temporary SQLite, stub handlers. Nothing
+    was moved out to make room.
+
+    The reason recorded on 2026-12-27 for 36 -> 37: `tests/test_task_events.py` is the tier's rule about
+    *whose record you may read*. The manifest's event stream is the audit trail a reviewer and, later, a
+    court would rely on, so the module pins that the 16 declared names are the document's list verbatim,
+    that each of the 11 required audit fields resolves to a real `run_events` column through
+    `PRAGMA table_info` rather than to a key buried in JSON, that replay resumes from a cursor instead of
+    rescanning, and that a project's address cannot read another project's events. It also pins the honest
+    half: two of the 16 names have no emission point in this build, so the emitter refuses them and the
+    compiler publishes `event_not_written` — a name nobody writes must not quietly read as coverage. The
+    tier already carries project scoping for rows and for the ledger; the event stream is the same rule
+    over a different table. 18 tests, under 10s, temporary SQLite, stub handlers, no network. Nothing was
+    moved out to make room.
+
+    The reason recorded on 2026-12-27 for 37 -> 38: `tests/test_task_budgets.py` is the tier's rule about
+    what a declared task is allowed to *spend*. The manifest's `resource_budget` is a request the document
+    makes of the platform, and until now nothing in the build read it: the ceilings were compiled onto the
+    task row and no door looked at them, so a task that declared two model calls could make two thousand.
+    The module pins the enforcement at the two places a call is actually made — the model gateway and the
+    outbound gateway — and the properties that make the enforcement real rather than decorative: a refused
+    call sends nothing and costs nothing while a dispatched one counts even when the provider fails; a
+    declared `0` is a prohibition and not an absent rule; a `cost_limit` of `null` with paid APIs off is
+    refused by the paid switch rather than read as an open cheque; two sessions incrementing the same row
+    both land; and a step that runs out of budget ends `blocked` with the ceiling named, surviving a
+    second scheduling pass and a reclaimed lease. 20 tests, 9s, temporary SQLite, only the transports
+    stubbed. Nothing was moved out to make room.
+
+    Re-measured on 2026-12-27 after the manifest authority module landed, one run-set per sequential
+    `pytest` invocation on an otherwise idle development workstation: smoke 21s (216 passed), critical
+    258s (1003 passed), full 462s (1817 collected = 1815 passed + 1 skipped + 1 xfailed), all exit 0. The
+    contract that matters — the critical rules report in roughly half the time the whole suite takes,
+    with nothing skipped to get there — measures 56%, against the 58% recorded after the per-task budget
+    module, the 57% after the event-stream module, the 58% after the Phase 3 gate module and the 59% after
+    Phase 1. The ratio moved only because the new module was placed in `full`: the critical run-set here
+    is byte-identical to the one measured at 282s earlier the same day, and the 24-second difference
+    between those two readings of the same 1003 tests is the workstation, not the suite. That is also why
+    these figures are recorded as a ratio: an absolute wall time on this machine is not a promise about a
+    CI container. The margin a reviewer
+    actually feels is the absolute one, 4m18s against 7m42s, so the split still earns its keep; if the
+    ratio reaches parity the honest response is to move a module down, not to describe the split as a
+    latency contract in one breath and run everything in the next.
     """
     assert len(ci.run_set(suites, "smoke")) <= 8
-    assert len(ci.run_set(suites, "critical")) <= 31
+    assert len(ci.run_set(suites, "critical")) <= 38
 
 
 # ============================================================ the run-set, as CI reads it

@@ -6,6 +6,10 @@
 .env.*.tmp
 *.env
 !.env.example
+# One exception, an exact path: the secret-free local-AI configuration the CI suite asserts
+# against. It carries no credential of any kind (see the header of the file itself). Wildcard
+# negations stay out — `.env` and every other `*.env` remain uncommittable.
+!config/test_local_ai.env
 
 # The research record: database, uploads, cached provider responses, generated exports, logs.
 data/

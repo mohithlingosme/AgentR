@@ -194,6 +194,12 @@ class ResearchTask(Base, TimestampMixin):
     status: Mapped[TaskStatus] = mapped_column(
         EnumText(TaskStatus), default=TaskStatus.PENDING, nullable=False, index=True
     )
+    #: The declared manifest's own vocabulary (12 states), written by the scheduler. Kept beside
+    #: ``status`` rather than inside it: ``TaskStatus`` has eight members and the manifest has
+    #: twelve, and the difference (``ready``, ``claimed``, ``retry_wait``, ``cancelled``) is
+    #: scheduling information the engine does not carry. ``domain/task_states.project`` is the one
+    #: place the two agree, and empty means "this task was never declared in a manifest".
+    manifest_state: Mapped[str] = mapped_column(String(24), default="", nullable=False)
     depends_on: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     input_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     output_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
@@ -211,6 +217,17 @@ class ResearchTask(Base, TimestampMixin):
 
     estimated_cost_inr: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     actual_cost_inr: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    #: What the task actually used, beside what the manifest declared it may use. The ceilings arrive
+    #: with the compiled step (``input_payload["resource_budget"]``); these are the totals, and they are
+    #: columns rather than keys inside ``checkpoint`` because the only correct way to raise one is
+    #: ``SET col = col + n`` -- a JSON document cannot be incremented without reading it first, and a
+    #: read-then-write is the race that loses a call. ``cost/task_budget.py`` is the writer, from the
+    #: two doors a call passes through (``llm/gateway.py``, ``providers/http.py``), and a ceiling that
+    #: is reached stops the next call rather than being discovered afterwards.
+    actual_model_calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    actual_input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    actual_output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    actual_external_requests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
     resumable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

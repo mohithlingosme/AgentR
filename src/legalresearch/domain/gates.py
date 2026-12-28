@@ -38,6 +38,20 @@ GATE_EFFECTS: dict[str, dict[str, str]] = {
         "unlocks": "the chosen reading of a disputed authority may be relied on in the draft",
         "does_not": "it does not delete the competing reading from the conflict report",
     },
+    # The two gates a declared task manifest parks on. Each is enforced where the compiled step is
+    # reached: `orchestration/manifest.py` maps an approval type onto it, `services/tasks.py` puts it
+    # on the `Step`, and `Orchestrator` refuses the step until a settled decision by a *human* actor
+    # exists -- so a manifest that asks for these cannot be satisfied by an automated signer.
+    ApprovalGate.PRIMARY_AUTHORITY_REVIEW.value: {
+        "unlocks": "a gated run may carry its authority readings forward as reviewed by the researcher",
+        "does_not": "it confirms no statute or case and cites nothing as binding; per-authority "
+                    "status lives in /legal and the evidence ledger, which this gate does not write",
+    },
+    ApprovalGate.RESEARCH_GAP_AND_CONTRIBUTION.value: {
+        "unlocks": "the gap and the claimed contribution may be used as the draft's stated angle",
+        "does_not": "it does not close or re-score a gap in the register; "
+                    "POST /projects/{ident}/gaps/{id}/review still needs its own named human",
+    },
     ApprovalGate.HUMAN_SUBJECTS.value: {
         "unlocks": "a protocol note that human participants were cleared",
         "does_not": "it is not an ethics clearance document and no data is collected here",

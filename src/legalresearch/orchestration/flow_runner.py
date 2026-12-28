@@ -28,6 +28,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -253,6 +254,15 @@ def resume_after_decision(project_id: int) -> dict:
             return {"resumed": False, "reason": f"run is {run.status}"}
         if run.cancel_requested:
             return {"resumed": False, "reason": "cancellation was requested"}
+        from legalresearch.services import tasks as task_service
+
+        if (run.detail or {}).get("kind") == task_service.RUN_KIND:
+            # A manifest run waits on a *queue row* parked at a gate, not on a chunk boundary, so the
+            # scheduler wakes those rows. Nothing here decides the gate: it only reads the decision a
+            # person already made on the approval route.
+            result = task_service.resume_after_decision(session, project_id, run)
+            return result if result.get("resumed") else {
+                "resumed": False, "reason": "no parked task was approved"}
         run.status = RUNNING
         run.stop_reason = "resumed automatically after a human decision"
         run.heartbeat_at = utc_now()
@@ -272,15 +282,24 @@ def recover_stale() -> dict:
     Called once at application startup, before the worker starts. It does not start work by
     itself: a restart is not a human decision, so the researcher chooses to resume. A chunk
     already in the queue for a paused run completes without advancing it.
+
+    A manifest run is the exception, and the exception is small: its steps are already in the queue
+    with leases that expired, so recovery reclaims those leases and rebuilds the ready set from the
+    persisted task rows, then reports the state the rows imply. No run is started that a person did
+    not start, and no gate is passed that a person did not approve.
     """
     session = get_session_factory()()
     try:
+        from legalresearch.services import tasks as task_service
+
         rows = session.scalars(select(models.FlowRun).where(
             models.FlowRun.status.in_((QUEUED, RUNNING)),
             models.FlowRun.active_slot == 1,
         )).all()
         touched = 0
         for run in rows:
+            if (run.detail or {}).get("kind") == task_service.RUN_KIND:
+                continue
             run.status = PAUSED
             run.stop_reason = "interrupted by a process restart; resume to continue"
             run.heartbeat_at = utc_now()
@@ -288,7 +307,12 @@ def recover_stale() -> dict:
         if touched:
             session.commit()
             log.info("flow runner: marked %s interrupted run(s) as PAUSED", touched)
-        return {"paused": touched}
+        try:
+            recovered = task_service.recover()
+        except Exception as exc:  # noqa: BLE001 - a manifest problem must not hide flow recovery
+            log.warning("manifest recovery failed: %s: %s", type(exc).__name__, exc)
+            recovered = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+        return {"paused": touched, "manifest": recovered}
     except Exception as exc:  # pragma: no cover - startup must not be blocked by this sweep
         session.rollback()
         log.warning("flow runner recovery failed: %s", exc)
@@ -431,7 +455,7 @@ def _execute_flow_chunk(session: Session, payload: dict, *, lease_alive=None) ->
 
 
 def _execute_pipeline_item(session: Session, project_id: int, step_code: str,
-                           payload: dict) -> tuple[str, str]:
+                           payload: dict, *, lease_alive=None) -> tuple[str, str]:
     from legalresearch.domain.enums import TaskStatus
     from legalresearch.orchestration import handlers  # noqa: F401 - registers handlers
     from legalresearch.orchestration import workflow as wf
@@ -445,6 +469,20 @@ def _execute_pipeline_item(session: Session, project_id: int, step_code: str,
     halt_on_block = bool(payload.get("halt_on_block"))
     actor = str(payload.get("actor") or "queue-worker")
     settings = config.get_settings()
+
+    if kind == "task":
+        # A manifest step: the scheduler owns its state row, this loop only owns the lease. The
+        # cancellation watch is installed here rather than inside the service so that the flag is
+        # read through the same contextvar the gateways and the engine's deadline check already use.
+        from legalresearch.services import tasks as task_service
+
+        token = cancellation.install(
+            _cancellation_watch(int(payload.get("run_id") or 0), lease_alive=lease_alive))
+        try:
+            return task_service.execute_step(session, project_id, only or step_code, payload,
+                                            settings=settings, actor=actor)
+        finally:
+            cancellation.remove(token)
 
     if kind == "resume":
         from legalresearch.orchestration.engine import Orchestrator
@@ -492,6 +530,12 @@ def _record_flow_error(engine, payload: dict, error: str, *, exhausted: bool,
         session.close()
 
 
+#: A released manifest row is waiting on a sibling in the same run, not on anything the queue can
+#: see. Without a short hold-back it is claimable the instant it is released, so an idle worker
+#: thread spends its whole poll interval re-claiming a task that still cannot start.
+NOT_READY_DELAY_SECONDS = 5
+
+
 def _execute_item(engine, item: dict) -> str:
     """Execute one claimed row and settle it in the queue. Never raises to the loop."""
     queue_id = int(item["id"])
@@ -512,15 +556,38 @@ def _execute_item(engine, item: dict) -> str:
             _action, outcome = _execute_flow_chunk(session, payload, lease_alive=lease_alive)
         else:
             _action, outcome = _execute_pipeline_item(
-                session, int(item["project_id"]), str(item.get("step_code") or ""), payload)
+                session, int(item["project_id"]), str(item.get("step_code") or ""), payload,
+                lease_alive=lease_alive)
         if not lease_alive():
             log.warning("queue item %s lost its lease before settlement", queue_id)
         elif _action == "park":
             queue_service.park(engine, queue_id, owner, reason=outcome,
                                fencing_token=fencing_token)
+        elif _action == "release":
+            # A manifest step whose preconditions are not met yet: the attempt budget stays intact,
+            # because waiting for an upstream sibling is not this step failing. The delay keeps the
+            # row out of the claim window for that wait instead of spinning a worker on it.
+            queue_service.release(engine, queue_id, owner,
+                                  delay_seconds=NOT_READY_DELAY_SECONDS,
+                                  fencing_token=fencing_token)
+        elif _action == "fail":
+            queue_service.fail(engine, queue_id, owner, error=outcome, retryable=True,
+                               failure_class="task_retry", fencing_token=fencing_token)
+        elif _action == "error":
+            queue_service.fail(engine, queue_id, owner, error=outcome, retryable=False,
+                               failure_class="task_terminal", fencing_token=fencing_token)
         else:
             queue_service.complete(engine, queue_id, owner, outcome=outcome,
                                    fencing_token=fencing_token)
+        if payload.get("kind") == "task":
+            # The scheduler derived the run's status while this row still held its lease, so the run
+            # cannot yet see that its last piece of work ended: a lease that this worker has just
+            # closed is by definition no longer held, which is exactly when the re-derivation is
+            # needed. The queue owns the row; the run's own state is a scheduler question, so it goes
+            # back through the service that writes it, recomputed from the rows as they now stand.
+            from legalresearch.services import tasks as task_service
+            task_service.refresh_run(session, int(item["project_id"]),
+                                     int(payload.get("run_id") or 0), actor=owner)
     except Exception as exc:
         session.rollback()
         log.exception("queue item %s failed", queue_id)
@@ -547,11 +614,37 @@ def _execute_item(engine, item: dict) -> str:
     return outcome
 
 
+#: ``queue_service.claim`` reads ``pool_caps=None`` as "no ceilings". This sentinel asks the loop to
+#: read them from the manifest once at startup, so a caller can still suppress them deliberately.
+AUTO_CAPS = object()
+
+MAX_WORKER_THREADS = 8
+
+
+def manifest_pool_caps(threads: int | None = None) -> dict[str, int] | None:
+    """The declared task pools' ceilings, as ``claim`` wants them.
+
+    ``None`` when there is no loadable manifest: the queue then behaves exactly as it did before pools
+    existed, and a broken manifest must not stop the worker from draining pipeline work.
+    """
+    from legalresearch.services import tasks as task_service
+
+    try:
+        graph = task_service.load_graph()
+        wanted = threads if threads else int(config.get_settings().task_worker_threads)
+        return task_service.pool_caps(graph, threads=wanted)
+    except Exception as exc:  # noqa: BLE001 - the queue outlives any single manifest
+        log.warning("queue worker: no manifest pool ceilings (%s: %s)",
+                    type(exc).__name__, exc)
+        return None
+
+
 def run_worker_loop(*, stop_event: threading.Event | None = None, poll_seconds: float = 0.25,
-                    once: bool = False) -> int:
+                    once: bool = False, pool_caps: Any = AUTO_CAPS) -> int:
     """The single execution loop: reclaim, claim, execute, settle. Returns items executed."""
     engine = get_engine()
     owner = queue_service.worker_owner()
+    caps = manifest_pool_caps() if pool_caps is AUTO_CAPS else pool_caps
     executed = 0
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -562,7 +655,7 @@ def run_worker_loop(*, stop_event: threading.Event | None = None, poll_seconds: 
             log.warning("queue reclaim failed", exc_info=True)
         if stop_event is not None and stop_event.is_set():
             return executed
-        item = queue_service.claim(engine, owner)
+        item = queue_service.claim(engine, owner, pool_caps=caps)
         if item is None:
             if once:
                 return executed
@@ -575,14 +668,15 @@ def run_worker_loop(*, stop_event: threading.Event | None = None, poll_seconds: 
         executed += 1
 
 
-def drain_queue(*, max_items: int = 200) -> int:
+def drain_queue(*, max_items: int = 200, pool_caps: Any = AUTO_CAPS) -> int:
     """Synchronously execute what is queued now. Used by tests and by one-shot maintenance."""
     engine = get_engine()
     owner = queue_service.worker_owner()
+    caps = manifest_pool_caps() if pool_caps is AUTO_CAPS else pool_caps
     executed = 0
     for _ in range(max(1, int(max_items))):
         queue_service.reclaim_expired(engine)
-        item = queue_service.claim(engine, owner)
+        item = queue_service.claim(engine, owner, pool_caps=caps)
         if item is None:
             break
         _execute_item(engine, item)
@@ -591,39 +685,66 @@ def drain_queue(*, max_items: int = 200) -> int:
 
 
 _WORKER_LOCK = threading.Lock()
-_WORKER: threading.Thread | None = None
+_WORKERS: list[threading.Thread] = []
 _WORKER_STOP: threading.Event | None = None
 
 
-def start_worker(*, poll_seconds: float = 0.25) -> threading.Thread:
-    """Start this process's one queue worker, or return the one already running."""
-    global _WORKER, _WORKER_STOP
+def worker_threads() -> list[threading.Thread]:
+    """The worker threads this process started, alive or not. For the ops surface and the tests."""
     with _WORKER_LOCK:
-        if _WORKER is not None and _WORKER.is_alive():
-            return _WORKER
+        return list(_WORKERS)
+
+
+def start_worker(*, poll_seconds: float = 0.25,
+                 count: int | None = None) -> list[threading.Thread]:
+    """Start this process's queue workers, or return the ones already running.
+
+    ``count`` defaults to ``settings.task_worker_threads``. Each thread takes its own lease, so the
+    threads parallelise work *across* projects; inside one project the engine's per-project lock still
+    serialises handlers, because a step writes the shared pipeline mirror. The manifest's pool ceilings
+    are computed once and shared, so the threads compete for a pool rather than each holding one.
+    """
+    global _WORKER_STOP
+    with _WORKER_LOCK:
+        alive = [thread for thread in _WORKERS if thread.is_alive()]
+        if alive:
+            _WORKERS[:] = alive
+            return list(alive)
+        wanted = count if count else int(config.get_settings().task_worker_threads)
+        wanted = max(1, min(wanted, MAX_WORKER_THREADS))
+        caps = manifest_pool_caps(wanted)
         stop = threading.Event()
-        thread = threading.Thread(
-            target=run_worker_loop,
-            kwargs={"stop_event": stop, "poll_seconds": poll_seconds},
-            name="queue-worker", daemon=True)
-        _WORKER, _WORKER_STOP = thread, stop
-        thread.start()
-        return thread
+        _WORKER_STOP = stop
+        threads = [
+            threading.Thread(
+                target=run_worker_loop,
+                kwargs={"stop_event": stop, "poll_seconds": poll_seconds, "pool_caps": caps},
+                name=f"queue-worker-{index + 1}", daemon=True)
+            for index in range(wanted)
+        ]
+        _WORKERS[:] = threads
+        for thread in threads:
+            thread.start()
+        log.info("queue worker: started %s thread(s) with ceilings %s", wanted, caps or "none")
+        return list(threads)
 
 
 def stop_worker(*, timeout: float = 5.0) -> None:
-    global _WORKER, _WORKER_STOP
+    global _WORKER_STOP
     with _WORKER_LOCK:
-        thread, stop_event = _WORKER, _WORKER_STOP
-        _WORKER, _WORKER_STOP = None, None
+        threads, stop_event = list(_WORKERS), _WORKER_STOP
+        _WORKERS[:] = []
+        _WORKER_STOP = None
     if stop_event is not None:
         stop_event.set()
-    if thread is not None:
+    for thread in threads:
         thread.join(timeout)
 
 
-__all__ = ["ACTIVE_STATUSES", "CANCELLED", "COMPLETED", "FAILED", "FLOW_STEP", "HUMAN_ACTIONS",
-           "MAX_CHUNKS", "PAUSED", "PIPELINE_STEP", "QUEUED", "RUNNING", "WAITING_HUMAN",
-           "active_run", "cancel", "drain_queue", "history", "latest_run", "recover_stale",
-           "resume", "resume_after_decision", "run_view", "run_worker_loop", "start",
-           "start_worker", "stop_worker"]
+__all__ = ["ACTIVE_STATUSES", "AUTO_CAPS", "CANCELLED", "COMPLETED", "FAILED", "FLOW_STEP",
+           "HUMAN_ACTIONS", "MAX_CHUNKS", "MAX_WORKER_THREADS", "NOT_READY_DELAY_SECONDS",
+           "PAUSED", "PIPELINE_STEP",
+           "QUEUED", "RUNNING", "WAITING_HUMAN",
+           "active_run", "cancel", "drain_queue", "history", "latest_run", "manifest_pool_caps",
+           "recover_stale", "resume", "resume_after_decision", "run_view", "run_worker_loop",
+           "start", "start_worker", "stop_worker", "worker_threads"]

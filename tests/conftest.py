@@ -43,7 +43,15 @@ def pytest_configure(config: pytest.Config) -> None:
     _SAVED_DOTENV = (Settings.model_config.get("env_file"), config_module.load_dotenv)
     Settings.model_config["env_file"] = None
     config_module.load_dotenv = lambda *args, **kwargs: False
-    for name in [k for k in os.environ if k.startswith("LRP_") and k != "LRP_RUN_NETWORK"]:
+    # Two variables outlive the strip because neither of them is a setting. `LRP_RUN_NETWORK` is the
+    # opt-in the network-marked cases read. `LRP_TEST_ENV_FILE` is a *pointer to a file*, the one CI
+    # uses so `tests/test_local_ai.py` can hold a committed configuration to the assertions it
+    # otherwise runs against a developer's `.env`; stripping the pointer would quietly revert that
+    # module to a file a runner does not have, which is what turned the first hosted Linux run red.
+    # The file it names is loaded only by the tests that ask for it with `_env_file=`, never by
+    # `Settings()` defaults, so preserving it cannot leak configuration into the rest of the suite.
+    keep = {"LRP_RUN_NETWORK", "LRP_TEST_ENV_FILE"}
+    for name in [k for k in os.environ if k.startswith("LRP_") and k not in keep]:
         del os.environ[name]
     # Tests execute queued work explicitly (flow_runner.drain_queue or a worker enabled in the
     # fixture), so an app startup thread never races an assertion. This is the one value the

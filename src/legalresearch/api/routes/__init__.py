@@ -1,7 +1,7 @@
 """The API routers, mounted under ``/api/v1`` by :func:`legalresearch.api.app.create_app`.
 
-One module per workspace area, in the order a researcher meets them. Import order is the
-mount order, which is also the order OpenAPI lists tags in.
+One module per workspace area. The imports are alphabetical; :data:`ALL_ROUTERS` is the mount order,
+which is also the order OpenAPI lists tags in -- the order a researcher meets them.
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from legalresearch.api.routes.research_control import router as research_control
 from legalresearch.api.routes.research_tools import router as research_tools_router
 from legalresearch.api.routes.source_access import router as source_access_router
 from legalresearch.api.routes.system import router as system_router
+from legalresearch.api.routes.tasks import router as tasks_router
 
 #: Mounted by ``create_app`` in this order.
 ALL_ROUTERS = (
@@ -45,6 +46,7 @@ ALL_ROUTERS = (
     questions_router,
     pipeline_router,
     flow_router,
+    tasks_router,
     jobs_router,
     ops_router,
     approvals_router,

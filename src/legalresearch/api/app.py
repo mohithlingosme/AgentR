@@ -334,7 +334,7 @@ def create_app(settings: Settings | None = None, *,
                 from legalresearch.orchestration import flow_runner
 
                 application.state.flow_recovery = flow_runner.recover_stale()
-                # One loop per process owns execution; the routes only enqueue.
+                # A bounded set of loops per process owns execution; the routes only enqueue.
                 application.state.queue_worker = (
                     flow_runner.start_worker()
                     if bool(getattr(resolved, "run_worker_in_process", True)) else None)

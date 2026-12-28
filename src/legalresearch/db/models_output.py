@@ -307,7 +307,15 @@ class PublicationSubmission(Base, TimestampMixin):
 
 
 class ExportArtifact(Base):
-    """One rendered deliverable, content-addressed so a re-export with no change is recognisable."""
+    """One rendered deliverable, content-addressed so a re-export with no change is recognisable.
+
+    Two of its columns exist for the task manifest, and they change what this table can be asked:
+    ``task_id``/``artifact_type`` tie a row to the declared task that produced it and to the name the
+    document gave the deliverable, which is longer than ``kind`` (16 characters) was ever meant to
+    hold. ``storage``/``ref`` say *where the bytes are*, because a JSON body lives in
+    ``checkpoint_records`` while a rendered PDF lives under ``settings.export_dir`` -- and a provenance
+    row that cannot say which is a claim about a file that may not exist.
+    """
 
     __tablename__ = "export_artifacts"
 
@@ -318,7 +326,13 @@ class ExportArtifact(Base):
     manuscript_id: Mapped[int | None] = mapped_column(
         ForeignKey("manuscript_versions.id", ondelete="SET NULL"), index=True
     )
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("research_tasks.id", ondelete="CASCADE"), index=True
+    )
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    artifact_type: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    storage: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    ref: Mapped[str] = mapped_column(Text, default="", nullable=False)
     path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     byte_count: Mapped[int] = mapped_column("bytes", Integer, default=0, nullable=False)
@@ -328,6 +342,10 @@ class ExportArtifact(Base):
 
     __table_args__ = (
         UniqueConstraint("manuscript_id", "kind", "sha256", name="uq_export_artifact"),
+        # Re-running a task that produced byte-identical output must not add a second provenance row.
+        # SQLite treats NULL as distinct inside a unique index, so the rows this table already had --
+        # manuscript exports with no ``task_id`` -- stay outside the rule and keep working unchanged.
+        Index("uq_export_artifact_task", "task_id", "artifact_type", "sha256", unique=True),
     )
 
 

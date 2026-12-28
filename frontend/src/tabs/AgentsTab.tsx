@@ -11,12 +11,16 @@
  * The controls are the ones the API really has: run one agent, run the roster, read the call log. Running
  * an agent writes machine-derived rows and an audit entry; it cannot verify, approve, submit or pay, and
  * no button here is wired to a route that could. §12's protections stay in the backend, untouched.
+ *
+ * The manifest's per-task drill-down lives here too, on the same log: the gateway stamps the task code on
+ * every call it makes, so "what did TASK-004 cost" is answered by grouping rows that already exist rather
+ * than by adding a second monitor to disagree with this one.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, getActor } from "@/api/client";
-import type { AgentRosterRow, AgentsView, Envelope, ModelLogView, ModelOrigin } from "@/api/types";
+import type { AgentRosterRow, AgentsView, Envelope, ModelLogView, ModelOrigin, TaskWorkersView } from "@/api/types";
 import { ActionButton } from "@/components/Action";
 import {
   Assurance,
@@ -34,7 +38,7 @@ import {
   formatNumber,
   formatTime,
 } from "@/components/ui";
-import { honestyNotes, useApi } from "@/hooks/useApi";
+import { honestyNotes, useApi, usePoll } from "@/hooks/useApi";
 import { refreshProject, useChrome } from "@/hooks/useChrome";
 import type { TabProps } from "@/tabs/types";
 
@@ -218,11 +222,45 @@ function OutputBlock({ output }: { output: Record<string, unknown> }) {
   );
 }
 
+/** Calls grouped by the manifest task the gateway stamped on them; `""` means no task owned it. */
+interface TaskUse {
+  task: string;
+  calls: number;
+  model: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+}
+
+/**
+ * Aggregated from the rows the log already returns, not from a second counter. The gateway writes
+ * `llm_calls.task_instance_id` when a manifest task makes a call, so this is the same evidence the
+ * budget ceilings are enforced against — only grouped.
+ */
+function usageByTask(rows: { task?: string; origin?: string; input_tokens?: number; output_tokens?: number; cost_inr?: number }[]): TaskUse[] {
+  const grouped = new Map<string, TaskUse>();
+  for (const row of rows) {
+    const key = String(row.task ?? "");
+    const entry = grouped.get(key) ?? { task: key, calls: 0, model: 0, tokens_in: 0, tokens_out: 0, cost: 0 };
+    entry.calls += 1;
+    if (row.origin === "AI_INFERENCE" || row.origin === "MODEL_CACHE_HIT") entry.model += 1;
+    entry.tokens_in += Number(row.input_tokens ?? 0);
+    entry.tokens_out += Number(row.output_tokens ?? 0);
+    entry.cost += Number(row.cost_inr ?? 0);
+    grouped.set(key, entry);
+  }
+  return [...grouped.values()].sort(
+    (a, b) => Number(Boolean(b.task)) - Number(Boolean(a.task)) || a.task.localeCompare(b.task),
+  );
+}
+
 export function AgentsTab({ ident }: TabProps) {
   const agents = useApi<AgentsView>(() => api.analysis.agents(ident), [ident]);
   const log = useApi<ModelLogView>(() => api.analysis.modelLog(ident, { limit: 120 }), [ident]);
+  const workers = useApi<TaskWorkersView>(() => api.tasks.workers(ident), [ident]);
   const chrome = useChrome();
   const [callsFor, setCallsFor] = useState("");
+  const [taskFor, setTaskFor] = useState("");
   const [outputs, setOutputs] = useState<Record<string, Record<string, unknown>>>({});
 
   const view = agents.data;
@@ -233,12 +271,19 @@ export function AgentsTab({ ident }: TabProps) {
     const key = group ? group.label : "Other";
     grouped.set(key, [...(grouped.get(key) ?? []), row]);
   }
-  const calls = (log.data?.calls ?? []).filter((row) => !callsFor || row.agent === callsFor);
+  const allCalls = log.data?.calls ?? [];
+  const calls = allCalls.filter(
+    (row) => (!callsFor || row.agent === callsFor) && (!taskFor || String(row.task ?? "") === taskFor),
+  );
+  const usage = usageByTask(allCalls);
+  const pools = workers.data?.pools ?? [];
+  usePoll(workers.reload, (workers.data?.active ?? 0) > 0);
   const ranCount = rows.filter((row) => Boolean((row.last_run ?? {}).at)).length;
 
   function reloadAll() {
     agents.reload();
     log.reload();
+    workers.reload();
     refreshProject();
   }
 
@@ -352,6 +397,178 @@ export function AgentsTab({ ident }: TabProps) {
       })}
 
       <Panel
+        title="What each manifest task spent"
+        subtitle="The same call log grouped by the task code the gateway stamped on each row. A call no task owns stays listed as unattributed rather than being dropped: a roster run or a pipeline step spends too."
+        actions={
+          <div className="flex items-center gap-2">
+            <Pill tone={(workers.data?.active ?? 0) > 0 ? "info" : "machine"}>
+              {formatNumber(workers.data?.active ?? 0)} in flight
+            </Pill>
+            <Button
+              onClick={() => {
+                workers.reload();
+                log.reload();
+              }}
+            >
+              refresh
+            </Button>
+          </div>
+        }
+      >
+        {workers.error && <ErrorState error={workers.error} retry={workers.reload} />}
+        {log.error && <ErrorState error={log.error} retry={log.reload} />}
+        <DataTable
+          rows={usage}
+          dense
+          rowKey={(row) => row.task || "unattributed"}
+          empty="no model call has been attributed to a manifest task yet"
+          columns={[
+            {
+              key: "task",
+              label: "task",
+              width: "150px",
+              render: (row) =>
+                row.task ? (
+                  <code className="text-[11.5px]">{row.task}</code>
+                ) : (
+                  <Pill tone="machine" title="made outside a manifest task, so no task budget was charged for it">
+                    unattributed
+                  </Pill>
+                ),
+            },
+            {
+              key: "calls",
+              label: "calls",
+              align: "right",
+              width: "132px",
+              render: (row) => (
+                <span title="how many of these calls a model actually answered">
+                  {formatNumber(row.calls)}
+                  <span className="text-[11.5px] text-ink-faint"> · {formatNumber(row.model)} by a model</span>
+                </span>
+              ),
+            },
+            {
+              key: "tokens",
+              label: "tokens",
+              align: "right",
+              render: (row) => (
+                <span className="text-[12px] text-ink-soft">
+                  {formatNumber(row.tokens_in)} in / {formatNumber(row.tokens_out)} out
+                </span>
+              ),
+            },
+            {
+              key: "cost",
+              label: "cost",
+              align: "right",
+              width: "92px",
+              render: (row) => (
+                <span className={row.cost ? "text-oxblood" : "text-ink-faint"}>{formatMoney(row.cost)}</span>
+              ),
+            },
+            {
+              key: "show",
+              label: "",
+              width: "112px",
+              render: (row) => (
+                <Button
+                  onClick={() => {
+                    setTaskFor(row.task);
+                    setCallsFor("");
+                    document.getElementById("agent-calls")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  title="filter the call log below to this task"
+                >
+                  show calls
+                </Button>
+              ),
+            },
+          ]}
+        />
+
+        <div className="mt-4">
+          <div className="label-caps mb-1">worker pools, at the ceilings the claim path enforces</div>
+          <DataTable
+            rows={pools}
+            dense
+            rowKey={(row) => row.pool}
+            empty="no manifest queue row exists for this project yet"
+            columns={[
+              { key: "pool", label: "pool", width: "130px", render: (row) => <code className="text-[11.5px]">{row.pool}</code> },
+              {
+                key: "active",
+                label: "in flight",
+                align: "right",
+                width: "120px",
+                render: (row) => (
+                  <span
+                    className={row.active >= row.capacity ? "text-oxblood" : ""}
+                    title={`the worker's claim() refuses to exceed ${row.capacity} active row(s) in this pool, counted inside the same transaction that takes the lease`}
+                  >
+                    {formatNumber(row.active)} / {formatNumber(row.capacity)}
+                  </span>
+                ),
+              },
+              {
+                key: "declared",
+                label: "declared",
+                align: "right",
+                width: "120px",
+                render: (row) => (
+                  <span className="text-[12px] text-ink-faint" title="the parallelism the document asked for; the enforced figure is the smaller one">
+                    wants {formatNumber(row.declared)}
+                  </span>
+                ),
+              },
+              {
+                key: "queued",
+                label: "queued",
+                align: "right",
+                width: "128px",
+                render: (row) => (
+                  <span className="text-[12px] text-ink-soft">
+                    {formatNumber(row.queued)} waiting · {formatNumber(row.waiting_approval)} on a gate
+                  </span>
+                ),
+              },
+              {
+                key: "leases",
+                label: "who holds it",
+                render: (row) =>
+                  row.held_by.length === 0 ? (
+                    <span className="text-[11.5px] text-ink-faint">no lease</span>
+                  ) : (
+                    <ul className="space-y-1">
+                      {row.held_by.map((lease) => (
+                        <li key={`${lease.task_id}-${lease.owner}`} className="flex flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                          <code>{lease.task_id}</code>
+                          <span className="text-ink-faint">{lease.owner}</span>
+                          <Pill
+                            tone={lease.lease_expired ? "bad" : "neutral"}
+                            title="an expired lease is what the reclaim sweep takes back and re-queues; it does not mean the work was lost"
+                          >
+                            {lease.lease_expired ? "lease expired" : `lease to ${formatTime(lease.lease_until)}`}
+                          </Pill>
+                          <span className="text-ink-faint">heartbeat {formatTime(lease.heartbeat_at)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ),
+              },
+            ]}
+          />
+          {workers.data && (
+            <p className="mt-2 text-[11.5px] text-ink-faint">
+              {formatNumber(workers.data.worker_threads_live ?? 0)} of {formatNumber(workers.data.threads ?? 0)} worker
+              threads live in this process · {formatNumber(workers.data.rows ?? 0)} queue row(s) on this run's tasks
+            </p>
+          )}
+        </div>
+        <Assurance items={[workers.data?.note]} />
+      </Panel>
+
+      <Panel
         title="Model call log"
         subtitle="Rows of the llm_calls table for this project. Prompt text is never stored — only a fingerprint — so this table cannot leak manuscript content."
         actions={
@@ -361,7 +578,21 @@ export function AgentsTab({ ident }: TabProps) {
                 {callsFor}
               </Pill>
             )}
-            {callsFor && <Button onClick={() => setCallsFor("")}>show all</Button>}
+            {taskFor && (
+              <Pill tone="warn" title="calls the gateway attributed to this manifest task">
+                task {taskFor || "unattributed"}
+              </Pill>
+            )}
+            {(callsFor || taskFor) && (
+              <Button
+                onClick={() => {
+                  setCallsFor("");
+                  setTaskFor("");
+                }}
+              >
+                show all
+              </Button>
+            )}
             <Button onClick={log.reload}>refresh</Button>
           </div>
         }
@@ -373,10 +604,21 @@ export function AgentsTab({ ident }: TabProps) {
           rows={calls}
           dense
           rowKey={(row, index) => `${row.agent}-${row.occurred_at}-${index}`}
-          empty={log.data?.count ? "no call by that agent in the recent window" : "no model call has been recorded for this project"}
+          empty={log.data?.count ? "nothing in the recent window matches the filter" : "no model call has been recorded for this project"}
           columns={[
             { key: "at", label: "when", width: "150px", render: (row) => formatTime(row.occurred_at) },
             { key: "agent", label: "agent", render: (row) => <code className="text-[11.5px]">{row.agent}</code> },
+            {
+              key: "task",
+              label: "task",
+              width: "96px",
+              render: (row) =>
+                row.task ? (
+                  <code className="text-[11.5px] text-slate" title="the manifest task this call was made for">{row.task}</code>
+                ) : (
+                  <span className="text-[11.5px] text-ink-faint">—</span>
+                ),
+            },
             { key: "purpose", label: "purpose", render: (row) => <span className="text-[12px] text-ink-soft">{row.purpose || "—"}</span> },
             {
               key: "origin",
